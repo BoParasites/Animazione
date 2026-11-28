@@ -62,6 +62,8 @@ const CAPTURE = params.has('capture');
 if (CAPTURE) document.documentElement.classList.add('capture');
 const REDUCED = !CAPTURE && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const num = (k, d) => (params.has(k) ? parseFloat(params.get(k)) : d);
+// istante della simulazione da cui parte l'animazione: evita di cominciare con la testa dritta vista dal dorso
+const T_START = num('t0', 5.5), T_RATE = num('trate', 0.975);   // 20 s di video = simulazione da 5,5 a 25 s
 
 // ---------------------------------------------------------------- utilità
 const TAU = Math.PI * 2;
@@ -822,6 +824,7 @@ function updateBar() {
 
 // ---------------------------------------------------------------- ciclo
 function renderAt(t) {
+  t = T_START + t * T_RATE;
   buildSpine(t);
   updateMale(t);
   updateFemale(t);
@@ -850,6 +853,7 @@ if (params.has('debug')) window.__tip = (t) => {
 };
 // verifica delle compenetrazioni (solo con ?debug): distanza minima fra superfici approssimate da sfere
 if (params.has('debug')) window.__clearance = (t) => {
+  t = T_START + t * T_RATE;
   buildSpine(t); updateFemale(t);
   const male = [];
   for (let k = 0; k <= 200; k++) {
@@ -883,6 +887,46 @@ if (params.has('debug')) window.__clearance = (t) => {
   for (const [c1, R1, m1] of male) for (const [c2, R2, m2] of male) if (m1 < 0.25 && m2 > 0.75) out.maleSelf = Math.min(out.maleSelf, c1.distanceTo(c2) - R1 - R2);
   return out;
 };
+// esportazione della geometria per il render con Blender Cycles (solo con ?export)
+if (params.has('export')) {
+  const b64 = (arr) => {
+    const u8 = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+    let out = '';
+    for (let i = 0; i < u8.length; i += 0x8000) out += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(out);
+  };
+  window.__exportStatic = () => {
+    // colore del maschio senza occlusione cotta: in Cycles l'occlusione nasce dalla luce
+    const col = new Float32Array(MR * K1 * 3), base = [srgb2lin(244), srgb2lin(200), srgb2lin(166)];
+    for (let i = 0; i < MR; i++) {
+      const tone = 0.96 + 0.05 * vnoise(mOf[i] * 40);
+      for (let j = 0; j < K1; j++) for (let c = 0; c < 3; c++) col[(i * K1 + j) * 3 + c] = base[c] * tone;
+    }
+    const lights = rig.children.filter(l => l.isRectAreaLight).map(l => ({
+      pos: l.position.toArray(), w: l.width, h: l.height, intensity: l.intensity, color: l.color.toArray() }));
+    return {
+      MR, K1, FR, FK,
+      maleUV: b64(mUV), maleCol: b64(col), femUV: b64(fUV), femCol: b64(fBase),
+      ventral: { pos: b64(ventralGeo.attributes.position.array), uv: b64(ventralGeo.attributes.uv.array),
+        index: b64(Uint32Array.from(ventralGeo.index.array)), n: ventralGeo.attributes.position.count },
+      suckerColor: suckerMat.color.toArray(),
+      texMaleBump: maleTex.bump.image.toDataURL('image/png'),
+      texMaleCol: maleTex.col.image.toDataURL('image/png'),
+      texFem: femTex.image.toDataURL('image/png'),
+      lights, fovBase: 27,
+    };
+  };
+  window.__exportFrame = (t) => {
+    t = T_START + t * T_RATE;
+    buildSpine(t); updateMale(t); updateFemale(t); placeMaleSuckers(t);
+    if (!userDriven) autoCamera(t);
+    syncRig();
+    ventral.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    return { male: b64(mPos), fem: b64(fPos), ventral: ventral.matrixWorld.toArray(),
+      camPos: camera.position.toArray(), camQuat: camera.quaternion.toArray(), fov: camera.fov, aspect: camera.aspect,
+      rigY: rig.rotation.y };
+  };
+}
 window.__ready = true;
 
 if (!CAPTURE) {
