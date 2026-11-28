@@ -10,7 +10,9 @@ fotogramma con export_coppia.mjs. Rispetto alla scena WebGL qui ci sono:
   * profondità di campo da fotografia macro.
 
 Uso (modulo bpy: pip install bpy==5.3.0):
-  python render_cycles.py --frames frames --out render --start 0 --end 599 --samples 64
+  python render_cycles.py --frames frames --out render --start 0 --end 599 --samples 16 --dicing 3 --exposure 1.1 --fstop 0.6
+Su un Mac con Apple Silicon, con l'app Blender e la GPU (Metal):
+  /Applications/Blender.app/Contents/MacOS/Blender -b -P render_cycles.py -- --device METAL --frames frames --out render ...
 """
 import argparse
 import base64
@@ -43,7 +45,9 @@ ap.add_argument('--disp', type=float, default=1.0)       # moltiplicatore del ri
 ap.add_argument('--dicing', type=float, default=1.0)     # dimensione dei micropoligoni (pixel)
 ap.add_argument('--sss-method', default='RANDOM_WALK')
 ap.add_argument('--skip-existing', action='store_true')
-args = ap.parse_args()
+ap.add_argument('--device', default='CPU', help='CPU oppure METAL, CUDA, OPTIX, HIP, ONEAPI')
+# con 'blender -b -P render_cycles.py -- ...' gli argomenti dello script sono quelli dopo '--'
+args = ap.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:])
 
 FR_DIR = args.frames
 os.makedirs(args.out, exist_ok=True)
@@ -356,6 +360,23 @@ def look_at_matrix(loc, target, up=Vector((0, 1, 0))):
 sc.render.engine = 'CYCLES'
 cy = sc.cycles
 cy.device = 'CPU'
+if args.device != 'CPU':
+    cprefs = bpy.context.preferences.addons['cycles'].preferences
+    cprefs.compute_device_type = args.device
+    for fn in ('refresh_devices', 'get_devices'):
+        if hasattr(cprefs, fn):
+            getattr(cprefs, fn)()
+            break
+    gpus = [d for d in cprefs.devices if d.type == args.device]
+    for d in cprefs.devices:
+        d.use = d.type == args.device
+    if gpus:
+        cy.device = 'GPU'
+        try:
+            cy.denoising_use_gpu = True
+        except Exception:
+            pass
+    print('dispositivi:', [(d.name, d.type, d.use) for d in cprefs.devices])
 cy.samples = args.samples
 cy.use_adaptive_sampling = True
 cy.adaptive_threshold = 0.02
