@@ -99,7 +99,7 @@ const vnoise = x => { const i = Math.floor(x), f = x - i, a = NOISE[i & 1023], b
 // ---------------------------------------------------------------- morfologia (mm, valori indicativi)
 // Maschio ~10 mm, arrotolato con il lato ventrale (canale ginecoforo) verso l'interno, come negli
 // esemplari al SEM; parte anteriore sollevata con ventosa orale terminale e ventosa ventrale a disco.
-// Femmina ~12 mm, più sottile e liscia: la parte anteriore esce dal canale dietro la ventosa ventrale,
+// Femmina ~10 mm, più sottile e liscia: la parte anteriore esce dal canale dietro la ventosa ventrale,
 // la posteriore oltre la coda del maschio.
 const L_M = 10.0;          // lunghezza maschio
 const RHO_C = 0.265;       // raggio della linea media della lamina nel canale
@@ -107,8 +107,8 @@ const TH_C = 0.16;         // spessore lamina nel canale
 const PHI_MEAN = 4.7;      // arrotolamento medio della lamina (rad)
 const M_VS = 0.058;        // posizione ventosa ventrale (frazione della lunghezza)
 const M_EXIT = 0.12;       // apertura anteriore del canale da cui esce la femmina
-const LH = 0.8;            // parte anteriore libera della femmina (mm)
-const M_MAX = 1.095;       // la spina prosegue oltre il maschio: coda libera della femmina (~0,9 mm)
+const LH = 0.6;            // parte anteriore libera della femmina (mm)
+const M_MAX = 1.055;       // la spina prosegue oltre il maschio: coda libera della femmina (~0,5 mm oltre la punta)
 const M_OS = 0.025;        // inizio della ventosa orale del maschio (frazione della lunghezza)
 const S_OS = 0.06;         // lunghezza della ventosa orale della femmina (mm)
 const NM = 820;            // nodi della spina
@@ -871,12 +871,12 @@ if (params.has('debug')) window.__clearance = (t) => {
   const fpt = (i) => new THREE.Vector3(fc[i * 3], fc[i * 3 + 1], fc[i * 3 + 2]);
   for (let i = 0; i < FR; i += 2) {
     const sg = fSig[i], m = M_EXIT + (sg - LH) / L_M;
-    const isHead = sg < LH - 0.1, isTail = m > 1.07;
+    const isHead = sg < LH - 0.1, isTail = m > 1.03;
     if (!isHead && !isTail) continue;
     const p = fpt(i);
     for (const [c, R, mm] of male) {
       if (isHead && mm > 0.06 && mm < 0.22) continue;   // vicino all'apertura del canale da cui esce
-      if (isTail && mm > 0.9 && m < 1.1) continue;     // vicino al punto in cui esce dal canale
+      if (isTail && mm > 0.9) continue;     // vicino al punto in cui esce dal canale
       const d = p.distanceTo(c) - R - fR[i];
       if (isHead) out.headFem = Math.min(out.headFem, d); else out.tailFem = Math.min(out.tailFem, d);
     }

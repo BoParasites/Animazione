@@ -38,12 +38,16 @@ ap.add_argument('--h', type=int, default=1080)
 ap.add_argument('--fstop', type=float, default=0.9)      # profondità di campo (valore empirico)
 ap.add_argument('--exposure', type=float, default=0.0)
 ap.add_argument('--key', type=float, default=1.0)        # moltiplicatori delle tre softbox
-ap.add_argument('--fill', type=float, default=1.0)
+ap.add_argument('--fill', type=float, default=0.5)
 ap.add_argument('--rim', type=float, default=1.0)
 ap.add_argument('--sss', type=float, default=1.0)        # moltiplicatore della traslucenza
 ap.add_argument('--disp', type=float, default=1.0)       # moltiplicatore del rilievo dei tubercoli
 ap.add_argument('--dicing', type=float, default=1.0)     # dimensione dei micropoligoni (pixel)
 ap.add_argument('--sss-method', default='RANDOM_WALK')
+ap.add_argument('--coat', type=float, default=0.0)       # strato lucido (oltre ~0.1 dà un aspetto plastico)
+ap.add_argument('--micro', type=float, default=1.3)      # intensità di rughe e microrilievo del tegumento (bump)
+ap.add_argument('--mottle', type=float, default=1.5)     # intensità delle variazioni di colore e lucidità
+ap.add_argument('--cavity', type=float, default=0.7)     # scurimento nelle pieghe (occlusione locale)
 ap.add_argument('--skip-existing', action='store_true')
 ap.add_argument('--device', default='CPU', help='CPU oppure METAL, CUDA, OPTIX, HIP, ONEAPI')
 # con 'blender -b -P render_cycles.py -- ...' gli argomenti dello script sono quelli dopo '--'
@@ -220,7 +224,7 @@ def tissue(bsdf, radius, scale, rough, coat, sheen):
     bsdf.inputs['Subsurface Radius'].default_value = radius
     bsdf.inputs['Subsurface Scale'].default_value = scale * args.sss
     bsdf.inputs['Roughness'].default_value = rough
-    bsdf.inputs['Coat Weight'].default_value = coat
+    bsdf.inputs['Coat Weight'].default_value = coat * args.coat
     bsdf.inputs['Coat Roughness'].default_value = 0.3
     bsdf.inputs['Sheen Weight'].default_value = sheen
     bsdf.inputs['Sheen Roughness'].default_value = 0.4
@@ -239,6 +243,107 @@ def uv_noise(nt, sx, sy, noise_scale, detail=4.0):
     nz.inputs['Roughness'].default_value = 0.55
     nt.links.new(mp.outputs['Vector'], nz.inputs['Vector'])
     return nz.outputs['Fac']
+
+
+def uv_mm(nt, sx, sy):
+    """Coordinate UV riportate in millimetri sul corpo (sx, sy = mm coperti da u e v)."""
+    uvn = nt.nodes.new('ShaderNodeUVMap')
+    uvn.uv_map = 'UVMap'
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (sx, sy, 1.0)
+    nt.links.new(uvn.outputs['UV'], mp.inputs['Vector'])
+    return mp.outputs['Vector']
+
+
+def math_node(nt, op, a, b=None, c=None):
+    m = nt.nodes.new('ShaderNodeMath')
+    m.operation = op
+    for k, v in enumerate((a, b, c)):
+        if v is None:
+            continue
+        if isinstance(v, (int, float)):
+            m.inputs[k].default_value = v
+        else:
+            nt.links.new(v, m.inputs[k])
+    return m.outputs['Value']
+
+
+def noise(nt, vec, scale, detail=3.0, rough=0.55):
+    nz = nt.nodes.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = scale
+    nz.inputs['Detail'].default_value = detail
+    nz.inputs['Roughness'].default_value = rough
+    nt.links.new(vec, nz.inputs['Vector'])
+    return nz.outputs['Fac']
+
+
+def skin_detail(nt, bsdf, base_color, sx, sy, wrinkle, rough_lo, rough_hi, seed, cav_k=1.0):
+    """Tegumento vivo invece di gomma liscia: rughe trasversali irregolari e microrilievo (bump),
+    macchie di colore, lucidità variabile e pieghe più scure."""
+    vec = uv_mm(nt, sx, sy)
+    off = nt.nodes.new('ShaderNodeVectorMath')            # seme diverso per ogni materiale
+    off.operation = 'ADD'
+    off.inputs[1].default_value = (seed, seed * 1.7, 0.0)
+    nt.links.new(vec, off.inputs[0])
+    vec = off.outputs['Vector']
+    # rughe: bande lungo il corpo, deformate dal rumore così non sembrano anelli regolari
+    wv = nt.nodes.new('ShaderNodeTexWave')
+    wv.wave_type = 'BANDS'
+    wv.bands_direction = 'X'
+    wv.inputs['Scale'].default_value = wrinkle
+    wv.inputs['Distortion'].default_value = 9.0
+    wv.inputs['Detail'].default_value = 3.0
+    wv.inputs['Detail Scale'].default_value = 1.5
+    nt.links.new(vec, wv.inputs['Vector'])
+    folds = math_node(nt, 'MULTIPLY', wv.outputs['Fac'], noise(nt, vec, 3.0, 2.0))     # rughe a tratti
+    micro = noise(nt, vec, 90.0, 4.0, 0.6)                                             # grana fine
+    height = math_node(nt, 'MULTIPLY_ADD', folds, 1.0, math_node(nt, 'MULTIPLY', micro, 0.35))
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.9
+    bump.inputs['Distance'].default_value = 0.01 * args.micro
+    nt.links.new(height, bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    # macchie di colore a due scale (zone più scure e più rosate, come nel tessuto vero)
+    blot = math_node(nt, 'MULTIPLY_ADD', noise(nt, vec, 1.2, 3.0), 0.6, math_node(nt, 'MULTIPLY', noise(nt, vec, 6.0, 2.0), 0.4))
+    tone = nt.nodes.new('ShaderNodeMapRange')
+    tone.inputs['From Min'].default_value = 0.3
+    tone.inputs['From Max'].default_value = 0.7
+    tone.inputs['To Min'].default_value = 1.0 - 0.22 * args.mottle
+    tone.inputs['To Max'].default_value = 1.0 + 0.12 * args.mottle
+    nt.links.new(blot, tone.inputs['Value'])
+    mul = nt.nodes.new('ShaderNodeMix')
+    mul.data_type = 'RGBA'
+    mul.blend_type = 'MULTIPLY'
+    mul.inputs['Factor'].default_value = 1.0
+    nt.links.new(base_color, mul.inputs['A'])
+    nt.links.new(tone.outputs['Result'], mul.inputs['B'])
+    col = mul.outputs['Result']
+    # pieghe e solchi più scuri: occlusione calcolata solo sull'oggetto stesso, a corto raggio
+    if args.cavity > 0:
+        ao = nt.nodes.new('ShaderNodeAmbientOcclusion')
+        ao.only_local = True
+        ao.samples = 8
+        ao.inputs['Distance'].default_value = 0.06
+        cav = nt.nodes.new('ShaderNodeMapRange')
+        cav.inputs['To Min'].default_value = 1.0 - 0.45 * args.cavity * cav_k
+        cav.inputs['To Max'].default_value = 1.0
+        nt.links.new(ao.outputs['AO'], cav.inputs['Value'])
+        m2 = nt.nodes.new('ShaderNodeMix')
+        m2.data_type = 'RGBA'
+        m2.blend_type = 'MULTIPLY'
+        m2.inputs['Factor'].default_value = 1.0
+        nt.links.new(col, m2.inputs['A'])
+        nt.links.new(cav.outputs['Result'], m2.inputs['B'])
+        col = m2.outputs['Result']
+    nt.links.new(col, bsdf.inputs['Base Color'])
+    # lucidità non uniforme: il tessuto umido ha zone più opache e più lucide
+    rg = nt.nodes.new('ShaderNodeMapRange')
+    rg.inputs['From Min'].default_value = 0.3
+    rg.inputs['From Max'].default_value = 0.7
+    rg.inputs['To Min'].default_value = rough_lo
+    rg.inputs['To Max'].default_value = rough_hi
+    nt.links.new(noise(nt, vec, 4.0, 3.0), rg.inputs['Value'])
+    nt.links.new(rg.outputs['Result'], bsdf.inputs['Roughness'])
 
 
 def add_heights(nt, a, b, wb):
@@ -276,8 +381,8 @@ flat.inputs['B'].default_value = (0.686, 0.468, 0.371, 1.0)   # tegumento senza 
 nt.links.new(tc.outputs['Color'], flat.inputs['A'])
 nt.links.new(flat.outputs['Result'], mix.inputs['A'])
 nt.links.new(vc.outputs['Color'], mix.inputs['B'])
-nt.links.new(mix.outputs['Result'], bsdf.inputs['Base Color'])
-tissue(bsdf, (1.0, 0.6, 0.42), 0.012, 0.55, 0.18, 0.12)
+tissue(bsdf, (1.0, 0.55, 0.38), 0.006, 0.55, 0.18, 0.12)
+skin_detail(nt, bsdf, mix.outputs['Result'], 10.0, 3.0, 22.0, 0.45, 0.8, 0.0)
 tb = tex_node(nt, img_bump, 'EXTEND')
 # u copre 10 mm, v circa 3 mm di profilo: scala anisotropa per avere grani tondi di ~0,1–0,2 mm
 h = add_heights(nt, tb.outputs['Color'], uv_noise(nt, 10.0, 3.0, 7.0), 0.35)
@@ -287,8 +392,8 @@ displacement(mat_m, nt, out, h, 0.016 * args.disp)
 mat_f, nt, bsdf, out = new_material('tegumento femmina')
 vc = nt.nodes.new('ShaderNodeVertexColor')
 vc.layer_name = 'col'
-nt.links.new(vc.outputs['Color'], bsdf.inputs['Base Color'])
-tissue(bsdf, (1.0, 0.75, 0.6), 0.02, 0.5, 0.2, 0.1)
+tissue(bsdf, (1.0, 0.7, 0.55), 0.01, 0.5, 0.2, 0.1)
+skin_detail(nt, bsdf, vc.outputs['Color'], 2.0, 0.7, 30.0, 0.4, 0.75, 37.0, cav_k=0.5)
 tf = tex_node(nt, img_fem, 'REPEAT')
 # u in unità di 2 mm lungo il corpo, v sulla circonferenza (~0,7 mm)
 h = add_heights(nt, tf.outputs['Color'], uv_noise(nt, 2.0, 0.7, 9.0), 1.6)
@@ -296,8 +401,10 @@ displacement(mat_f, nt, out, h, 0.004 * args.disp)
 
 # ventosa ventrale: muscolo più compatto, pieghe fini
 mat_v, nt, bsdf, out = new_material('ventosa')
-bsdf.inputs['Base Color'].default_value = (*st['suckerColor'], 1.0)
-tissue(bsdf, (1.0, 0.6, 0.42), 0.01, 0.5, 0.2, 0.12)
+rgb = nt.nodes.new('ShaderNodeRGB')
+rgb.outputs['Color'].default_value = (*st['suckerColor'], 1.0)
+tissue(bsdf, (1.0, 0.55, 0.38), 0.006, 0.5, 0.2, 0.12)
+skin_detail(nt, bsdf, rgb.outputs['Color'], 1.0, 1.0, 40.0, 0.45, 0.75, 71.0)
 tv = tex_node(nt, img_fem, 'REPEAT')
 displacement(mat_v, nt, out, tv.outputs['Color'], 0.003 * args.disp)
 
