@@ -766,7 +766,9 @@ if (controls) {
 }
 const DIST = num('dist', 10.2);
 function autoCamera(t) {
-  const az = num('az', 0.16 * Math.sin(TAU * t / 41) + 0.04);
+  // spin=n: la camera (con le softbox) fa n giri attorno alla coppia nei 20 s di video, come un piatto rotante
+  const spin = TAU * num('spin', 0) * (t - T_START) / (T_RATE * 20);
+  const az = num('az', 0.16 * Math.sin(TAU * t / 41) + 0.04) + spin;
   const el = num('el', 0.2 + 0.06 * Math.sin(TAU * t / 33 + 1.0));
   camera.position.set(DIST * Math.sin(az) * Math.cos(el), DIST * Math.sin(el), DIST * Math.cos(az) * Math.cos(el));
   if (params.has('fm')) { const f = spineAt(num('fm', 0)); camera.position.add(f.P); camera.lookAt(f.P); }

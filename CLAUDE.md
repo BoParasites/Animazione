@@ -9,6 +9,7 @@ Animazioni scientifiche di *Schistosoma mansoni*. L'utente scrive in italiano, v
 - `export_coppia.mjs` — esporta la geometria di ogni fotogramma (static.json, texture PNG, f0000.bin…) per Cycles.
 - `render_cycles.py` — render fotorealistico con Blender Cycles (bpy 5.3 o app Blender; `--device METAL` su Mac).
 - `schistosoma_coppia.mp4` — video consegnato (1080p, 30 fps, 20 s).
+- `schistosoma_coppia_rotazione.mp4` — stessa animazione con la camera che fa un giro completo attorno alla coppia (export con `--query spin=1`).
 
 ## Pipeline
 ```bash
@@ -21,7 +22,7 @@ ffmpeg -framerate 30 -i render/f%04d.png -c:v libx264 -crf 16 -pix_fmt yuv420p s
 ```
 Nel cloud: `python3 -m venv bpyenv && bpyenv/bin/pip install bpy==5.3.0 numpy` (Python 3.13). Nessuna GPU nel container; i processi in background durano max 2 h, quindi usare `--skip-existing` e rilanciare.
 
-Parametri utili della pagina (query string): `capture`, `w`,`h`, `t0` (inizio simulazione, default 5.5), `trate` (default 0.975), `fm=<m>&dist=` (inquadra il maschio alla frazione m), `ff=<mm>` (femmina), `fo` (ventosa orale), `az`,`el`, `nomale`, `wire`, `debug` (abilita `__clearance` e `__tip`), `export`.
+Parametri utili della pagina (query string): `capture`, `w`,`h`, `t0` (inizio simulazione, default 5.5), `trate` (default 0.975), `fm=<m>&dist=` (inquadra il maschio alla frazione m), `ff=<mm>` (femmina), `fo` (ventosa orale), `az`,`el`, `spin=<giri>` (rotazione della camera e delle softbox nei 20 s), `nomale`, `wire`, `debug` (abilita `__clearance` e `__tip`), `export`.
 
 ## Decisioni già prese (non tornarci sopra senza motivo)
 - Colori dalla foto di riferimento: maschio arancio-salmone con apici dei tubercoli più chiari, femmina beige chiaro.
