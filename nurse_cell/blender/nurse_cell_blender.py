@@ -21,7 +21,7 @@ Opzioni dopo "--":
   --res P           percentuale della risoluzione 1920x1080
   --save file.blend salva la scena
   --still F --out file.png        renderizza un solo fotogramma
-  --render prefisso               renderizza l'animazione in PNG
+  --render prefisso [--fstart A --fend B]   renderizza l'animazione (o un intervallo) in PNG
 """
 import math
 import random
@@ -382,8 +382,15 @@ def mat_capillary():
     """Parete endoteliale sottile e torbida (non plastica): semitrasparente, ruvida, IOR relativo al tessuto."""
     m, nt, out = new_mat("Capillare")
     b = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    pset(b, **{"Base Color": (*hexc("#e89a9a"), 1), "Roughness": 0.45, "IOR": 1.03, "transmission": 0.85,
-               "Alpha": 0.2, "specular": 0.2})
+    pset(b, **{"Base Color": (*hexc("#c88080"), 1), "Roughness": 0.45, "IOR": 1.03, "transmission": 0.6,
+               "specular": 0.2})
+    # opacità in funzione dell'angolo di vista: il bordo del vaso (parete vista di taglio) si vede,
+    # il centro resta trasparente. Così anche i vasi lontani hanno un contorno senza velare la larva.
+    lw = nt.nodes.new("ShaderNodeLayerWeight"); lw.inputs["Blend"].default_value = 0.5
+    pw = node(nt, "ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 1.6
+    al = node(nt, "ShaderNodeMath"); al.operation = "MULTIPLY_ADD"; al.inputs[1].default_value = 0.38; al.inputs[2].default_value = 0.04
+    nt.links.new(lw.outputs["Facing"], pw.inputs[0]); nt.links.new(pw.outputs[0], al.inputs[0])
+    nt.links.new(al.outputs[0], b.inputs["Alpha"])
     tc = nt.nodes.new("ShaderNodeTexCoord")
     nz = node(nt, "ShaderNodeTexNoise", Scale=1.2, Detail=4.0)          # nuclei endoteliali, irregolarità
     nt.links.new(tc.outputs["Object"], nz.inputs["Vector"])
@@ -460,9 +467,12 @@ RBC_KEY = 10
 ZAX = Vector((0, 0, 1))
 
 def vessel_R(x):
+    """Distanza dall'asse: appena fuori dalla capsula e, oltre i poli, appena fuori dalla fibra ospite
+    (che si assottiglia verso la punta della capsula: i vasi la seguono invece di restare sospesi)."""
     t = x / (LEN + 0.5)
     shell = (WID * 1.08 + 0.4) * (1 - t * t) ** 0.72 if abs(t) < 1 else 0
-    return smax(shell, 7.6) + 0.5
+    host = 6.2 * 1.1 * host_taper(x) + 1.2          # raggio della fibra ospite + margine per la sua ondulazione
+    return smax(shell, host) + 0.5
 
 def node_pos(x, phi):
     R = vessel_R(x)
@@ -497,6 +507,14 @@ for i, p in enumerate(P):
 adj = {i: set() for i in range(len(P))}
 for i, j in edges:
     adj[i].add(j); adj[j].add(i)
+# niente vasi a fondo cieco: si eliminano a ripetizione i nodi con un solo collegamento (tranne ingressi/uscite)
+_keep = set(ends_l) | set(ends_r)
+_changed = True
+while _changed:
+    _changed = False
+    for i in range(len(P)):
+        if i not in _keep and len(adj[i]) == 1:
+            j = adj[i].pop(); adj[j].discard(i); edges.discard((min(i, j), max(i, j))); _changed = True
 
 def edge_points(i, j, seed):
     """Vaso tra due nodi: segue la superficie, con una sinuosità tangenziale nulla agli estremi."""
@@ -520,11 +538,21 @@ for n_e, (i, j) in enumerate(sorted(edges)):
     edge_geo[(i, j)] = pts
     edge_rad[(i, j)] = rng.uniform(0.36, 0.52)                         # calibro variabile
     c = bpy.data.curves.new(f"Capillare_{n_e:03d}", "CURVE"); c.dimensions = "3D"
-    c.bevel_depth = edge_rad[(i, j)]; c.bevel_resolution = 3; c.use_fill_caps = True
+    c.bevel_depth = edge_rad[(i, j)]; c.bevel_resolution = 3; c.use_fill_caps = False
     sp_ = c.splines.new("POLY"); sp_.points.add(len(pts) - 1)
     for pt, co in zip(sp_.points, pts):
         pt.co = (*co, 1.0)
     cob = link(bpy.data.objects.new(f"Capillare_{n_e:03d}", c)); c.materials.append(cap_m); cob.visible_shadow = False
+
+# raccordi agli incroci: una piccola sfera per nodo nasconde le estremità dei tubi e ammorbidisce la giunzione
+bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=10, radius=1.0)
+_junc = bpy.context.active_object; _junc.data.materials.append(cap_m); bpy.ops.object.shade_smooth()
+_junc_me = _junc.data; bpy.data.objects.remove(_junc)
+for i in range(len(P)):
+    if len(adj[i]) >= 2:
+        rj = max(edge_rad[(min(i, j), max(i, j))] for j in adj[i]) * 1.15
+        o = link(bpy.data.objects.new(f"Raccordo_{i:03d}", _junc_me))
+        o.location = P[i]; o.scale = (rj, rj, rj); o.visible_shadow = False
 
 def oriented(i, j):
     return edge_geo[(i, j)] if i < j else list(reversed(edge_geo[(j, i)]))
@@ -669,6 +697,9 @@ if "--still" in args:
     scene.render.image_settings.file_format = "PNG"
     bpy.ops.render.render(write_still=True)
 if "--render" in args:
+    # --fstart / --fend: intervallo da renderizzare (l'animazione resta definita sull'intero loop)
+    scene.frame_start = opt("--fstart", 1); scene.frame_end = opt("--fend", FRAMES)
+    scene.render.use_persistent_data = True
     scene.render.filepath = opt("--render", "//render/frame_")
     scene.render.image_settings.file_format = "PNG"
     bpy.ops.render.render(animation=True)
