@@ -170,7 +170,7 @@ function lemon(L, W, p, n = 200) {
   g.computeVertexNormals(); return g;
 }
 const wallMat = new THREE.MeshPhysicalMaterial({
-  color: '#fff0e4', transmission: 1, thickness: 3, ior: 1.42, roughness: 0.05,
+  color: '#f8eadf', transmission: 1, thickness: 3, ior: 1.42, roughness: 0.13,
   attenuationColor: new THREE.Color('#e8b898'), attenuationDistance: 22,
   iridescence: 0.1, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 600],   // richiama i colori del contrasto interferenziale
   clearcoat: 0.0, bumpMap: noiseTex, bumpScale: 0.05, side: THREE.DoubleSide, depthWrite: false, fog: false,
@@ -198,7 +198,8 @@ const cytoShader = (k) => new THREE.ShaderMaterial({
       float g = fbm(p*0.55 + uK*3.1), gr = fbm(p*2.2 + uK*7.0);
       vec3 c = mix(vec3(0.68,0.46,0.38), vec3(0.52,0.48,0.40), g);
       c = mix(c, vec3(0.95,0.72,0.50), smoothstep(0.62,0.78,gr)*0.7);       // granuli rifrangenti
-      float a = 0.02 + 0.10*smoothstep(0.6,0.8,gr);
+      float a = (0.05 + 0.03*g + 0.10*smoothstep(0.6,0.8,gr)) * smoothstep(0.0, 0.35, ndv);
+      c = mix(vec3(0.86,0.70,0.60), c, smoothstep(0.6,0.8,gr));
       gl_FragColor = vec4(c*0.9, a);
     }`,
 });
@@ -210,14 +211,14 @@ const cytoGeo = new THREE.SphereGeometry(1, 128, 96);
   cytoGeo.computeVertexNormals();
 }
 // il citoplasma è un "gel" a trasmissione: rifrange e tinge larva e nuclei che contiene
-const cytoMat = new THREE.MeshPhysicalMaterial({ color: '#f4e0d0', transmission: 1, thickness: 0.5, ior: 1.04, roughness: 0.22,   // thickness è moltiplicato per la scala (~12)
-  attenuationColor: new THREE.Color('#dca888'), attenuationDistance: 22,
+const cytoMat = new THREE.MeshPhysicalMaterial({ color: '#f4e0d0', transmission: 1, thickness: 0.5, ior: 1.04, roughness: 0.26,   // thickness è moltiplicato per la scala (~12)
+  attenuationColor: new THREE.Color('#dca888'), attenuationDistance: 19,
   envMapIntensity: 0.15, specularIntensity: 0.3, depthWrite: false, fog: false });
 const cyto = new THREE.Mesh(cytoGeo, cytoMat); cyto.scale.set(CX, CY, CZ); cyto.renderOrder = 2; scene.add(cyto);
 // granuli (mitocondri, RE): un solo velo trasparente molto leggero, senza bordo lattiginoso
 [1.0].forEach((k, i) => {
   const m = new THREE.Mesh(cytoGeo, cytoShader(0.5));
-  m.scale.set(CX * 0.97, CY * 0.97, CZ * 0.97); m.renderOrder = 8; scene.add(m);
+  m.scale.set(CX, CY, CZ); m.renderOrder = 8; scene.add(m);
 });
 
 // nuclei ipertrofici con nucleolo
