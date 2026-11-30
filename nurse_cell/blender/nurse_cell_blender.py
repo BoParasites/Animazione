@@ -383,7 +383,7 @@ def mat_capillary():
     m, nt, out = new_mat("Capillare")
     b = nt.nodes.new("ShaderNodeBsdfPrincipled")
     pset(b, **{"Base Color": (*hexc("#e89a9a"), 1), "Roughness": 0.45, "IOR": 1.03, "transmission": 0.85,
-               "Alpha": 0.22, "specular": 0.2})
+               "Alpha": 0.2, "specular": 0.2})
     tc = nt.nodes.new("ShaderNodeTexCoord")
     nz = node(nt, "ShaderNodeTexNoise", Scale=1.2, Detail=4.0)          # nuclei endoteliali, irregolarità
     nt.links.new(tc.outputs["Object"], nz.inputs["Vector"])
@@ -392,7 +392,7 @@ def mat_capillary():
     nt.links.new(b.outputs[0], out.inputs["Surface"])
     return m
 cap_m = mat_capillary()
-rbc_m = mat_simple("Globulo_rosso", "#b01a20", rough=0.4, sss=0.35, sheen=0.25)
+rbc_m = mat_simple("Globulo_rosso", "#80161a", rough=0.5, sss=0.4)          # scuro e opaco: niente "lucine"
 
 def rbc_mesh():
     """Globulo rosso biconcavo (profilo di Evans-Fung, scalato)."""
@@ -452,56 +452,174 @@ class Path:
         t = (d - self.L[lo]) / seg
         return self.p[lo].lerp(self.p[hi], t), (self.p[hi] - self.p[lo]).normalized()
 
-N_CAP, RBC_PER, RBC_KEY = 10, 38, 10
+# --- rete capillare: maglia irregolare (anastomosi) sulla superficie della capsula --------------------
+# nodi sparsi a caso sulla capsula + nodi lungo la fibra ospite oltre i poli; ogni nodo è collegato ai
+# vicini più prossimi; il sangue entra da un polo ed esce dall'altro seguendo percorsi attraverso la maglia.
+from mathutils import Quaternion
+RBC_KEY = 10
 ZAX = Vector((0, 0, 1))
-for k in range(N_CAP):
-    # i capillari corrono paralleli alle fibre e si stringono attorno alla capsula (rete circolatoria);
-    # ondulazioni ampie e lente: niente pieghe strette che di profilo sembrano spigoli
-    phi0 = k / N_CAP * 2 * math.pi + rng.random() * 0.3
-    ctrl = []
-    for i in range(41):
-        x = -62 + 124 * i / 40; t = x / (LEN + 0.5)
-        shell = (WID * 1.08 + 0.4) * (1 - t * t) ** 0.72 if abs(t) < 1 else 0
-        R = smax(shell, 6.9) + 0.3 * math.sin(i * 0.7 + k)
-        phi = phi0 + 0.38 * math.sin(x * 0.06 + k * 1.3) + 0.1 * math.sin(x * 0.13 + k * 2.7)
-        ctrl.append((x, R * math.cos(phi), R * math.sin(phi)))
-    path = Path(catmull_rom(ctrl))
-    c = bpy.data.curves.new(f"Capillare_{k}", "CURVE"); c.dimensions = "3D"
-    c.bevel_depth = 0.45; c.bevel_resolution = 4
-    sp_ = c.splines.new("POLY"); sp_.points.add(len(path.p) - 1)
-    for p, co in zip(sp_.points, path.p):
-        p.co = (*co, 1.0)
-    cob = link(bpy.data.objects.new(f"Capillare_{k}", c)); c.materials.append(cap_m); cob.visible_shadow = False
-    direction = 1 if k % 2 else -1
-    # globuli in fila indiana, a gruppi: intervalli irregolari normalizzati sul giro
-    gaps = [0.35 + 1.3 * rng.random() ** 2 for _ in range(RBC_PER)]
-    tot = sum(gaps); u0 = rng.random(); starts = []
-    for g in gaps:
-        starts.append(u0 % 1); u0 += g / tot
-    v = 2 * direction / FRAMES                   # due passaggi per loop (flusso lento, scelta estetica)
-    for i, start in enumerate(starts):
-        o = link(bpy.data.objects.new(f"GR_{k}_{i:02d}", rbc_me))
-        o.scale = (0.85, 0.85, 0.85); o.rotation_mode = "QUATERNION"
-        tilt = Vector(((rng.random() - 0.5), (rng.random() - 0.5), 0)).normalized()
-        tilt_ang = 0.35 * rng.random(); spin0 = rng.random() * 6.28; spin_v = (rng.random() - 0.5) * 0.004
-        # keyframe diretti: posizione lungo il tubo e disco di traverso al flusso (asse Z del disco = tangente).
-        # Dove il globulo ricomincia il giro (fuori inquadratura, x = ±62) due chiavi a 0.01 frame: salto netto.
+
+def vessel_R(x):
+    t = x / (LEN + 0.5)
+    shell = (WID * 1.08 + 0.4) * (1 - t * t) ** 0.72 if abs(t) < 1 else 0
+    return smax(shell, 7.6) + 0.5
+
+def node_pos(x, phi):
+    R = vessel_R(x)
+    return Vector((x, R * math.cos(phi), R * math.sin(phi)))
+
+nodes = []                                   # (x, phi)
+tries = 0
+while len(nodes) < 58 and tries < 20000:     # campionamento "blue noise" sulla capsula
+    tries += 1
+    x = rng.uniform(-0.9, 0.9) * LEN; phi = rng.uniform(0, 2 * math.pi)
+    p = node_pos(x, phi)
+    if all((p - node_pos(*q)).length > 6.3 for q in nodes):
+        nodes.append((x, phi))
+for xs in (-54, -45, -36, -28, 28, 36, 45, 54):   # anelli lungo la fibra ospite, fino ai poli
+    for j in range(5):
+        nodes.append((xs + rng.uniform(-2, 2), (j + 0.5 * (xs % 2)) / 5 * 2 * math.pi + rng.uniform(-0.3, 0.3)))
+ends_l, ends_r = [], []
+for j in range(7):                           # ingressi / uscite, fuori inquadratura
+    ends_l.append(len(nodes)); nodes.append((-62, j / 7 * 2 * math.pi + rng.uniform(-0.3, 0.3)))
+    ends_r.append(len(nodes)); nodes.append((62, j / 7 * 2 * math.pi + rng.uniform(-0.3, 0.3)))
+P = [node_pos(*n) for n in nodes]
+
+edges = set()
+for i, p in enumerate(P):
+        # lungo la fibra ospite i nodi si collegano agli anelli vicini, non a quelli dello stesso anello
+    ring = abs(nodes[i][0]) > 26
+    near = sorted((j for j in range(len(P)) if j != i and not (ring and abs(nodes[j][0] - nodes[i][0]) < 4)),
+                  key=lambda j: (P[j] - p).length)
+    for j in near[:3 if rng.random() < 0.7 else 4]:
+        if (P[j] - p).length < 15:
+            edges.add((min(i, j), max(i, j)))
+adj = {i: set() for i in range(len(P))}
+for i, j in edges:
+    adj[i].add(j); adj[j].add(i)
+
+def edge_points(i, j, seed):
+    """Vaso tra due nodi: segue la superficie, con una sinuosità tangenziale nulla agli estremi."""
+    (x0, f0), (x1, f1) = nodes[i], nodes[j]
+    df = (f1 - f0 + math.pi) % (2 * math.pi) - math.pi
+    n = max(6, int((P[j] - P[i]).length / 0.5))
+    amp = rng.uniform(0.4, 1.4)
+    pts = []
+    for k in range(n + 1):
+        u = k / n
+        x = x0 + (x1 - x0) * u
+        w = amp * math.sin(math.pi * u) * n3(u * 2.5, seed, 0.5)        # sinuosità
+        R = vessel_R(x)
+        phi = f0 + df * u + w / R
+        pts.append(Vector((x + 0.3 * w, R * math.cos(phi), R * math.sin(phi))))
+    return pts
+
+edge_geo, edge_rad = {}, {}
+for n_e, (i, j) in enumerate(sorted(edges)):
+    pts = edge_points(i, j, n_e * 1.7)
+    edge_geo[(i, j)] = pts
+    edge_rad[(i, j)] = rng.uniform(0.36, 0.52)                         # calibro variabile
+    c = bpy.data.curves.new(f"Capillare_{n_e:03d}", "CURVE"); c.dimensions = "3D"
+    c.bevel_depth = edge_rad[(i, j)]; c.bevel_resolution = 3; c.use_fill_caps = True
+    sp_ = c.splines.new("POLY"); sp_.points.add(len(pts) - 1)
+    for pt, co in zip(sp_.points, pts):
+        pt.co = (*co, 1.0)
+    cob = link(bpy.data.objects.new(f"Capillare_{n_e:03d}", c)); c.materials.append(cap_m); cob.visible_shadow = False
+
+def oriented(i, j):
+    return edge_geo[(i, j)] if i < j else list(reversed(edge_geo[(j, i)]))
+
+# percorsi di flusso da sinistra a destra, senza riusare vasi (niente globuli sovrapposti):
+# percorso più breve (Dijkstra) con pesi casuali e penalità per i tratti all'indietro, ripetuto
+import heapq
+used, walks = set(), []
+right = set(ends_r)
+for attempt in range(40):
+    if len(walks) >= 12:
+        break
+    jitter = {e: rng.uniform(1.0, 2.5) for e in edges}
+    dist = {i: 0.0 for i in ends_l}; prev_n = {}
+    heap = [(0.0, i) for i in ends_l]; goal = None
+    while heap:
+        d0, a_ = heapq.heappop(heap)
+        if d0 > dist.get(a_, 1e18):
+            continue
+        if a_ in right:
+            goal = a_; break
+        for b_ in adj[a_]:
+            e = (min(a_, b_), max(a_, b_))
+            if e in used:
+                continue
+            back = max(0.0, nodes[a_][0] - nodes[b_][0])
+            nd = d0 + (P[b_] - P[a_]).length * jitter[e] + 4 * back
+            if nd < dist.get(b_, 1e18):
+                dist[b_] = nd; prev_n[b_] = a_; heapq.heappush(heap, (nd, b_))
+    if goal is None:
+        break
+    chain = [goal]
+    while chain[-1] in prev_n:
+        chain.append(prev_n[chain[-1]])
+    chain.reverse()
+    pts = []
+    for a_, b_ in zip(chain, chain[1:]):
+        used.add((min(a_, b_), max(a_, b_)))
+        seg = oriented(a_, b_)
+        pts += seg if not pts else seg[1:]
+    walks.append(Path(pts))
+
+def add_rbc(name, scale_k):
+    o = link(bpy.data.objects.new(name, rbc_me))
+    sxy = 0.8 * scale_k * rng.uniform(0.92, 1.05)
+    o.scale = (sxy, sxy * rng.uniform(0.85, 1.0), 0.8 * scale_k * rng.uniform(0.9, 1.3))   # leggera deformazione
+    o.rotation_mode = "QUATERNION"
+    return o
+
+n_rbc = 0
+for w_i, path in enumerate(walks):
+    L = path.L[-1]
+    laps = max(1, round(180 / L))                # giri interi per loop: moto ciclico senza stacchi
+    v = laps / FRAMES
+    # treni di globuli stipati alternati a tratti vuoti
+    starts, d = [], rng.uniform(0, 5)
+    while d < L - 1:
+        for _ in range(rng.randint(3, 22)):        # colonna di globuli quasi a contatto
+            if d >= L - 1:
+                break
+            starts.append(d / L); d += rng.uniform(0.35, 0.8)
+        d += rng.uniform(2.0, 12)
+    for start in starts:
+        o = add_rbc(f"GR_{w_i:02d}_{n_rbc:04d}", 1.0); n_rbc += 1
+        tilt = Vector((rng.random() - 0.5, rng.random() - 0.5, 0)).normalized()
+        tilt_ang = 0.6 * rng.random() ** 1.5; spin0 = rng.random() * 6.28; spin_v = (rng.random() - 0.5) * 0.006
+        side = Vector((rng.random() - 0.5, rng.random() - 0.5, rng.random() - 0.5)).normalized()
+        side_amt = 0.1 * rng.random()                # non perfettamente centrato nel lume: niente pile regolari
         frames = list(range(1, FRAMES + 2, RBC_KEY))
-        for nwrap in ((1, 2) if direction > 0 else (0, -1)):
+        for nwrap in range(1, laps + 1):         # rientro dal polo sinistro: salto fuori inquadratura
             fw = 1 + (nwrap - start) / v
             if 1 < fw < FRAMES + 1:
                 frames += [fw - 0.01, fw + 0.01]
         prev = None
         for f in sorted(frames):
             pos, tan = path.at(start + v * (f - 1))
-            q = ZAX.rotation_difference(tan * direction)
-            from mathutils import Quaternion
-            q = q @ Quaternion(tilt, tilt_ang) @ Quaternion(ZAX, spin0 + spin_v * f)
+            off = side - tan * side.dot(tan)
+            if off.length > 1e-6:
+                pos = pos + off.normalized() * side_amt
+            q = ZAX.rotation_difference(tan) @ Quaternion(tilt, tilt_ang) @ Quaternion(ZAX, spin0 + spin_v * f)
             if prev is not None and prev.dot(q) < 0:
                 q.negate()
             prev = q
             o.location = pos; o.rotation_quaternion = q
             o.keyframe_insert("location", frame=f); o.keyframe_insert("rotation_quaternion", frame=f)
+
+# vasi fuori dai percorsi: pochi globuli fermi (flusso lento o stasi), qualcuno vuoto
+for (i, j) in sorted(edges - used):
+    pts = edge_geo[(i, j)]; pth = Path(pts)
+    for _ in range(rng.choice((0, 0, 1, 2, 3))):
+        pos, tan = pth.at(rng.uniform(0.15, 0.85))
+        o = add_rbc(f"GR_fermo_{n_rbc:04d}", 1.0); n_rbc += 1
+        o.location = pos
+        o.rotation_quaternion = ZAX.rotation_difference(tan) @ Quaternion(Vector((1, 0, 0)), rng.uniform(-0.5, 0.5))
+print(f"rete capillare: {len(edges)} vasi, {len(walks)} percorsi di flusso, {n_rbc} globuli rossi")
 
 # ------------------------------------------------------------------ orientamento
 # geometria costruita come nell'anteprima three.js (Y in alto): ruotiamo di +90° su X,
