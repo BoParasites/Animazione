@@ -64,6 +64,10 @@ const REDUCED = !CAPTURE && matchMedia('(prefers-reduced-motion: reduce)').match
 const num = (k, d) => (params.has(k) ? parseFloat(params.get(k)) : d);
 // istante della simulazione da cui parte l'animazione: evita di cominciare con la testa dritta vista dal dorso
 const T_START = num('t0', 5.5), T_RATE = num('trate', 0.975);   // 20 s di video = simulazione da 5,5 a 25 s
+// loop: ogni oscillazione fa un numero intero di cicli nei 20 s di video, così l'ultimo fotogramma si
+// ricollega al primo; la fase all'istante iniziale resta quella della versione normale
+const LOOP = params.has('loop'), T_LOOP = 20 * T_RATE;
+const tp = (t, P) => LOOP ? T_START / P + Math.round(T_LOOP / P) * (t - T_START) / T_LOOP : t / P;
 
 // ---------------------------------------------------------------- utilità
 const TAU = Math.PI * 2;
@@ -320,17 +324,17 @@ function curvature(m, t, out) {
   // k1: flessione dorso-ventrale (negativo = verso ventrale), k2: laterale, tw: torsione (1/mm)
   // il corpo si avvolge verso il lato ventrale; la torsione dà un passo d'elica che separa le estremità
   const head = Math.pow(clamp(1 - m / 0.09, 0, 1), 2);
-  const K0 = 0.53 + 0.05 * Math.sin(TAU * t / 17);
-  let k1 = -(1 - head) * K0 + 0.12 * Math.sin(TAU * (1.2 * m - t / 9.5))
-         + head * (0.3 + 1.8 * Math.sin(TAU * t / 7.3 + 0.4));       // parte anteriore che si flette e oscilla
-  let k2 = 0.1 * Math.sin(TAU * (0.8 * m + t / 12.5) + 0.7)
-         + head * 1.8 * Math.sin(TAU * t / 5.9 + 1.1);
-  const tw = num('tw', 0.13) + 0.03 * Math.sin(TAU * (0.6 * m - t / 15) + 0.3);
+  const K0 = 0.53 + 0.05 * Math.sin(TAU * tp(t, 17));
+  let k1 = -(1 - head) * K0 + 0.12 * Math.sin(TAU * (1.2 * m - tp(t, 9.5)))
+         + head * (0.3 + 1.8 * Math.sin(TAU * tp(t, 7.3) + 0.4));       // parte anteriore che si flette e oscilla
+  let k2 = 0.1 * Math.sin(TAU * (0.8 * m + tp(t, 12.5)) + 0.7)
+         + head * 1.8 * Math.sin(TAU * tp(t, 5.9) + 1.1);
+  const tw = num('tw', 0.13) + 0.03 * Math.sin(TAU * (0.6 * m - tp(t, 15)) + 0.3);
   // oltre la coda del maschio: estremità posteriore libera della femmina, si stacca dalla spirale
   k1 -= 1.0 * smooth(0.86, 0.97, m) * (1 - smooth(0.99, 1.03, m));   // coda del maschio a uncino
   const tail = smooth(0.99, 1.07, m);
-  k1 = lerp(k1, 0.15 + 0.8 * Math.sin(TAU * ((m - 1) * 3.2 - t / 6.2)), tail);
-  k2 += tail * (num('tk2', 0.5) + 0.9 * Math.sin(TAU * ((m - 1) * 2.6 - t / 7.4) + 0.5));
+  k1 = lerp(k1, 0.15 + 0.8 * Math.sin(TAU * ((m - 1) * 3.2 - tp(t, 6.2))), tail);
+  k2 += tail * (num('tk2', 0.5) + 0.9 * Math.sin(TAU * ((m - 1) * 2.6 - tp(t, 7.4)) + 0.5));
   out[0] = k1; out[1] = k2; out[2] = tw;
 }
 
@@ -338,8 +342,8 @@ function buildSpine(t) {
   const { P, T, N, B } = SP;
   const i0 = Math.round(0.5 / M_MAX * (NM - 1));
   // orientamento lento dell'intera coppia: la spirale ruota e mostra l'interno con il canale
-  const yaw = num('yaw', 0.62 + 0.33 * Math.sin(TAU * t / 23 + 0.4));
-  const tilt = num('tilt', 0.3 + 0.1 * Math.sin(TAU * t / 29 + 1.3));
+  const yaw = num('yaw', 0.62 + 0.33 * Math.sin(TAU * tp(t, 23) + 0.4));
+  const tilt = num('tilt', 0.3 + 0.1 * Math.sin(TAU * tp(t, 29) + 1.3));
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, yaw, 0, 'YXZ'));
   const t0 = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
   const n0 = new THREE.Vector3(0, -1, 0).applyQuaternion(q);
@@ -426,7 +430,7 @@ function maleSection(m, t) {
   // parametri della sezione: larghezza della lamina w, spessore th, angolo di arrotolamento phi.
   // Nel collo (can = 0) la lamina si riduce a un cilindro pieno.
   const can = smooth(0.062, 0.125, m);
-  const phiC = PHI_MEAN + 0.28 * Math.sin(TAU * (1.7 * m + t / 13));
+  const phiC = PHI_MEAN + 0.28 * Math.sin(TAU * (1.7 * m + tp(t, 13)));
   // verso la coda i margini del canale si aprono e la lamina si distende: estremità appiattita a spatola
   const open = smooth(0.84, 0.985, m);
   let phi = lerp(0.5, phiC, can) * (1 - 0.55 * open);
@@ -435,7 +439,7 @@ function maleSection(m, t) {
   const yTop = lerp(FORE_Y, RHO_C, can);
   const thin = 0.45 * can;
   const xs = 1;
-  let sc = 1 + 0.035 * can * Math.sin(TAU * (3.2 * m - t / 3.4));
+  let sc = 1 + 0.035 * can * Math.sin(TAU * (3.2 * m - tp(t, 3.4)));
   sc *= lerp(0.8, 1, smooth(M_OS, 0.06, m));           // la parte anteriore si assottiglia verso la ventosa orale
   sc *= 1 - 0.3 * smooth(0.8, 0.985, m);              // coda che si assottiglia gradualmente
   const sqy = 1 - 0.25 * smooth(0.86, 0.99, m);      // e si appiattisce verso la punta
@@ -515,7 +519,7 @@ function updateMale(t) {
   maleSection(M_OS, t);
   for (let k = 0; k < K1; k++) { bx[k] = sx[k]; by[k] = sy[k] - FORE_Y; }
   osC.copy(fj.P).addScaledVector(fj.N, FORE_Y);
-  const pulse = Math.sin(TAU * t / 2.3);
+  const pulse = Math.sin(TAU * tp(t, 2.3));
   let zPrev = 0;
   for (let i = I_OS - 1; i >= 0; i--) {
     const tau = 1 - mOf[i] / M_OS;
@@ -602,7 +606,7 @@ const _pos = new THREE.Vector3(), _axis = new THREE.Vector3();
 function placeMaleSuckers(t) {
   // ventrale: disco sul lato ventrale del collo, aperto in basso e leggermente in avanti
   const f = spineAt(M_VS);
-  const pv = Math.sin(TAU * t / 3.7 + 1);
+  const pv = Math.sin(TAU * tp(t, 3.7) + 1);
   _axis.copy(f.N).multiplyScalar(-Math.cos(0.55)).addScaledVector(f.T, -Math.sin(0.55));
   _pos.copy(f.P).addScaledVector(f.N, FORE_Y - 0.08);
   orient(ventral, _pos, _axis, f.B, 1.08 + 0.05 * pv, 1.05 - 0.05 * pv, 1.08 + 0.05 * pv);
@@ -650,7 +654,7 @@ function femaleRadius(sg, t, free) {
   r *= 1 - 0.32 * smooth(L_F - 1.3, L_F, sg);
   const a = clamp(sg / 0.035, 0, 1), b = clamp((L_F - sg) / 0.14, 0, 1);
   r *= Math.sqrt(a * (2 - a)) * Math.sqrt(b * (2 - b));
-  r *= 1 + 0.06 * free * Math.sin(TAU * (sg * 1.25 - t / 2.9));
+  r *= 1 + 0.06 * free * Math.sin(TAU * (sg * 1.25 - tp(t, 2.9)));
   return r;
 }
 
@@ -666,8 +670,8 @@ function buildFemaleHead(t) {
   for (let k = 1; k < NH; k++) {
     const s = (k - 0.5) * ds;
     const ex = 1 - smooth(0, 0.55, s), fr = smooth(0.3, 0.9, s);
-    const k1 = num('hk1', -3.2) * ex + 1.5 * fr * Math.sin(TAU * (s / 1.0 - t / 5.7));
-    const k2 = num('hk2', 1.8) * ex + 1.9 * fr * Math.sin(TAU * (s / 0.85 - t / 4.6) + 1.2);
+    const k1 = num('hk1', -3.2) * ex + 1.5 * fr * Math.sin(TAU * (s / 1.0 - tp(t, 5.7)));
+    const k2 = num('hk2', 1.8) * ex + 1.9 * fr * Math.sin(TAU * (s / 0.85 - tp(t, 4.6)) + 1.2);
     Tn.copy(T).addScaledVector(N, ds * k1).addScaledVector(B, ds * k2).normalize();
     N.addScaledVector(Tn, -N.dot(Tn)).normalize();
     P.addScaledVector(_w.copy(T).add(Tn), 0.5 * ds);
@@ -711,7 +715,7 @@ function updateFemale(t) {
   const NJ = new THREE.Vector3(fN[I_FJ * 3], fN[I_FJ * 3 + 1], fN[I_FJ * 3 + 2]); NJ.addScaledVector(TJ, -NJ.dot(TJ)).normalize();
   const CJ = new THREE.Vector3(fc[I_FJ * 3], fc[I_FJ * 3 + 1], fc[I_FJ * 3 + 2]);
   const rJ = femaleRadius(S_OS, t, 1);
-  const fpulse = Math.sin(TAU * t / 1.9 + 0.7);
+  const fpulse = Math.sin(TAU * tp(t, 1.9) + 0.7);
   for (let i = 0; i < FR; i++) {
     let r, ay = 1;
     if (i < I_FJ) {
@@ -768,8 +772,8 @@ const DIST = num('dist', 10.2);
 function autoCamera(t) {
   // spin=n: la camera (con le softbox) fa n giri attorno alla coppia nei 20 s di video, come un piatto rotante
   const spin = TAU * num('spin', 0) * (t - T_START) / (T_RATE * 20);
-  const az = num('az', 0.16 * Math.sin(TAU * t / 41) + 0.04) + spin;
-  const el = num('el', 0.2 + 0.06 * Math.sin(TAU * t / 33 + 1.0));
+  const az = num('az', 0.16 * Math.sin(TAU * tp(t, 41)) + 0.04) + spin;
+  const el = num('el', 0.2 + 0.06 * Math.sin(TAU * tp(t, 33) + 1.0));
   camera.position.set(DIST * Math.sin(az) * Math.cos(el), DIST * Math.sin(el), DIST * Math.cos(az) * Math.cos(el));
   if (params.has('fm')) { const f = spineAt(num('fm', 0)); camera.position.add(f.P); camera.lookAt(f.P); }
   else if (params.has('fo')) {     // guarda dentro la ventosa orale del maschio, lungo il suo asse
