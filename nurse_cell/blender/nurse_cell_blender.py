@@ -204,8 +204,10 @@ def mat_simple(name, color, rough=0.5, transmission=0.0, sss=0.0, sheen=0.0, coa
     nt.links.new(b.outputs[0], out.inputs["Surface"])
     return m
 
-# larva: ambra traslucida; lungo la curva (UV: U = lunghezza, V = circonferenza) stichosoma scuro davanti,
-# intestino più chiaro dietro; annulazioni della cuticola in rilievo
+# larva: ambra traslucida, superficie liscia con le sole annulazioni finissime della cuticola.
+# Lungo la curva (UV: U = lunghezza) il tono passa gradualmente dalla metà anteriore, un po' più scura
+# (dove sta lo stichosoma), a quella posteriore. Lo stichosoma non è disegnato come bande: nella larva
+# vera è una fila di cellule interne lungo l'esofago, non anelli sulla superficie.
 def mat_larva():
     m, nt, out = new_mat("Larva_L1")
     b = nt.nodes.new("ShaderNodeBsdfPrincipled")
@@ -217,29 +219,15 @@ def mat_larva():
     tc = nt.nodes.new("ShaderNodeTexCoord")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ"); nt.links.new(tc.outputs["UV"], sep.inputs[0])
     s = sep.outputs["X"]
-    # annulazioni
-    mul = node(nt, "ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 3200.0     # ~500 annuli (2 pi rad ciascuno)
+    # annulazioni della cuticola (~500, appena percettibili)
+    mul = node(nt, "ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 3200.0
     sn = node(nt, "ShaderNodeMath"); sn.operation = "SINE"
     nt.links.new(s, mul.inputs[0]); nt.links.new(mul.outputs[0], sn.inputs[0])
     bump = node(nt, "ShaderNodeBump", Strength=0.12)
     nt.links.new(sn.outputs[0], bump.inputs["Height"]); nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
-    # stichociti: dischi scuri a passo regolare nella metà anteriore
-    mul2 = node(nt, "ShaderNodeMath"); mul2.operation = "MULTIPLY"; mul2.inputs[1].default_value = 95.0
-    fr = node(nt, "ShaderNodeMath"); fr.operation = "FRACT"
-    nt.links.new(s, mul2.inputs[0]); nt.links.new(mul2.outputs[0], fr.inputs[0])
-    disc = ramp(nt, [(0.55, (0, 0, 0)), (0.62, (1, 1, 1))])
-    nt.links.new(fr.outputs[0], disc.inputs["Fac"])
-    front = ramp(nt, [(0.04, (0, 0, 0)), (0.07, (1, 1, 1)), (0.44, (1, 1, 1)), (0.48, (0, 0, 0))])
-    nt.links.new(s, front.inputs["Fac"])
-    stich = node(nt, "ShaderNodeMath"); stich.operation = "MULTIPLY"
-    nt.links.new(disc.outputs["Color"], stich.inputs[0]); nt.links.new(front.outputs["Color"], stich.inputs[1])
-    body = ramp(nt, [(0.0, hexc("#a87a55")), (0.45, hexc("#9a6e4c")), (0.5, hexc("#b48c62")), (1.0, hexc("#ad8660"))])
+    body = ramp(nt, [(0.0, hexc("#a37552")), (0.3, hexc("#9e7150")), (0.6, hexc("#b08960")), (1.0, hexc("#ad8660"))])
     nt.links.new(s, body.inputs["Fac"])
-    mix = nt.nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"
-    stichk = node(nt, "ShaderNodeMath"); stichk.operation = "MULTIPLY"; stichk.inputs[1].default_value = 0.45
-    nt.links.new(stich.outputs[0], stichk.inputs[0]); nt.links.new(stichk.outputs[0], mix.inputs["Factor"])
-    nt.links.new(body.outputs["Color"], mix.inputs[6]); mix.inputs[7].default_value = (*hexc("#5a2a1e"), 1)
-    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+    nt.links.new(body.outputs["Color"], b.inputs["Base Color"])
     nt.links.new(b.outputs[0], out.inputs["Surface"])
     return m
 

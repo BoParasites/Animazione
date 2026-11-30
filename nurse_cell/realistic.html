@@ -77,13 +77,6 @@ function larvaColor(ctx, w, h) {
   const g = ctx.createLinearGradient(0, 0, w, 0);
   g.addColorStop(0, '#b8743f'); g.addColorStop(0.45, '#a86a40'); g.addColorStop(0.5, '#c08850'); g.addColorStop(1, '#b8824c');
   ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-  // stichosoma: catena di stichociti discoidali (metà anteriore)
-  for (let x = w * 0.05; x < w * 0.45; x += w / 95) {
-    ctx.fillStyle = 'rgba(110,50,35,0.28)';
-    ctx.fillRect(x, 0, w / 95 * 0.62, h);
-    ctx.fillStyle = 'rgba(255,215,160,0.14)';
-    ctx.fillRect(x + w / 95 * 0.62, 0, w / 95 * 0.12, h);
-  }
   // intestino granulare + primordio genitale (metà posteriore)
   for (let i = 0; i < 9000; i++) {
     const x = w * (0.5 + 0.47 * rand()), y = h * rand();
