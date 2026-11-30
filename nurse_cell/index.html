@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nurse cell</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1a1838; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #vig { position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 55%, rgba(5,3,20,.55) 100%); }
+</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+<script type="module">
+/*
+ * Nurse cell di Trichinella spiralis (larva L1 nel muscolo striato).
+ * Unità: 1 = 10 µm. Dimensioni indicative:
+ *   capsula di collagene ~ 500 x 280 µm, citoplasma della nurse cell ~ 340 x 240 µm,
+ *   larva L1 ~ 1 mm di lunghezza, ~ 30 µm di diametro, avvolta a spirale (~2.4 giri),
+ *   rete di capillari attorno alla capsula, fibre muscolari intorno.
+ * Le stesse costanti sono riusate in blender/nurse_cell_blender.py.
+ */
+import * as THREE from 'three';
+
+const P = new URLSearchParams(location.search);
+const CAPTURE = P.has('capture');
+const LOOP = 60;                        // secondi: l'animazione è ciclica
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: CAPTURE });
+renderer.setPixelRatio(CAPTURE ? 1 : Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(28, 1, 1, 600);
+
+function resize() {
+  const w = CAPTURE ? +(P.get('w') || 1920) : innerWidth;
+  const h = CAPTURE ? +(P.get('h') || 1080) : innerHeight;
+  renderer.setSize(w, h, !CAPTURE);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+// ------------------------------------------------------------------ GLSL comune
+const NOISE = /* glsl */`
+float hash(vec3 p){ p = fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+float vnoise(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
+  return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+             mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z); }
+float fbm(vec3 p){ float a=0.5, s=0.0; for(int i=0;i<4;i++){ s+=a*vnoise(p); p*=2.03; a*=0.5; } return s; }
+`;
+const VERT = /* glsl */`
+varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv; varying vec3 vO;
+void main(){
+  vUv = uv; vO = position;
+  mat4 M = modelMatrix;
+#ifdef USE_INSTANCING
+  M = modelMatrix * instanceMatrix;
+#endif
+  vec4 w = M * vec4(position,1.0); vW = w.xyz;
+  vN = normalize(mat3(M) * normal);
+  vV = normalize(cameraPosition - w.xyz);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const LIGHT = /* glsl */`
+varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv; varying vec3 vO;
+const vec3 L1 = normalize(vec3(-0.5, 0.7, 0.6));
+const vec3 L2 = normalize(vec3(0.6, -0.3, 0.4));
+float fade(vec3 w){ float d = distance(w, cameraPosition); return clamp(1.0 - (d-60.0)/110.0, 0.0, 1.0); }
+`;
+function mat(frag, uniforms = {}, opts = {}) {
+  return new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: NOISE + LIGHT + frag,
+    uniforms: Object.assign({ uT: { value: 0 } }, uniforms), ...opts });
+}
+const BG = new THREE.Color('#1c1a3d');
+scene.background = BG;
+
+// ------------------------------------------------------------------ fibre muscolari
+const fiberMat = mat(/* glsl */`
+uniform float uT;
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  float band = 0.5 + 0.5*sin(vO.y*5.5 + 0.6*fbm(vO*0.3));           // striatura (sarcomeri, stilizzati)
+  float g = fbm(vO*0.8);
+  vec3 c = mix(vec3(0.30,0.20,0.45), vec3(0.55,0.32,0.42), band*0.6+g*0.4);
+  c *= 0.55 + 0.45*max(dot(n,L1),0.0);
+  c += vec3(0.35,0.30,0.55) * pow(1.0-ndv, 3.0);
+  float a = (0.28 + 0.35*pow(1.0-ndv,2.0)) * fade(vW);
+  gl_FragColor = vec4(mix(vec3(0.11,0.10,0.24), c, a), 1.0);
+}`);
+function fiber(x, y, z, r, len, rot = 0) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 48, 1, true), fiberMat);
+  m.rotation.z = Math.PI / 2; m.rotation.x = rot;
+  m.position.set(x, y, z); scene.add(m); return m;
+}
+// fibre attorno (dietro e di lato); la fibra ospite continua oltre i poli della capsula
+[[0,-34,-30,11],[0,-8,-42,13],[0,24,-38,12],[0,40,-12,10],[0,-38,4,9],[0,6,-70,14],[0,-30,-75,13],[0,42,-60,12]]
+  .forEach(([x,y,z,r]) => fiber(x, y, z, r, 320));
+// fibra ospite: la nurse cell occupa un tratto della fibra muscolare, che continua oltre i poli
+const hostMat = mat(/* glsl */`
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  float band = 0.5 + 0.5*sin(vO.y*5.5 + 0.6*fbm(vO*0.3));
+  vec3 c = mix(vec3(0.40,0.30,0.62), vec3(0.62,0.40,0.55), band);
+  float a = (0.03 + 0.30*pow(1.0-ndv,3.0)) * fade(vW);
+  gl_FragColor = vec4(c, a);
+}`, {}, { transparent: true, depthWrite: false, side: THREE.DoubleSide });
+const host = new THREE.Mesh(new THREE.CylinderGeometry(16.5, 16.5, 320, 64, 1, true), hostMat);
+host.rotation.z = Math.PI / 2; host.renderOrder = 20; scene.add(host);
+
+// ------------------------------------------------------------------ capsula di collagene (forma a limone)
+const LEN = 25.5, WID = 14;                         // semiasse lungo e raggio massimo della parete esterna
+function lemon(L, W, p, n = 160) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const t = -1 + 2 * i / n;
+    const r = W * Math.pow(1 - t * t, p) * (1 - 0.06 * t);     // leggera asimmetria tra i poli
+    pts.push(new THREE.Vector2(Math.max(r, 0.001), t * L));
+  }
+  return new THREE.LatheGeometry(pts, 128).rotateZ(Math.PI / 2);
+}
+const wallMat = mat(/* glsl */`
+uniform float uT;
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  float fr = pow(1.0-ndv, 2.2);
+  float fib = fbm(vec3(vO.x*0.25, vO.y*1.6, vO.z*1.6));       // fibrille di collagene lungo l'asse
+  vec3 warm = vec3(1.0, 0.62, 0.30), cool = vec3(0.45, 0.80, 0.85), hot = vec3(1.0, 0.35, 0.55);
+  float side = smoothstep(-20.0, 20.0, vO.x);
+  vec3 c = mix(mix(cool, warm, smoothstep(-0.6,0.4,dot(n,L1))), hot, side*0.45);
+  c *= 0.75 + 0.5*fib;
+  float a = 0.06 + 0.85*fr;
+  gl_FragColor = vec4(c*(0.5+fr), a);
+}`, {}, { transparent: true, depthWrite: false, side: THREE.DoubleSide });
+const wall = new THREE.Mesh(lemon(LEN, WID, 0.72), wallMat);
+wall.renderOrder = 10; scene.add(wall);
+const wallIn = new THREE.Mesh(lemon(LEN - 2.2, WID - 1.8, 0.62), wallMat);
+wallIn.renderOrder = 9; scene.add(wallIn);
+
+// ------------------------------------------------------------------ citoplasma della nurse cell
+const CX = 17, CY = 12.2, CZ = 11.5;                 // semiassi dell'ellissoide citoplasmatico
+const cytoMat = mat(/* glsl */`
+uniform float uT;
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  float g = fbm(vO*1.7 + vec3(0.0, 0.0, uT*0.03));          // granulosità (mitocondri, RE)
+  float gg = fbm(vO*5.0);
+  vec3 c = mix(vec3(0.75,0.38,0.22), vec3(0.35,0.55,0.45), g);
+  c = mix(c, vec3(1.0,0.78,0.5), smoothstep(0.62,0.8,gg)*0.6);
+  c *= 0.55 + 0.6*max(dot(n,L1),0.0);
+  float a = 0.20 + 0.45*pow(1.0-ndv, 1.6) + 0.1*gg;
+  gl_FragColor = vec4(c, a);
+}`, {}, { transparent: true, depthWrite: false });
+const cyto = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), cytoMat);
+cyto.scale.set(CX, CY, CZ); cyto.renderOrder = 8; scene.add(cyto);
+// faccia posteriore, più scura: dà spessore al volume
+const cytoBack = new THREE.Mesh(cyto.geometry, mat(/* glsl */`
+void main(){ float g = fbm(vO*2.2); gl_FragColor = vec4(mix(vec3(0.28,0.16,0.18), vec3(0.20,0.30,0.26), g), 0.85); }`,
+  {}, { transparent: true, side: THREE.BackSide, depthWrite: false }));
+cytoBack.scale.copy(cyto.scale); cytoBack.renderOrder = 1; scene.add(cytoBack);
+
+// nuclei ipertrofici della nurse cell, sparsi soprattutto in periferia
+const rand = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+const nucMat = mat(/* glsl */`
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  float chrom = fbm(vO*6.0);
+  vec3 c = mix(vec3(0.50,0.28,0.40), vec3(0.85,0.60,0.55), chrom);
+  c *= 0.6 + 0.5*max(dot(n,L1),0.0);
+  c += vec3(1.0,0.85,0.7)*pow(1.0-ndv,3.0)*0.6;
+  gl_FragColor = vec4(c, 0.5);
+}`, {}, { transparent: true, depthWrite: false });
+const nucGeo = new THREE.SphereGeometry(1, 24, 16);
+const nuclei = [];
+for (let i = 0; i < 46; i++) {
+  const u = rand() * 2 - 1, ph = rand() * Math.PI * 2, rr = 0.78 + 0.17 * rand();
+  const s = Math.sqrt(1 - u * u);
+  const m = new THREE.Mesh(nucGeo, nucMat);
+  m.position.set(CX * u * rr, CY * s * Math.cos(ph) * rr, CZ * s * Math.sin(ph) * rr);
+  const k = 0.75 + 0.45 * rand();
+  m.scale.set(1.1 * k, 0.8 * k, 0.65 * k);
+  m.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+  m.renderOrder = 5; scene.add(m); nuclei.push(m);
+}
+
+// ------------------------------------------------------------------ larva L1 avvolta a spirale
+const NS = 700, NR = 28, TURNS = 2.45;
+const larvaGeo = new THREE.BufferGeometry();
+const lpos = new Float32Array((NS + 1) * (NR + 1) * 3), lnor = new Float32Array(lpos.length), luv = new Float32Array((NS + 1) * (NR + 1) * 2);
+const lidx = [];
+for (let i = 0; i < NS; i++) for (let j = 0; j < NR; j++) {
+  const a = i * (NR + 1) + j, b = a + NR + 1;
+  lidx.push(a, b, a + 1, b, b + 1, a + 1);
+}
+for (let i = 0; i <= NS; i++) for (let j = 0; j <= NR; j++) {
+  luv[(i * (NR + 1) + j) * 2] = i / NS; luv[(i * (NR + 1) + j) * 2 + 1] = j / NR;
+}
+larvaGeo.setIndex(lidx);
+larvaGeo.setAttribute('position', new THREE.BufferAttribute(lpos, 3));
+larvaGeo.setAttribute('normal', new THREE.BufferAttribute(lnor, 3));
+larvaGeo.setAttribute('uv', new THREE.BufferAttribute(luv, 2));
+
+// s = 0 testa (anteriore, più sottile, all'esterno), s = 1 coda (all'interno della spirale)
+function larvaRadius(s) {
+  let r = 1.25 + 0.45 * s;
+  const head = Math.min(1, s / 0.025), tail = Math.min(1, (1 - s) / 0.04);
+  return r * Math.sqrt(head * (2 - head)) * Math.pow(tail * (2 - tail), 0.7);
+}
+function larvaPoint(s, t, out) {
+  const drift = 0.18 * Math.sin(2 * Math.PI * t / LOOP);                 // scivolamento lento lungo la spirale
+  const th = 0.35 + drift + s * TURNS * 2 * Math.PI;
+  const wave = 0.32 * Math.sin(34 * s - 2 * Math.PI * 3 * t / LOOP);     // onda lenta, appena percettibile
+  const rad = 10.6 - 7.0 * s + wave;
+  const z = 4.6 * (s - 0.5) + 0.35 * Math.sin(21 * s + 2 * Math.PI * 2 * t / LOOP);
+  return out.set(1.27 * rad * Math.cos(th), 0.98 * rad * Math.sin(th), z);
+}
+const _p = Array.from({ length: NS + 1 }, () => new THREE.Vector3());
+const _t = Array.from({ length: NS + 1 }, () => new THREE.Vector3());
+function updateLarva(t) {
+  for (let i = 0; i <= NS; i++) larvaPoint(i / NS, t, _p[i]);
+  for (let i = 0; i <= NS; i++) _t[i].subVectors(_p[Math.min(NS, i + 1)], _p[Math.max(0, i - 1)]).normalize();
+  let nrm = new THREE.Vector3(0, 0, 1).cross(_t[0]).normalize();
+  const bin = new THREE.Vector3(), v = new THREE.Vector3();
+  for (let i = 0; i <= NS; i++) {
+    if (i > 0) { nrm.sub(v.copy(_t[i]).multiplyScalar(nrm.dot(_t[i]))).normalize(); }   // trasporto parallelo
+    bin.crossVectors(_t[i], nrm);
+    const s = i / NS, r = larvaRadius(s);
+    for (let j = 0; j <= NR; j++) {
+      const a = j / NR * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      const k = (i * (NR + 1) + j) * 3;
+      const nx = nrm.x * ca + bin.x * sa, ny = nrm.y * ca + bin.y * sa, nz = nrm.z * ca + bin.z * sa;
+      lpos[k] = _p[i].x + nx * r; lpos[k + 1] = _p[i].y + ny * r; lpos[k + 2] = _p[i].z + nz * r;
+      lnor[k] = nx; lnor[k + 1] = ny; lnor[k + 2] = nz;
+    }
+  }
+  larvaGeo.attributes.position.needsUpdate = true;
+  larvaGeo.attributes.normal.needsUpdate = true;
+  larvaGeo.computeBoundingSphere();
+}
+const larvaMat = mat(/* glsl */`
+uniform float uT;
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  float s = vUv.x;
+  float annul = 0.5 + 0.5*sin(s*1400.0);                          // annulazioni della cuticola
+  // stichosoma: catena di stichociti discoidali nella metà anteriore
+  float st = (1.0 - smoothstep(0.42, 0.48, s)) * smoothstep(0.03, 0.06, s);
+  float disc = smoothstep(0.15, 0.5, abs(fract(s*95.0)-0.5)*2.0);
+  // intestino e primordio genitale nella metà posteriore
+  float gut = smoothstep(0.45, 0.52, s) * (1.0 - smoothstep(0.97, 1.0, s));
+  float g = fbm(vec3(s*300.0, vUv.y*6.0, 0.0));
+  float core = pow(ndv, 1.5);                                      // il centro del tubo mostra l'interno
+  vec3 body = vec3(0.92, 0.55, 0.28);
+  vec3 inside = mix(vec3(0.55,0.32,0.22), vec3(0.75,0.62,0.38), g);
+  inside = mix(inside, vec3(0.45,0.25,0.22), st*disc*0.7);
+  inside = mix(inside, vec3(0.42,0.45,0.30), gut*0.5);
+  vec3 c = mix(body, inside, core*0.8);
+  c *= 0.55 + 0.55*max(dot(n,L1),0.0) + 0.15*max(dot(n,L2),0.0);
+  c *= 0.9 + 0.1*annul;
+  c += vec3(1.0,0.85,0.6) * pow(1.0-ndv, 2.5) * 0.9;              // bordo brillante della cuticola
+  c += vec3(1.0,0.9,0.7) * pow(max(dot(reflect(-L1,n), vV),0.0), 30.0) * 0.35;
+  gl_FragColor = vec4(c, 1.0);
+}`);
+const larva = new THREE.Mesh(larvaGeo, larvaMat);
+larva.renderOrder = 2; scene.add(larva);
+
+// ------------------------------------------------------------------ rete di capillari con globuli rossi
+const capMat = mat(/* glsl */`
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  vec3 c = mix(vec3(0.85,0.30,0.38), vec3(1.0,0.65,0.70), pow(1.0-ndv,2.0));
+  c *= 0.6 + 0.5*max(dot(n,L1),0.0);
+  gl_FragColor = vec4(c, (0.06 + 0.38*pow(1.0-ndv,2.0))*fade(vW));
+}`, {}, { transparent: true, depthWrite: false });
+const capCurves = [];
+for (let k = 0; k < 7; k++) {
+  const phi0 = k / 7 * Math.PI * 2 + rand() * 0.4, pts = [];
+  for (let i = 0; i <= 24; i++) {
+    const x = -42 + 84 * i / 24;
+    const t = x / (LEN + 3);
+    const shell = Math.abs(t) < 1 ? (WID + 1.6) * Math.pow(1 - t * t, 0.6) : 0;
+    const R = Math.max(shell, 3.5 + 0.8 * Math.sin(k + i)) + 0.6 * Math.sin(i * 1.3 + k);
+    const phi = phi0 + 0.45 * Math.sin(i * 0.5 + k * 1.7) + 0.02 * x;
+    pts.push(new THREE.Vector3(x, R * Math.cos(phi), R * Math.sin(phi)));
+  }
+  const c = new THREE.CatmullRomCurve3(pts); capCurves.push(c);
+  const m = new THREE.Mesh(new THREE.TubeGeometry(c, 240, 0.42, 12), capMat);
+  m.renderOrder = 11; scene.add(m);
+}
+const RBC_PER = 14;
+const rbcMat = mat(/* glsl */`
+void main(){
+  vec3 n = normalize(vN); float ndv = abs(dot(n, vV));
+  vec3 c = vec3(0.80,0.22,0.25) * (0.55 + 0.6*max(dot(n,L1),0.0)) + vec3(1.0,0.5,0.5)*pow(1.0-ndv,3.0)*0.5;
+  gl_FragColor = vec4(c, 0.9*fade(vW));
+}`, {}, { transparent: true, depthWrite: false });
+const rbc = new THREE.InstancedMesh(new THREE.SphereGeometry(0.38, 16, 10).scale(1, 1, 0.42), rbcMat, capCurves.length * RBC_PER);
+rbc.renderOrder = 12; scene.add(rbc);
+const rbcPhase = Array.from({ length: rbc.count }, () => rand());
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
+function updateRBC(t) {
+  for (let k = 0; k < capCurves.length; k++) for (let i = 0; i < RBC_PER; i++) {
+    const id = k * RBC_PER + i;
+    const u = (rbcPhase[id] + i / RBC_PER + t / LOOP * 2 * (k % 2 ? 1 : -1) + 10) % 1;   // flusso lento, ciclico
+    capCurves[k].getPointAt(u, _v);
+    _e.set(id * 1.3 + t * 0.2, id * 0.7, id * 2.1); _q.setFromEuler(_e);
+    _m.compose(_v, _q, _one); rbc.setMatrixAt(id, _m);
+  }
+  rbc.instanceMatrix.needsUpdate = true;
+}
+
+// ------------------------------------------------------------------ particelle in sospensione (profondità)
+const dustGeo = new THREE.BufferGeometry(), dn = 260, dp = new Float32Array(dn * 3);
+for (let i = 0; i < dn; i++) { dp[i*3] = (rand()-.5)*160; dp[i*3+1] = (rand()-.5)*90; dp[i*3+2] = (rand()-.5)*120; }
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dp, 3));
+const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: 0x9a88d8, size: 0.25, transparent: true, opacity: 0.35, depthWrite: false }));
+scene.add(dust);
+
+// ------------------------------------------------------------------ camera e ciclo
+function frame(t) {
+  const w = 2 * Math.PI * t / LOOP;
+  const az = 0.55 * Math.sin(w);                       // oscillazione lenta, ±31°
+  const el = 0.22 * Math.sin(w * 2 + 0.6) + 0.12;
+  const d = 78 - 8 * (0.5 - 0.5 * Math.cos(w));
+  camera.position.set(d * Math.sin(az) * Math.cos(el), d * Math.sin(el), d * Math.cos(az) * Math.cos(el));
+  camera.lookAt(0, 0, 0);
+  updateLarva(t); updateRBC(t);
+  for (const m of [wallMat, cytoMat, larvaMat]) m.uniforms.uT.value = t;
+  dust.rotation.y = 0.02 * Math.sin(w);
+  renderer.render(scene, camera);
+}
+window.renderAt = (t) => frame(t);
+if (!CAPTURE) {
+  const t0 = performance.now();
+  renderer.setAnimationLoop(() => frame(((performance.now() - t0) / 1000) % LOOP));
+} else {
+  frame(+(P.get('t') || 0));
+  window.READY = true;
+}
+</script>
+</body>
+</html>
