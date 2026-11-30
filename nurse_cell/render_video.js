@@ -10,9 +10,9 @@ const srv = http.createServer((q, r) => {
 (async () => {
   const port = srv.address().port;
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const pg = await b.newPage({ viewport: { width: 1920, height: 1080 } });
+  const pg = await b.newPage({ viewport: { width: +(process.env.W || 1920), height: +(process.env.H || 1080) } });
   pg.on('console', m => console.log('page:', m.text())); pg.on('pageerror', e => console.log('ERR', e.message));
-  await pg.goto(`http://localhost:${port}/?capture&t=0`); await pg.waitForFunction('window.READY');
+  await pg.goto(`http://localhost:${port}/${process.env.PAGE || 'index.html'}?capture&t=0&w=${process.env.W || 1920}&h=${process.env.H || 1080}`); await pg.waitForFunction('window.READY');
   const shot = async t => { await pg.evaluate(t => renderAt(t), t); return pg.screenshot({ type: 'png' }); };
   if (process.argv[2] === 'preview') {
     for (const t of process.argv[3].split(',').map(Number)) fs.writeFileSync(`preview_${t}.png`, await shot(t));

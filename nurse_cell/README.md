@@ -11,6 +11,9 @@ oscillazione della camera.
 - `node render_video.js 60 30 nurse_cell.mp4` → video 1920×1080 (Playwright + ffmpeg).
 - `node render_video.js preview 0,15,30` → fotogrammi PNG di controllo.
 
+- `realistic.html`: versione PBR (trasmissione, AgX, profondità di campo) per avvicinarsi al look di Cycles.
+  Video: `PAGE=realistic.html W=1280 H=720 node render_video.js 20 30 out.mp4` (~10 s/frame in software).
+
 ## Fase 2 – Blender
 - `blender/nurse_cell_blender.py` ricostruisce la stessa scena (stesse costanti) con materiali Cycles:
   collagene a trasmissione, citoplasma volumetrico, larva con subsurface, globuli rossi su Follow Path.

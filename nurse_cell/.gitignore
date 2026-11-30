@@ -2,3 +2,5 @@ preview_*.png
 render.log
 blender/render/
 nurse_cell.mp4
+render_pbr.log
+nurse_cell_pbr_20s.mp4
