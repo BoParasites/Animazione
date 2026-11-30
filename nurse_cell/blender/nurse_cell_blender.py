@@ -262,7 +262,7 @@ for row in range(-8, 5):
         r = 4.3 + 1.6 * rng.random()
         y = col * 10.6 + (row & 1) * 5.3 + (rng.random() - 0.5) * 2.2
         z = row * 9.2 + (rng.random() - 0.5) * 2.2
-        if math.hypot(y, z) < WID + 2.5 + r:      # spazio della nurse cell
+        if math.hypot(y, z) < WID + 4.5 + r:      # spazio della nurse cell e della sua rete capillare
             continue
         if z > -3 and abs(y) < 17:                # davanti alla capsula: vista libera
             continue
@@ -331,7 +331,7 @@ def mat_volume(name, color, absorb, density, noise_scale=None):
         pv.inputs["Density"].default_value = density
     nt.links.new(pv.outputs[0], out.inputs["Volume"])
     return m
-nuc_m = mat_volume("Nucleo", "#c4a0aa", "#8a6474", 3.5, noise_scale=2.5)
+nuc_m = mat_volume("Nucleo", "#a88290", "#6a4858", 6.5, noise_scale=2.5)
 nl_m = mat_volume("Nucleolo", "#7a3a4c", "#5a2438", 12.0)
 for i in range(46):
     u, ph, rr = rng.uniform(-1, 1), rng.uniform(0, 2 * math.pi), 0.78 + 0.17 * rng.random()
@@ -421,22 +421,55 @@ rbc_me = rbc_mesh()
 def smax(a, b, k=1.5):
     return (a + b + math.sqrt((a - b) ** 2 + k * k)) / 2
 
-N_CAP, RBC_PER = 10, 38
+def catmull_rom(pts, sub=8):
+    """Polilinea fitta e liscia: la stessa geometria serve al tubo e al moto dei globuli."""
+    P = [Vector(p) for p in pts]
+    P = [P[0] * 2 - P[1]] + P + [P[-1] * 2 - P[-2]]
+    out = []
+    for i in range(1, len(P) - 2):
+        p0, p1, p2, p3 = P[i - 1], P[i], P[i + 1], P[i + 2]
+        for j in range(sub):
+            t = j / sub
+            out.append(0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                              + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3))
+    out.append(P[-2])
+    return out
+
+class Path:
+    def __init__(self, pts):
+        self.p = pts; self.L = [0.0]
+        for a_, b_ in zip(pts, pts[1:]):
+            self.L.append(self.L[-1] + (b_ - a_).length)
+    def at(self, u):
+        """Posizione e tangente alla frazione u (0..1) della lunghezza."""
+        d = (u % 1) * self.L[-1]
+        lo, hi = 0, len(self.L) - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if self.L[mid] <= d: lo = mid
+            else: hi = mid
+        seg = self.L[hi] - self.L[lo] or 1e-9
+        t = (d - self.L[lo]) / seg
+        return self.p[lo].lerp(self.p[hi], t), (self.p[hi] - self.p[lo]).normalized()
+
+N_CAP, RBC_PER, RBC_KEY = 10, 38, 10
+ZAX = Vector((0, 0, 1))
 for k in range(N_CAP):
-    # i capillari corrono paralleli alle fibre e si stringono attorno alla capsula (rete circolatoria)
+    # i capillari corrono paralleli alle fibre e si stringono attorno alla capsula (rete circolatoria);
+    # ondulazioni ampie e lente: niente pieghe strette che di profilo sembrano spigoli
     phi0 = k / N_CAP * 2 * math.pi + rng.random() * 0.3
-    pts = []
+    ctrl = []
     for i in range(41):
         x = -62 + 124 * i / 40; t = x / (LEN + 0.5)
         shell = (WID * 1.08 + 0.4) * (1 - t * t) ** 0.72 if abs(t) < 1 else 0
-        R = smax(shell, 6.9) + 0.4 * math.sin(i * 0.9 + k)
-        # percorso tortuoso: oscillazioni a più frequenze, diverse per ogni capillare
-        phi = phi0 + 0.55 * math.sin(x * 0.08 + k * 1.3) + 0.22 * math.sin(x * 0.21 + k * 2.7) + 0.1 * n3(x * 0.1, k, 0)
-        pts.append((x, R * math.cos(phi), R * math.sin(phi)))
+        R = smax(shell, 6.9) + 0.3 * math.sin(i * 0.7 + k)
+        phi = phi0 + 0.38 * math.sin(x * 0.06 + k * 1.3) + 0.1 * math.sin(x * 0.13 + k * 2.7)
+        ctrl.append((x, R * math.cos(phi), R * math.sin(phi)))
+    path = Path(catmull_rom(ctrl))
     c = bpy.data.curves.new(f"Capillare_{k}", "CURVE"); c.dimensions = "3D"
-    c.bevel_depth = 0.45; c.bevel_resolution = 4; c.use_path = True; c.path_duration = FRAMES
-    sp_ = c.splines.new("NURBS"); sp_.points.add(len(pts) - 1); sp_.use_endpoint_u = True; sp_.order_u = 4
-    for p, co in zip(sp_.points, pts):
+    c.bevel_depth = 0.45; c.bevel_resolution = 4
+    sp_ = c.splines.new("POLY"); sp_.points.add(len(path.p) - 1)
+    for p, co in zip(sp_.points, path.p):
         p.co = (*co, 1.0)
     cob = link(bpy.data.objects.new(f"Capillare_{k}", c)); c.materials.append(cap_m); cob.visible_shadow = False
     direction = 1 if k % 2 else -1
@@ -445,24 +478,30 @@ for k in range(N_CAP):
     tot = sum(gaps); u0 = rng.random(); starts = []
     for g in gaps:
         starts.append(u0 % 1); u0 += g / tot
+    v = 2 * direction / FRAMES                   # due passaggi per loop (flusso lento, scelta estetica)
     for i, start in enumerate(starts):
         o = link(bpy.data.objects.new(f"GR_{k}_{i:02d}", rbc_me))
-        o.scale = (0.85, 0.85, 0.85)
-        o.rotation_euler = ((rng.random() - 0.5) * 0.8, (rng.random() - 0.5) * 0.8, rng.random() * 6.28)
-        con = o.constraints.new("FOLLOW_PATH"); con.target = cob; con.use_fixed_location = True
-        con.use_curve_follow = True; con.forward_axis = "FORWARD_Z"; con.up_axis = "UP_Y"   # disco di traverso al flusso
-        # flusso lento e ciclico (due passaggi per loop). offset_factor sta in [0,1]: dove il valore
-        # "ricomincia" mettiamo due keyframe a 0.01 frame di distanza, così il salto è istantaneo.
-        v = 2 * direction / FRAMES
-        keys = {f: (start + v * (f - 1)) % 1 for f in range(1, FRAMES + 2, 10)}
+        o.scale = (0.85, 0.85, 0.85); o.rotation_mode = "QUATERNION"
+        tilt = Vector(((rng.random() - 0.5), (rng.random() - 0.5), 0)).normalized()
+        tilt_ang = 0.35 * rng.random(); spin0 = rng.random() * 6.28; spin_v = (rng.random() - 0.5) * 0.004
+        # keyframe diretti: posizione lungo il tubo e disco di traverso al flusso (asse Z del disco = tangente).
+        # Dove il globulo ricomincia il giro (fuori inquadratura, x = ±62) due chiavi a 0.01 frame: salto netto.
+        frames = list(range(1, FRAMES + 2, RBC_KEY))
         for nwrap in ((1, 2) if direction > 0 else (0, -1)):
             fw = 1 + (nwrap - start) / v
             if 1 < fw < FRAMES + 1:
-                keys[fw - 0.01] = 1.0 if direction > 0 else 0.0
-                keys[fw] = 0.0 if direction > 0 else 1.0
-        for f in sorted(keys):
-            con.offset_factor = keys[f]
-            con.keyframe_insert("offset_factor", frame=f)
+                frames += [fw - 0.01, fw + 0.01]
+        prev = None
+        for f in sorted(frames):
+            pos, tan = path.at(start + v * (f - 1))
+            q = ZAX.rotation_difference(tan * direction)
+            from mathutils import Quaternion
+            q = q @ Quaternion(tilt, tilt_ang) @ Quaternion(ZAX, spin0 + spin_v * f)
+            if prev is not None and prev.dot(q) < 0:
+                q.negate()
+            prev = q
+            o.location = pos; o.rotation_quaternion = q
+            o.keyframe_insert("location", frame=f); o.keyframe_insert("rotation_quaternion", frame=f)
 
 # ------------------------------------------------------------------ orientamento
 # geometria costruita come nell'anteprima three.js (Y in alto): ruotiamo di +90° su X,
