@@ -1,43 +1,48 @@
 """
 Nurse cell di Trichinella spiralis - scena Blender (Cycles).
 
-Ricostruisce in Blender la stessa scena dell'anteprima three.js (nurse_cell/index.html),
-con le stesse dimensioni (1 unità = 10 µm) e la stessa animazione ciclica di 60 s:
-  - capsula di collagene a limone (vetro/trasmissione + assorbimento)
-  - citoplasma della nurse cell (volume con densità a rumore) e nuclei ipertrofici
+Stessa scena e stessa animazione ciclica di 60 s dell'anteprima three.js (nurse_cell/realistic.html),
+unità 1 = 10 µm:
+  - fascio compatto di fibre muscolari striate; la fibra ospite si assottiglia fino ai poli della capsula
+  - capsula di collagene a limone, irregolare (vetro leggermente smerigliato)
+  - citoplasma della nurse cell: involucro a trasmissione + volume torbido a rumore (la "velatura")
+  - nuclei ipertrofici con nucleolo
   - larva L1 avvolta a spirale (curva con raggio variabile, punti animati con keyframe)
-  - rete di capillari con globuli rossi che scorrono (vincolo Follow Path)
-  - fibre muscolari striate, camera con lenta oscillazione e profondità di campo
+  - capillari aderenti alla capsula con globuli rossi biconcavi che scorrono
+  - camera con lenta oscillazione e profondità di campo
 
-Uso (Blender 4.2+):
-  - Scripting > apri questo file > Run Script      (costruisce la scena nel file aperto)
-  - oppure: blender -b -P nurse_cell_blender.py -- --render out/frame_   (render da terminale)
-Opzioni dopo "--":  --frames N  --samples N  --save scena.blend  --render prefisso
-
-Nota: lo script non è stato eseguito nell'ambiente in cui è stato scritto (Blender non era
-disponibile): la logica è la stessa dell'anteprima, ma al primo avvio possono servire ritocchi.
+Uso (testato con Blender 5.3 / modulo bpy 5.3):
+  - in Blender: Scripting > apri questo file > Run Script (costruisce la scena da zero)
+  - da terminale:  blender -b -P nurse_cell_blender.py -- [opzioni]
+                   oppure  python3 nurse_cell_blender.py -- [opzioni]   (con il modulo bpy)
+Opzioni dopo "--":
+  --frames N        durata in frame (default 1800 = 60 s a 30 fps)
+  --samples N       campioni Cycles (default 64)
+  --res P           percentuale della risoluzione 1920x1080
+  --save file.blend salva la scena
+  --still F --out file.png        renderizza un solo fotogramma
+  --render prefisso               renderizza l'animazione in PNG
 """
 import math
 import random
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Vector, noise
 
 FPS = 30
-LOOP = 60                       # secondi
-FRAMES = FPS * LOOP
-KEY_STEP = 6                    # keyframe della larva ogni N frame
+LOOP = 60
+KEY_STEP = 6
 
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 def opt(name, default):
     return type(default)(args[args.index(name) + 1]) if name in args else default
-FRAMES = opt("--frames", FRAMES)
-SAMPLES = opt("--samples", 128)
+FRAMES = opt("--frames", FPS * LOOP)
+SAMPLES = opt("--samples", 64)
 
 rng = random.Random(7)
 
-# ------------------------------------------------------------------ scena pulita
+# ------------------------------------------------------------------ scena
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.fps = FPS
@@ -45,20 +50,32 @@ scene.frame_start, scene.frame_end = 1, FRAMES
 scene.render.engine = "CYCLES"
 scene.cycles.samples = SAMPLES
 scene.cycles.use_denoising = True
-scene.cycles.volume_step_rate = 2.0
+scene.cycles.max_bounces = 10
+scene.cycles.transmission_bounces = 12
+scene.cycles.transparent_max_bounces = 12
+scene.cycles.volume_bounces = 1
+scene.cycles.volume_step_rate = 4.0
 scene.render.resolution_x, scene.render.resolution_y = 1920, 1080
-scene.view_settings.view_transform = "AgX" if "AgX" in [i.identifier for i in scene.view_settings.bl_rna.properties["view_transform"].enum_items] else "Filmic"
-scene.view_settings.look = "None"
+vt = [i.identifier for i in scene.view_settings.bl_rna.properties["view_transform"].enum_items]
+scene.view_settings.view_transform = "AgX" if "AgX" in vt else "Filmic"
+scene.view_settings.exposure = -0.2
+
+def link(obj):
+    scene.collection.objects.link(obj)
+    return obj
+
+def n3(x, y, z):
+    return noise.noise(Vector((x, y, z)))
 
 # ------------------------------------------------------------------ utilità materiali
-def principled_set(node, **kw):
+def pset(node, **kw):
     """Imposta input del Principled BSDF tollerando i nomi diversi tra versioni."""
-    alias = {
-        "transmission": ["Transmission Weight", "Transmission"],
-        "subsurface": ["Subsurface Weight", "Subsurface"],
-        "emission": ["Emission Color", "Emission"],
-        "coat": ["Coat Weight", "Clearcoat"],
-    }
+    alias = {"transmission": ["Transmission Weight", "Transmission"],
+             "subsurface": ["Subsurface Weight", "Subsurface"],
+             "coat": ["Coat Weight", "Clearcoat"],
+             "sheen": ["Sheen Weight", "Sheen"],
+             "sheen_tint": ["Sheen Tint"],
+             "specular": ["Specular IOR Level", "Specular"]}
     for k, v in kw.items():
         for name in alias.get(k, [k]):
             if name in node.inputs:
@@ -70,14 +87,12 @@ def new_mat(name):
     m.use_nodes = True
     nt = m.node_tree
     nt.nodes.clear()
-    out = nt.nodes.new("ShaderNodeOutputMaterial")
-    return m, nt, out
+    return m, nt, nt.nodes.new("ShaderNodeOutputMaterial")
 
-def noise(nt, scale, detail=6.0, rough=0.55):
-    n = nt.nodes.new("ShaderNodeTexNoise")
-    n.inputs["Scale"].default_value = scale
-    n.inputs["Detail"].default_value = detail
-    n.inputs["Roughness"].default_value = rough
+def node(nt, kind, **inputs):
+    n = nt.nodes.new(kind)
+    for k, v in inputs.items():
+        n.inputs[k].default_value = v
     return n
 
 def ramp(nt, stops):
@@ -88,120 +103,194 @@ def ramp(nt, stops):
         e.position, e.color = pos, (*col, 1.0)
     return r
 
-# collagene: vetroso, leggermente ambrato, fibrille lungo l'asse
-def mat_wall():
-    m, nt, out = new_mat("Capsula_collagene")
-    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    principled_set(b, **{"Base Color": (1.0, 0.72, 0.45, 1), "Roughness": 0.35, "IOR": 1.42,
-                         "transmission": 1.0})
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (0.15, 1.5, 1.5)
-    nz = noise(nt, 3.0)
-    bump = nt.nodes.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.15
-    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
-    nt.links.new(mp.outputs["Vector"], nz.inputs["Vector"])
-    nt.links.new(nz.outputs["Fac"], bump.inputs["Height"])
-    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
-    vol = nt.nodes.new("ShaderNodeVolumeAbsorption")
-    vol.inputs["Color"].default_value = (1.0, 0.75, 0.55, 1); vol.inputs["Density"].default_value = 0.02
-    nt.links.new(b.outputs[0], out.inputs["Surface"])
-    nt.links.new(vol.outputs[0], out.inputs["Volume"])
-    return m
+def hexc(h):
+    h = h.lstrip("#")
+    srgb = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb)
 
-# citoplasma: volume granulare (scattering + assorbimento), membrana quasi invisibile
-def mat_cyto():
-    m, nt, out = new_mat("Citoplasma_nurse_cell")
-    glass = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    principled_set(glass, **{"Base Color": (1, 1, 1, 1), "Roughness": 0.2, "IOR": 1.04, "transmission": 1.0})
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    nz = noise(nt, 0.9, 8.0, 0.6)
-    nt.links.new(tc.outputs["Object"], nz.inputs["Vector"])
-    col = ramp(nt, [(0.35, (0.75, 0.40, 0.22)), (0.65, (0.40, 0.58, 0.45))])
-    dens = ramp(nt, [(0.4, (0.05, 0.05, 0.05)), (0.75, (0.35, 0.35, 0.35))])
-    nt.links.new(nz.outputs["Fac"], col.inputs["Fac"])
-    nt.links.new(nz.outputs["Fac"], dens.inputs["Fac"])
-    pv = nt.nodes.new("ShaderNodeVolumePrincipled")
-    nt.links.new(col.outputs["Color"], pv.inputs["Color"])
-    nt.links.new(dens.outputs["Color"], pv.inputs["Density"])
-    pv.inputs["Anisotropy"].default_value = 0.3
-    pv.inputs["Absorption Color"].default_value = (0.6, 0.35, 0.25, 1)
-    nt.links.new(glass.outputs[0], out.inputs["Surface"])
-    nt.links.new(pv.outputs[0], out.inputs["Volume"])
-    return m
-
-def mat_nucleus():
-    m, nt, out = new_mat("Nuclei")
-    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    principled_set(b, **{"Base Color": (0.70, 0.45, 0.50, 1), "Roughness": 0.5, "subsurface": 0.6,
-                         "transmission": 0.4, "Alpha": 0.8})
-    nt.links.new(b.outputs[0], out.inputs["Surface"])
-    return m
-
-# larva: cuticola traslucida con annulazioni (wave texture lungo la curva)
-def mat_larva():
-    m, nt, out = new_mat("Larva_L1")
-    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    principled_set(b, **{"Roughness": 0.3, "subsurface": 0.5, "IOR": 1.45, "coat": 0.4})
-    if "Subsurface Radius" in b.inputs:
-        b.inputs["Subsurface Radius"].default_value = (1.2, 0.6, 0.3)
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-    nt.links.new(tc.outputs["UV"], sep.inputs[0])            # U = lunghezza della curva (use_uv_as_generated)
-    # annulazioni
-    mul = nt.nodes.new("ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 1400.0
-    sn = nt.nodes.new("ShaderNodeMath"); sn.operation = "SINE"
-    nt.links.new(sep.outputs["X"], mul.inputs[0]); nt.links.new(mul.outputs[0], sn.inputs[0])
-    bump = nt.nodes.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.08
-    nt.links.new(sn.outputs[0], bump.inputs["Height"]); nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
-    # colore: stichosoma più scuro nella metà anteriore, intestino più verdastro dietro
-    col = ramp(nt, [(0.0, (0.80, 0.45, 0.25)), (0.45, (0.75, 0.42, 0.26)), (0.52, (0.85, 0.62, 0.35)), (1.0, (0.80, 0.58, 0.32))])
-    nt.links.new(sep.outputs["X"], col.inputs["Fac"])
-    nt.links.new(col.outputs["Color"], b.inputs["Base Color"])
-    nt.links.new(b.outputs[0], out.inputs["Surface"])
-    return m
-
-def mat_simple(name, color, rough=0.4, transmission=0.0, alpha=1.0, sss=0.0):
-    m, nt, out = new_mat(name)
-    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    principled_set(b, **{"Base Color": (*color, 1), "Roughness": rough, "transmission": transmission,
-                         "Alpha": alpha, "subsurface": sss})
-    nt.links.new(b.outputs[0], out.inputs["Surface"])
-    return m
-
+# fibra muscolare: rosa-salmone, bande A/I trasversali (asse x), miofibrille longitudinali, subsurface
 def mat_fiber():
     m, nt, out = new_mat("Fibra_muscolare")
     b = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    principled_set(b, **{"Roughness": 0.6, "subsurface": 0.3, "transmission": 0.3})
+    pset(b, Roughness=0.5, subsurface=0.35, sheen=0.3, **{"Subsurface Scale": 0.8})
+    if "Subsurface Radius" in b.inputs:
+        b.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.25)
     tc = nt.nodes.new("ShaderNodeTexCoord")
-    wave = nt.nodes.new("ShaderNodeTexWave")
-    wave.wave_type = "BANDS"; wave.bands_direction = "X"
-    wave.inputs["Scale"].default_value = 0.9; wave.inputs["Distortion"].default_value = 1.5
-    nt.links.new(tc.outputs["Object"], wave.inputs["Vector"])
-    col = ramp(nt, [(0.3, (0.30, 0.20, 0.45)), (0.7, (0.55, 0.32, 0.42))])
-    nt.links.new(wave.outputs["Fac"], col.inputs["Fac"])
-    nt.links.new(col.outputs["Color"], b.inputs["Base Color"])
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ"); nt.links.new(tc.outputs["Object"], sep.inputs[0])
+    mul = node(nt, "ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 2 * math.pi / 0.6
+    sn = node(nt, "ShaderNodeMath"); sn.operation = "SINE"
+    nt.links.new(sep.outputs["X"], mul.inputs[0]); nt.links.new(mul.outputs[0], sn.inputs[0])
+    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (0.04, 1.6, 1.6)
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+    nz = node(nt, "ShaderNodeTexNoise", Scale=4.0, Detail=6.0)
+    nt.links.new(mp.outputs["Vector"], nz.inputs["Vector"])
+    band = ramp(nt, [(0.0, hexc("#ba7064")), (1.0, hexc("#c98a7c"))])
+    mr = node(nt, "ShaderNodeMapRange"); mr.inputs["From Min"].default_value = -1
+    nt.links.new(sn.outputs[0], mr.inputs["Value"]); nt.links.new(mr.outputs[0], band.inputs["Fac"])
+    streak = ramp(nt, [(0.3, (0.8, 0.8, 0.8)), (0.7, (1, 1, 1))])
+    nt.links.new(nz.outputs["Fac"], streak.inputs["Fac"])
+    mix = nt.nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"; mix.blend_type = "MULTIPLY"
+    mix.inputs["Factor"].default_value = 0.6
+    nt.links.new(band.outputs["Color"], mix.inputs[6]); nt.links.new(streak.outputs["Color"], mix.inputs[7])
+    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+    if "Subsurface Radius" in b.inputs:
+        pass
+    bump = node(nt, "ShaderNodeBump", Strength=0.08)
+    nt.links.new(mr.outputs[0], bump.inputs["Height"]); nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
     nt.links.new(b.outputs[0], out.inputs["Surface"])
     return m
 
-# ------------------------------------------------------------------ geometrie
-def link(obj):
-    scene.collection.objects.link(obj)
-    return obj
+# collagene: vetro appena smerigliato, leggero assorbimento caldo
+def mat_wall():
+    m, nt, out = new_mat("Capsula_collagene")
+    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    pset(b, **{"Base Color": (*hexc("#f8eadf"), 1), "Roughness": 0.1, "IOR": 1.05, "transmission": 1.0})
+    # IOR 1.05: è relativo al tessuto intorno (indici ~1.36-1.42), non all'aria
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (0.15, 1.5, 1.5)
+    nz = node(nt, "ShaderNodeTexNoise", Scale=3.0, Detail=6.0)
+    bump = node(nt, "ShaderNodeBump", Strength=0.08)
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"]); nt.links.new(mp.outputs["Vector"], nz.inputs["Vector"])
+    nt.links.new(nz.outputs["Fac"], bump.inputs["Height"]); nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    vol = nt.nodes.new("ShaderNodeVolumePrincipled")          # collagene leggermente torbido
+    vol.inputs["Color"].default_value = (*hexc("#f0d8c4"), 1); vol.inputs["Density"].default_value = 0.015
+    vol.inputs["Absorption Color"].default_value = (*hexc("#e8b898"), 1)
+    nt.links.new(b.outputs[0], out.inputs["Surface"]); nt.links.new(vol.outputs[0], out.inputs["Volume"])
+    return m
 
+# citoplasma: superficie a trasmissione quasi senza rifrazione + volume torbido e granulare (velatura)
+def mat_cyto():
+    m, nt, out = new_mat("Citoplasma_nurse_cell")
+    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    pset(b, **{"Base Color": (1, 1, 1, 1), "Roughness": 0.04, "IOR": 1.02, "transmission": 1.0, "specular": 0.3})
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    nz = node(nt, "ShaderNodeTexNoise", Scale=1.2, Detail=8.0, Roughness=0.6)
+    gr = node(nt, "ShaderNodeTexNoise", Scale=6.0, Detail=3.0)
+    nt.links.new(tc.outputs["Object"], nz.inputs["Vector"]); nt.links.new(tc.outputs["Object"], gr.inputs["Vector"])
+    col = ramp(nt, [(0.35, hexc("#d09a84")), (0.65, hexc("#b8a088"))])
+    dens = ramp(nt, [(0.45, (0.25, 0.25, 0.25)), (0.75, (0.6, 0.6, 0.6))])
+    grains = ramp(nt, [(0.64, (0, 0, 0)), (0.78, (0.6, 0.6, 0.6))])
+    nt.links.new(nz.outputs["Fac"], col.inputs["Fac"]); nt.links.new(nz.outputs["Fac"], dens.inputs["Fac"])
+    nt.links.new(gr.outputs["Fac"], grains.inputs["Fac"])
+    add = node(nt, "ShaderNodeMath"); add.operation = "ADD"
+    nt.links.new(dens.outputs["Color"], add.inputs[0]); nt.links.new(grains.outputs["Color"], add.inputs[1])
+    scl = node(nt, "ShaderNodeMath"); scl.operation = "MULTIPLY"; scl.inputs[1].default_value = 0.025   # densità: velatura leggera
+    nt.links.new(add.outputs[0], scl.inputs[0])
+    pv = nt.nodes.new("ShaderNodeVolumePrincipled")
+    nt.links.new(col.outputs["Color"], pv.inputs["Color"]); nt.links.new(scl.outputs[0], pv.inputs["Density"])
+    pv.inputs["Anisotropy"].default_value = 0.4
+    pv.inputs["Absorption Color"].default_value = (*hexc("#dca888"), 1)
+    nt.links.new(b.outputs[0], out.inputs["Surface"]); nt.links.new(pv.outputs[0], out.inputs["Volume"])
+    return m
+
+def mat_simple(name, color, rough=0.5, transmission=0.0, sss=0.0, sheen=0.0, coat=0.0):
+    m, nt, out = new_mat(name)
+    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    pset(b, **{"Base Color": (*hexc(color), 1), "Roughness": rough, "transmission": transmission,
+               "subsurface": sss, "sheen": sheen, "coat": coat})
+    nt.links.new(b.outputs[0], out.inputs["Surface"])
+    return m
+
+# larva: ambra traslucida; lungo la curva (UV: U = lunghezza, V = circonferenza) stichosoma scuro davanti,
+# intestino più chiaro dietro; annulazioni della cuticola in rilievo
+def mat_larva():
+    m, nt, out = new_mat("Larva_L1")
+    b = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    pset(b, Roughness=0.42, subsurface=0.45, coat=0.35, IOR=1.45, sheen=0.2, **{"Subsurface Scale": 1.0})
+    if "Subsurface Radius" in b.inputs:
+        b.inputs["Subsurface Radius"].default_value = (1.0, 0.6, 0.35)
+    if "Coat Roughness" in b.inputs:
+        b.inputs["Coat Roughness"].default_value = 0.3
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ"); nt.links.new(tc.outputs["UV"], sep.inputs[0])
+    s = sep.outputs["X"]
+    # annulazioni
+    mul = node(nt, "ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 3200.0     # ~500 annuli (2 pi rad ciascuno)
+    sn = node(nt, "ShaderNodeMath"); sn.operation = "SINE"
+    nt.links.new(s, mul.inputs[0]); nt.links.new(mul.outputs[0], sn.inputs[0])
+    bump = node(nt, "ShaderNodeBump", Strength=0.12)
+    nt.links.new(sn.outputs[0], bump.inputs["Height"]); nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    # stichociti: dischi scuri a passo regolare nella metà anteriore
+    mul2 = node(nt, "ShaderNodeMath"); mul2.operation = "MULTIPLY"; mul2.inputs[1].default_value = 95.0
+    fr = node(nt, "ShaderNodeMath"); fr.operation = "FRACT"
+    nt.links.new(s, mul2.inputs[0]); nt.links.new(mul2.outputs[0], fr.inputs[0])
+    disc = ramp(nt, [(0.55, (0, 0, 0)), (0.62, (1, 1, 1))])
+    nt.links.new(fr.outputs[0], disc.inputs["Fac"])
+    front = ramp(nt, [(0.04, (0, 0, 0)), (0.07, (1, 1, 1)), (0.44, (1, 1, 1)), (0.48, (0, 0, 0))])
+    nt.links.new(s, front.inputs["Fac"])
+    stich = node(nt, "ShaderNodeMath"); stich.operation = "MULTIPLY"
+    nt.links.new(disc.outputs["Color"], stich.inputs[0]); nt.links.new(front.outputs["Color"], stich.inputs[1])
+    body = ramp(nt, [(0.0, hexc("#a87a55")), (0.45, hexc("#9a6e4c")), (0.5, hexc("#b48c62")), (1.0, hexc("#ad8660"))])
+    nt.links.new(s, body.inputs["Fac"])
+    mix = nt.nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"
+    stichk = node(nt, "ShaderNodeMath"); stichk.operation = "MULTIPLY"; stichk.inputs[1].default_value = 0.45
+    nt.links.new(stich.outputs[0], stichk.inputs[0]); nt.links.new(stichk.outputs[0], mix.inputs["Factor"])
+    nt.links.new(body.outputs["Color"], mix.inputs[6]); mix.inputs[7].default_value = (*hexc("#5a2a1e"), 1)
+    nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+    nt.links.new(b.outputs[0], out.inputs["Surface"])
+    return m
+
+# ------------------------------------------------------------------ fibre muscolari (fascio compatto)
 LEN, WID = 25.5, 14.0
-def lemon(name, L, W, p, mat, n=160, seg=96):
-    """Superficie di rivoluzione a limone lungo l'asse X (come LatheGeometry nell'anteprima)."""
+fib_m = mat_fiber()
+
+def fiber_mesh(name, r, x0, x1, seed, taper=None, seg=40, rings=90):
+    verts, faces = [], []
+    for i in range(rings + 1):
+        x = x0 + (x1 - x0) * i / rings
+        tk = taper(x) if taper else 1.0
+        for j in range(seg):
+            a = 2 * math.pi * j / seg
+            k = 1 + 0.07 * n3(x * 0.04, math.cos(a) * 1.2 + seed, math.sin(a) * 1.2) + 0.03 * n3(x * 0.2, a, seed)
+            rr = r * k * tk
+            verts.append((x, rr * math.cos(a) + 0.9 * math.sin(x * 0.021 + seed),
+                             rr * math.sin(a) + 0.7 * math.sin(x * 0.017 + seed * 2)))
+    for i in range(rings):
+        for j in range(seg):
+            a, b = i * seg + j, i * seg + (j + 1) % seg
+            faces.append((a, b, b + seg, a + seg))
+    me = bpy.data.meshes.new(name); me.from_pydata(verts, [], faces); me.update()
+    for p in me.polygons:
+        p.use_smooth = True
+    o = link(bpy.data.objects.new(name, me)); o.data.materials.append(fib_m)
+    return o
+
+n = 0
+for row in range(-8, 5):
+    for col in range(-8, 9):
+        r = 4.3 + 1.6 * rng.random()
+        y = col * 10.6 + (row & 1) * 5.3 + (rng.random() - 0.5) * 2.2
+        z = row * 9.2 + (rng.random() - 0.5) * 2.2
+        if math.hypot(y, z) < WID + 2.5 + r:      # spazio della nurse cell
+            continue
+        if z > -3 and abs(y) < 17:                # davanti alla capsula: vista libera
+            continue
+        if z > 32:
+            continue
+        o = fiber_mesh(f"Fibra_{n:03d}", r, -170, 170, rng.random() * 10, seg=28, rings=60)
+        o.location = (0, y, z); n += 1
+
+def host_taper(x):
+    u = min(1.0, max(0.0, (abs(x) - (LEN - 1)) / 14))
+    return 0.02 + 0.98 * u * u * (3 - 2 * u)
+fiber_mesh("Fibra_ospite_sx", 6.2, -170, -(LEN - 1), -3, host_taper, rings=120)
+fiber_mesh("Fibra_ospite_dx", 6.2, LEN - 1, 170, 3, host_taper, rings=120)
+
+# ------------------------------------------------------------------ capsula di collagene (limone irregolare)
+def lemon(name, L, W, p, mat, n=160, seg=96, flip=False):
     verts, faces = [], []
     for i in range(n + 1):
         t = -1 + 2 * i / n
         r = max(W * (1 - t * t) ** p * (1 - 0.06 * t), 1e-3)
         for j in range(seg):
             a = 2 * math.pi * j / seg
-            verts.append((t * L, r * math.cos(a), r * math.sin(a)))
+            x, y, z = t * L, r * math.cos(a), r * math.sin(a)
+            k = 1 + 0.05 * n3(x * 0.09, y * 0.12, z * 0.12) + 0.02 * n3(x * 0.3, y * 0.3, z * 0.3 + 5)
+            verts.append((x + 0.6 * n3(y * 0.1, z * 0.1, 3), y * k, z * k))
     for i in range(n):
         for j in range(seg):
             a, b = i * seg + j, i * seg + (j + 1) % seg
-            faces.append((a, b, b + seg, a + seg))
+            faces.append((a, a + seg, b + seg, b) if flip else (a, b, b + seg, a + seg))
     me = bpy.data.meshes.new(name); me.from_pydata(verts, [], faces); me.update()
     for poly in me.polygons:
         poly.use_smooth = True
@@ -209,34 +298,38 @@ def lemon(name, L, W, p, mat, n=160, seg=96):
     return ob
 
 wall_m = mat_wall()
-lemon("Capsula_esterna", LEN, WID, 0.72, wall_m)
-inner = lemon("Capsula_interna", LEN - 2.2, WID - 1.8, 0.62, wall_m)
-# normali verso l'interno: la parete diventa un guscio spesso tra le due superfici
-bpy.context.view_layer.objects.active = inner
-inner.select_set(True)
-bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
-bpy.ops.mesh.flip_normals(); bpy.ops.object.mode_set(mode="OBJECT")
-inner.select_set(False)
+# i gusci trasparenti non proiettano ombre: in path tracing la luce diretta non passerebbe
+# attraverso il vetro rifrangente (servirebbero le caustiche) e l'interno resterebbe buio
+for ob in (lemon("Capsula_esterna", LEN, WID, 0.72, wall_m),
+           lemon("Capsula_interna", LEN - 1.6, WID - 1.4, 0.66, wall_m, flip=True)):   # interna: normali verso l'interno
+    ob.visible_shadow = False
 
+# ------------------------------------------------------------------ citoplasma e nuclei
 CX, CY, CZ = 17.0, 12.2, 11.5
 bpy.ops.mesh.primitive_uv_sphere_add(segments=96, ring_count=64, radius=1.0)
 cyto = bpy.context.active_object; cyto.name = "Citoplasma"
+for v in cyto.data.vertices:
+    k = 1 + 0.04 * n3(v.co.x * 2, v.co.y * 2, v.co.z * 2 + 9)
+    v.co *= k
 cyto.scale = (CX, CY, CZ); bpy.ops.object.shade_smooth()
-cyto.data.materials.append(mat_cyto())
+cyto.data.materials.append(mat_cyto()); cyto.visible_shadow = False
 
-nuc_m = mat_nucleus()
+nuc_m = mat_simple("Nucleo", "#7a5a5c", rough=0.7, sss=0.3, sheen=0.15)
+nl_m = mat_simple("Nucleolo", "#6a2c3c", rough=0.6)
 for i in range(46):
     u, ph, rr = rng.uniform(-1, 1), rng.uniform(0, 2 * math.pi), 0.78 + 0.17 * rng.random()
-    s = math.sqrt(1 - u * u); k = 0.75 + 0.45 * rng.random()
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=1.0,
-        location=(CX * u * rr, CY * s * math.cos(ph) * rr, CZ * s * math.sin(ph) * rr),
-        rotation=(rng.random() * 3, rng.random() * 3, rng.random() * 3))
+    s = math.sqrt(1 - u * u); k = 0.5 + 0.3 * rng.random()
+    loc = (CX * u * rr, CY * s * math.cos(ph) * rr, CZ * s * math.sin(ph) * rr)
+    rot = (rng.random() * 3, rng.random() * 3, rng.random() * 3)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=1.0, location=loc, rotation=rot)
     o = bpy.context.active_object; o.name = f"Nucleo_{i:02d}"
-    o.scale = (1.1 * k, 0.8 * k, 0.65 * k); bpy.ops.object.shade_smooth()
-    o.data.materials.append(nuc_m)
+    o.scale = (1.1 * k, 0.8 * k, 0.65 * k); bpy.ops.object.shade_smooth(); o.data.materials.append(nuc_m)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.28)
+    nl = bpy.context.active_object; nl.name = f"Nucleolo_{i:02d}"; nl.data.materials.append(nl_m)
+    nl.parent = o; nl.location = (0.25, 0.1, 0.3); nl.scale = (1 / 1.1, 1 / 0.8, 1 / 0.65)
 
 # ------------------------------------------------------------------ larva (curva animata)
-NPTS, TURNS = 160, 2.45
+NPTS, TURNS = 200, 2.45
 def larva_radius(s):
     r = 1.25 + 0.45 * s
     head, tail = min(1, s / 0.025), min(1, (1 - s) / 0.04)
@@ -245,21 +338,19 @@ def larva_radius(s):
 def larva_point(s, t):
     drift = 0.18 * math.sin(2 * math.pi * t / LOOP)
     th = 0.35 + drift + s * TURNS * 2 * math.pi
-    wave = 0.32 * math.sin(34 * s - 2 * math.pi * 3 * t / LOOP)
-    rad = 10.6 - 7.0 * s + wave
-    z = 4.6 * (s - 0.5) + 0.35 * math.sin(21 * s + 2 * math.pi * 2 * t / LOOP)
+    irr = 1 + 0.07 * math.sin(th + 0.8) + 0.04 * math.sin(2 * th + 2.1)    # spirale irregolare
+    rad = (10.6 - 7.0 * s) * irr + 0.32 * math.sin(34 * s - 2 * math.pi * 3 * t / LOOP)
+    z = 4.6 * (s - 0.5) + 0.9 * math.sin(th + 0.3) + 0.35 * math.sin(21 * s + 2 * math.pi * 2 * t / LOOP)
     return Vector((1.27 * rad * math.cos(th), 0.98 * rad * math.sin(th), z))
 
 cu = bpy.data.curves.new("Larva_curva", "CURVE")
 cu.dimensions = "3D"; cu.bevel_depth = 1.0; cu.bevel_resolution = 6
-cu.use_fill_caps = True; cu.resolution_u = 4
-if hasattr(cu, "use_uv_as_generated"):
-    cu.use_uv_as_generated = True
+cu.use_fill_caps = True; cu.resolution_u = 3
 sp = cu.splines.new("POLY"); sp.points.add(NPTS - 1)
 for i, p in enumerate(sp.points):
     s = i / (NPTS - 1)
     p.co = (*larva_point(s, 0), 1.0); p.radius = larva_radius(s)
-larva = link(bpy.data.objects.new("Larva_L1", cu))
+link(bpy.data.objects.new("Larva_L1", cu))
 cu.materials.append(mat_larva())
 for f in range(1, FRAMES + 2, KEY_STEP):
     t = (f - 1) / FPS
@@ -268,12 +359,33 @@ for f in range(1, FRAMES + 2, KEY_STEP):
         p.keyframe_insert("co", frame=f)
 
 # ------------------------------------------------------------------ capillari e globuli rossi
-cap_m = mat_simple("Capillare", (0.95, 0.45, 0.50), rough=0.2, transmission=0.85)
-rbc_m = mat_simple("Globulo_rosso", (0.75, 0.10, 0.12), rough=0.35, sss=0.3)
-bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=12, radius=0.38)
-rbc_proto = bpy.context.active_object; rbc_proto.name = "GR_prototipo"
-rbc_proto.scale = (1, 1, 0.42); bpy.ops.object.transform_apply(scale=True); bpy.ops.object.shade_smooth()
-rbc_proto.data.materials.append(rbc_m); rbc_proto.hide_render = rbc_proto.hide_viewport = True
+cap_m = mat_simple("Capillare", "#d88088", rough=0.25, transmission=0.9)
+rbc_m = mat_simple("Globulo_rosso", "#b3121c", rough=0.35, sss=0.3, sheen=0.3)
+
+def rbc_mesh():
+    """Globulo rosso biconcavo (profilo di Evans-Fung, scalato)."""
+    prof = []
+    for i in range(25):
+        x = i / 24
+        h = 0.4 * math.sqrt(max(0, 1 - x * x)) * (0.21 + 2.0 * x * x - 1.12 * x ** 4) * 0.5
+        prof.append((0.4 * x, h))
+    ring = prof + [(r, -h) for r, h in reversed(prof)]
+    seg, verts, faces = 32, [], []
+    for r, h in ring:
+        for j in range(seg):
+            a = 2 * math.pi * j / seg
+            verts.append((r * math.cos(a), r * math.sin(a), h))
+    for i in range(len(ring) - 1):
+        for j in range(seg):
+            a, b = i * seg + j, i * seg + (j + 1) % seg
+            faces.append((a, b, b + seg, a + seg))
+    me = bpy.data.meshes.new("GR"); me.from_pydata(verts, [], faces); me.update()
+    me.merge_vertices if hasattr(me, "merge_vertices") else None
+    for p in me.polygons:
+        p.use_smooth = True
+    me.materials.append(rbc_m)
+    return me
+rbc_me = rbc_mesh()
 
 for k in range(7):
     phi0 = k / 7 * 2 * math.pi + rng.random() * 0.4
@@ -281,41 +393,37 @@ for k in range(7):
     for i in range(25):
         x = -42 + 84 * i / 24; t = x / (LEN + 3)
         shell = (WID + 1.6) * (1 - t * t) ** 0.6 if abs(t) < 1 else 0
-        R = max(shell, 3.5 + 0.8 * math.sin(k + i)) + 0.6 * math.sin(i * 1.3 + k)
+        R = max(shell + 0.2, 7.5 + 0.8 * math.sin(k + i)) + 0.3 * math.sin(i * 1.3 + k)
         phi = phi0 + 0.45 * math.sin(i * 0.5 + k * 1.7) + 0.02 * x
         pts.append((x, R * math.cos(phi), R * math.sin(phi)))
     c = bpy.data.curves.new(f"Capillare_{k}", "CURVE"); c.dimensions = "3D"
-    c.bevel_depth = 0.42; c.bevel_resolution = 4; c.use_path = True; c.path_duration = FRAMES
+    c.bevel_depth = 0.32; c.bevel_resolution = 4; c.use_path = True; c.path_duration = FRAMES
     s = c.splines.new("NURBS"); s.points.add(len(pts) - 1); s.use_endpoint_u = True; s.order_u = 4
     for p, co in zip(s.points, pts):
         p.co = (*co, 1.0)
-    cob = link(bpy.data.objects.new(f"Capillare_{k}", c)); c.materials.append(cap_m)
+    cob = link(bpy.data.objects.new(f"Capillare_{k}", c)); c.materials.append(cap_m); cob.visible_shadow = False
     direction = 1 if k % 2 else -1
     for i in range(14):
-        o = link(bpy.data.objects.new(f"GR_{k}_{i:02d}", rbc_proto.data))
+        o = link(bpy.data.objects.new(f"GR_{k}_{i:02d}", rbc_me))
         o.rotation_euler = (rng.random() * 3, rng.random() * 3, rng.random() * 3)
         con = o.constraints.new("FOLLOW_PATH"); con.target = cob; con.use_fixed_location = True
         start = (rng.random() + i / 14) % 1
-        # flusso lento e ciclico: due passaggi completi per loop
-        d = con.driver_add("offset_factor").driver
-        d.expression = f"(({start} + {2 * direction} * (frame - 1) / {FRAMES}) % 1)"
-
-# ------------------------------------------------------------------ fibre muscolari
-fib_m = mat_fiber()
-def fiber(y, z, r, length=320, name="Fibra"):
-    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=r, depth=length, location=(0, y, z), rotation=(0, math.pi / 2, 0))
-    o = bpy.context.active_object; o.name = name; bpy.ops.object.shade_smooth()
-    o.data.materials.append(fib_m)
-    return o
-for y, z, r in [(-34, -30, 11), (-8, -42, 13), (24, -38, 12), (40, -12, 10), (-38, 4, 9), (6, -70, 14), (-30, -75, 13), (42, -60, 12)]:
-    fiber(y, z, r)
-# fibra ospite: guscio sottile e trasparente attorno alla capsula
-host = fiber(0, 0, 16.5, name="Fibra_ospite")
-host.data.materials[0] = mat_simple("Fibra_ospite", (0.55, 0.42, 0.70), rough=0.3, transmission=0.95)
+        # flusso lento e ciclico (due passaggi per loop). offset_factor sta in [0,1]: dove il valore
+        # "ricomincia" mettiamo due keyframe a 0.01 frame di distanza, così il salto è istantaneo.
+        v = 2 * direction / FRAMES
+        keys = {f: (start + v * (f - 1)) % 1 for f in range(1, FRAMES + 2, 10)}
+        for nwrap in ((1, 2) if direction > 0 else (0, -1)):
+            fw = 1 + (nwrap - start) / v
+            if 1 < fw < FRAMES + 1:
+                keys[fw - 0.01] = 1.0 if direction > 0 else 0.0
+                keys[fw] = 0.0 if direction > 0 else 1.0
+        for f in sorted(keys):
+            con.offset_factor = keys[f]
+            con.keyframe_insert("offset_factor", frame=f)
 
 # ------------------------------------------------------------------ orientamento
-# la geometria è costruita come nell'anteprima three.js (Y in alto); la ruotiamo di +90° su X
-# così in Blender Z è in alto e la spirale guarda verso -Y (vista frontale).
+# geometria costruita come nell'anteprima three.js (Y in alto): ruotiamo di +90° su X,
+# così in Blender Z è in alto e la spirale guarda verso -Y. three.js (x, y, z) -> Blender (x, -z, y).
 root = link(bpy.data.objects.new("Nurse_cell", None)); root.rotation_euler = (math.pi / 2, 0, 0)
 for o in list(scene.collection.objects):
     if o is not root and o.parent is None:
@@ -325,37 +433,41 @@ bpy.context.view_layer.update()
 # ------------------------------------------------------------------ mondo, luci, camera
 world = bpy.data.worlds.new("Sfondo"); scene.world = world; world.use_nodes = True
 bg = world.node_tree.nodes["Background"]
-bg.inputs["Color"].default_value = (0.11, 0.10, 0.24, 1); bg.inputs["Strength"].default_value = 0.6
+bg.inputs["Color"].default_value = (*hexc("#2a1410"), 1); bg.inputs["Strength"].default_value = 0.5
 
-def light(name, kind, loc, energy, color, size=10):
-    ld = bpy.data.lights.new(name, kind); ld.energy = energy; ld.color = color
-    if kind == "AREA":
-        ld.size = size
-    o = link(bpy.data.objects.new(name, ld)); o.location = loc
-    tc = o.constraints.new("TRACK_TO"); tc.target = cyto
+def sun(name, rot_from, strength, color, angle=12):
+    ld = bpy.data.lights.new(name, "SUN"); ld.energy = strength; ld.color = hexc(color); ld.angle = math.radians(angle)
+    o = link(bpy.data.objects.new(name, ld))
+    o.rotation_euler = (-Vector(rot_from)).to_track_quat("-Z", "Y").to_euler()
     return o
-# coordinate già in Blender (Z in alto, camera dal lato -Y)
-light("Luce_chiave", "AREA", (-45, -55, 60), 60000, (1.0, 0.85, 0.7), 30)
-light("Luce_fredda", "AREA", (55, -35, -30), 25000, (0.55, 0.65, 1.0), 30)
-light("Controluce", "AREA", (0, 90, 0), 40000, (0.75, 0.55, 1.0), 80)   # controluce, come in microscopia
+sun("Luce_chiave", (-40, -55, 60), 4.0, "#fff0de")     # alto a sinistra, davanti
+sun("Luce_riempimento", (55, -30, -30), 0.7, "#ffc8b8", 25)
+sun("Controluce", (10, 80, 15), 2.0, "#ffb59a", 20)     # da dietro, come la luce trasmessa al microscopio
 
-cam_d = bpy.data.cameras.new("Camera"); cam_d.lens_unit = "FOV"; cam_d.angle = math.radians(28 * 16 / 9 * 0.62)
+cam_d = bpy.data.cameras.new("Camera")
+cam_d.sensor_fit = "VERTICAL"; cam_d.lens_unit = "FOV"; cam_d.angle_y = math.radians(28)
 cam_d.clip_start, cam_d.clip_end = 1, 600
-cam_d.dof.use_dof = True; cam_d.dof.focus_object = cyto; cam_d.dof.aperture_fstop = 2.8
+cam_d.dof.use_dof = True; cam_d.dof.aperture_fstop = 0.35
 cam = link(bpy.data.objects.new("Camera", cam_d)); scene.camera = cam
-tc = cam.constraints.new("TRACK_TO"); tc.target = cyto
+tc = cam.constraints.new("TRACK_TO"); tc.target = cyto; tc.track_axis = "TRACK_NEGATIVE_Z"; tc.up_axis = "UP_Y"
 for f in range(1, FRAMES + 2, 10):
     t = (f - 1) / FPS; w = 2 * math.pi * t / LOOP
     az = 0.55 * math.sin(w); el = 0.22 * math.sin(2 * w + 0.6) + 0.12
     d = 78 - 8 * (0.5 - 0.5 * math.cos(w))
-    # three.js (x, y, z) -> Blender (x, -z, y), coerente con la rotazione della radice
     x, y3, z3 = d * math.sin(az) * math.cos(el), d * math.sin(el), d * math.cos(az) * math.cos(el)
-    cam.location = (x, -z3, y3)
-    cam.keyframe_insert("location", frame=f)
+    cam.location = (x, -z3, y3); cam.keyframe_insert("location", frame=f)
+    cam_d.dof.focus_distance = d - 4; cam_d.dof.keyframe_insert("focus_distance", frame=f)
 
 # ------------------------------------------------------------------ salvataggio / render
+if "--res" in args:
+    scene.render.resolution_percentage = opt("--res", 100)
 if "--save" in args:
     bpy.ops.wm.save_as_mainfile(filepath=opt("--save", "nurse_cell.blend"))
+if "--still" in args:
+    scene.frame_set(opt("--still", 1))
+    scene.render.filepath = opt("--out", "//still.png")
+    scene.render.image_settings.file_format = "PNG"
+    bpy.ops.render.render(write_still=True)
 if "--render" in args:
     scene.render.filepath = opt("--render", "//render/frame_")
     scene.render.image_settings.file_format = "PNG"

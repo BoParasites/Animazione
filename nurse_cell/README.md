@@ -14,12 +14,20 @@ oscillazione della camera.
 - `realistic.html`: versione PBR (trasmissione, AgX, profondità di campo) per avvicinarsi al look di Cycles.
   Video: `PAGE=realistic.html W=1280 H=720 node render_video.js 20 30 out.mp4` (~10 s/frame in software).
 
-## Fase 2 – Blender
-- `blender/nurse_cell_blender.py` ricostruisce la stessa scena (stesse costanti) con materiali Cycles:
-  collagene a trasmissione, citoplasma volumetrico, larva con subsurface, globuli rossi su Follow Path.
-- In Blender: Scripting → apri lo script → Run Script. Oppure:
+## Fase 2 – Blender (Cycles)
+- `blender/nurse_cell_blender.py` ricostruisce la scena di `realistic.html` (stesse costanti e animazione):
+  fascio di fibre con subsurface e striature, capsula di collagene con IOR relativo al tessuto (1.05) e
+  leggera torbidità, citoplasma con volume granulare (la velatura), larva con stichociti e annulazioni,
+  globuli rossi biconcavi su Follow Path, luci sole morbide, DOF.
+- Testato con Blender 5.3 (modulo `bpy`). In Blender: Scripting → apri lo script → Run Script. Da terminale:
   `blender -b -P blender/nurse_cell_blender.py -- --save nurse_cell.blend`
-- Lo script **non è ancora stato eseguito**: va provato e rifinito in Blender.
+  `blender -b -P blender/nurse_cell_blender.py -- --samples 64 --still 1351 --out frame.png`
+  `blender -b -P blender/nurse_cell_blender.py -- --render //render/frame_`
+- Capsula, citoplasma e capillari non proiettano ombre (`visible_shadow = False`): senza caustiche la luce
+  non attraverserebbe i gusci rifrangenti e l'interno resterebbe buio.
+- Tempi su CPU a 4 core (container senza GPU): ~75 s/fotogramma a 960×540 con 32 campioni.
+  Su una GPU il video completo è fattibile; qui no.
+- `blender/anteprime/`: fotogrammi renderizzati in Cycles.
 
-Semplificazioni note: striature muscolari e annulazioni della cuticola sono stilizzate (non in scala);
-nuclei, stichociti e capillari sono disposti a mano/a caso, non da dati morfometrici.
+Semplificazioni note: le striature sono a scala approssimata; nuclei, stichociti e capillari sono disposti
+a mano/a caso, non da dati morfometrici.
