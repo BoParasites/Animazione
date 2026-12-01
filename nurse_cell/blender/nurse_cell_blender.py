@@ -33,6 +33,9 @@ from mathutils import Vector, noise
 FPS = 30
 LOOP = 60
 KEY_STEP = 6
+KEY_PAD = 3   # chiavi in più prima del fotogramma 1 e dopo FRAMES+1: Blender appiattisce le maniglie della prima e
+              # dell'ultima chiave e il lisciamento delle maniglie propaga l'effetto ai segmenti vicini; senza
+              # imbottitura il moto ripartirebbe da fermo (e poi accelererebbe) a ogni giro del loop
 
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 def opt(name, default):
@@ -371,7 +374,7 @@ for i, p in enumerate(sp.points):
     p.co = (*larva_point(s, 0), 1.0); p.radius = larva_radius(s)
 link(bpy.data.objects.new("Larva_L1", cu))
 cu.materials.append(mat_larva())
-for f in range(1, FRAMES + 2, KEY_STEP):
+for f in range(1 - KEY_PAD * KEY_STEP, FRAMES + 2 + KEY_PAD * KEY_STEP, KEY_STEP):
     t = (f - 1) / FPS
     for i, p in enumerate(sp.points):
         p.co = (*larva_point(i / (NPTS - 1), t), 1.0)
@@ -621,10 +624,12 @@ for w_i, path in enumerate(walks):
         tilt_ang = 0.6 * rng.random() ** 1.5; spin0 = rng.random() * 6.28; spin_v = (rng.random() - 0.5) * 0.006
         side = Vector((rng.random() - 0.5, rng.random() - 0.5, rng.random() - 0.5)).normalized()
         side_amt = 0.1 * rng.random()                # non perfettamente centrato nel lume: niente pile regolari
-        frames = list(range(1, FRAMES + 2, RBC_KEY))
-        for nwrap in range(1, laps + 1):         # rientro dal polo sinistro: salto fuori inquadratura
+        frames = list(range(1 - KEY_PAD * RBC_KEY, FRAMES + 2 + KEY_PAD * RBC_KEY, RBC_KEY))
+        f_lo, f_hi = frames[0], frames[-1]
+        # rientro dal polo sinistro: salto fuori inquadratura (anche nelle chiavi d'imbottitura)
+        for nwrap in range(math.floor(start + v * (f_lo - 1)) + 1, math.floor(start + v * (f_hi - 1)) + 1):
             fw = 1 + (nwrap - start) / v
-            if 1 < fw < FRAMES + 1:
+            if f_lo < fw - 0.01 and fw + 0.01 < f_hi:
                 frames += [fw - 0.01, fw + 0.01]
         prev = None
         for f in sorted(frames):
@@ -678,7 +683,7 @@ cam_d.clip_start, cam_d.clip_end = 1, 600
 cam_d.dof.use_dof = True; cam_d.dof.aperture_fstop = 0.12   # fibre in primo piano morbide
 cam = link(bpy.data.objects.new("Camera", cam_d)); scene.camera = cam
 tc = cam.constraints.new("TRACK_TO"); tc.target = cyto; tc.track_axis = "TRACK_NEGATIVE_Z"; tc.up_axis = "UP_Y"
-for f in range(1, FRAMES + 2, 10):
+for f in range(1 - KEY_PAD * 10, FRAMES + 2 + KEY_PAD * 10, 10):
     t = (f - 1) / FPS; w = 2 * math.pi * t / LOOP
     az = 0.55 * math.sin(w); el = 0.22 * math.sin(2 * w + 0.6) + 0.12
     d = 78 - 8 * (0.5 - 0.5 * math.cos(w))
