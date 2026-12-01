@@ -44,10 +44,17 @@ Unità di scena: 1 = 10 µm (capsula ~500 × 280 µm, larva ~1 mm × 30 µm).
 - Le chiavi d'animazione cominciano 3 chiavi prima del fotogramma 1 e finiscono 3 dopo l'ultimo
   (`KEY_PAD`): Blender appiattisce le maniglie delle chiavi estreme e l'effetto si propaga a quelle vicine,
   per cui senza questa imbottitura il moto partirebbe da fermo e poi accelererebbe nei primi fotogrammi.
+- `blender/nurse_cell_cycles_20s.mp4`: la sequenza di 20 s descritta sopra, 768×432, 24 campioni con
+  denoising. Fatta a blocchi di 50–75 fotogrammi, per tenere ogni processo sotto le 2 ore:
+  `python3 nurse_cell_blender.py -- --samples 24 --res 40 --render /percorso/f_ --fstart 1 --fend 75`
+  `ffmpeg -framerate 30 -i /percorso/f_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 18 -preset slow -g 600 -movflags +faststart nurse_cell_cycles_20s.mp4`
+  `-g 600` lascia un solo fotogramma chiave. Con il valore predefinito (250) x264 ne mette altri ai
+  fotogrammi 251 e 501, e lì la differenza tra un fotogramma e il successivo quasi raddoppia (un piccolo scatto).
 - `blender/nurse_cell_cycles_10s.mp4`: clip Cycles di 10 s della versione precedente (loop tranquillo di
   60 s, prima dell'azione della larva), 768×432, 24 campioni con denoising. Fatta a blocchi da 100 fotogrammi:
   `python3 nurse_cell_blender.py -- --samples 24 --res 40 --render /percorso/f_ --fstart 1 --fend 100`
   `ffmpeg -framerate 30 -i /percorso/f_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 18 -preset slow nurse_cell_cycles_10s.mp4`
+  (codificata senza `-g`: ha il piccolo scatto al fotogramma 251).
 - Tempi su CPU a 4 core (container senza GPU): ~45–60 s/fotogramma a 768×432 con 16–24 campioni (di più
   quando la camera è vicina e il citoplasma riempie l'inquadratura), più ~2 min per il primo fotogramma
   di ogni processo; ~15 min/fotogramma a 1920×1080 con 64 campioni. La sequenza in Full HD va fatta su una GPU.
