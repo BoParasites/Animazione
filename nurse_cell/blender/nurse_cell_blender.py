@@ -1,22 +1,23 @@
 """
 Nurse cell di Trichinella spiralis - scena Blender (Cycles).
 
-Stessa scena e stessa animazione ciclica di 60 s dell'anteprima three.js (nurse_cell/realistic.html),
-unità 1 = 10 µm:
+Stessa scena dell'anteprima three.js (nurse_cell/realistic.html), unità 1 = 10 µm:
   - fascio compatto di fibre muscolari striate; la fibra ospite si assottiglia fino ai poli della capsula
   - capsula di collagene a limone, irregolare (vetro leggermente smerigliato)
   - citoplasma della nurse cell: involucro a trasmissione + volume torbido a rumore (la "velatura")
   - nuclei ipertrofici con nucleolo
   - larva L1 avvolta a spirale (curva con raggio variabile, punti animati con keyframe)
   - capillari aderenti alla capsula con globuli rossi biconcavi che scorrono
-  - camera con lenta oscillazione e profondità di campo
+  - camera che si avvicina alla testa della larva, profondità di campo
+Sequenza di 20 s: la larva a riposo si risveglia (onde di contrazione dalla testa alla coda), scivola
+lungo la propria spirale con la testa in avanti, solleva la testa e la fa ondeggiare, poi torna a riposo.
 
 Uso (testato con Blender 5.3 / modulo bpy 5.3):
   - in Blender: Scripting > apri questo file > Run Script (costruisce la scena da zero)
   - da terminale:  blender -b -P nurse_cell_blender.py -- [opzioni]
                    oppure  python3 nurse_cell_blender.py -- [opzioni]   (con il modulo bpy)
 Opzioni dopo "--":
-  --frames N        durata in frame (default 1800 = 60 s a 30 fps)
+  --frames N        durata in frame (default 600 = 20 s a 30 fps)
   --samples N       campioni Cycles (default 64)
   --res P           percentuale della risoluzione 1920x1080
   --save file.blend salva la scena
@@ -31,16 +32,17 @@ import bpy
 from mathutils import Vector, noise
 
 FPS = 30
-LOOP = 60
-KEY_STEP = 6
+DUR = 20      # durata della sequenza (s)
+LOOP = 60     # periodo dei moti di fondo: deriva lenta della larva, flusso nei capillari
+KEY_STEP = 3  # passo delle chiavi della larva (fotogrammi)
 KEY_PAD = 3   # chiavi in più prima del fotogramma 1 e dopo FRAMES+1: Blender appiattisce le maniglie della prima e
               # dell'ultima chiave e il lisciamento delle maniglie propaga l'effetto ai segmenti vicini; senza
-              # imbottitura il moto ripartirebbe da fermo (e poi accelererebbe) a ogni giro del loop
+              # imbottitura il moto partirebbe da fermo (e poi accelererebbe) nei primi fotogrammi
 
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 def opt(name, default):
     return type(default)(args[args.index(name) + 1]) if name in args else default
-FRAMES = opt("--frames", FPS * LOOP)
+FRAMES = opt("--frames", FPS * DUR)
 SAMPLES = opt("--samples", 64)
 
 rng = random.Random(7)
@@ -308,6 +310,78 @@ for ob in (lemon("Capsula_esterna", LEN, WID, 0.72, wall_m),
            lemon("Capsula_interna", LEN - 1.6, WID - 1.4, 0.66, wall_m, flip=True)):   # interna: normali verso l'interno
     ob.visible_shadow = False
 
+# ------------------------------------------------------------------ larva: forma e azione
+# Testa = estremo esterno della spirale (s = 0, più sottile), coda al centro (s = 1).
+# Azione (t in secondi): 3-6 s si risveglia (onde di contrazione dalla testa alla coda); 5-15 s scivola lungo
+# la propria spirale con la testa in avanti; 6.5-9 s solleva la testa dalla spirale (scostandosi un poco
+# verso l'esterno per non toccare il giro vicino); 8.5-14.5 s la piega sopra la spirale verso il centro e la
+# fa ondeggiare (esplora il citoplasma); 13.5-16 s la riabbassa; 14-17.5 s torna a riposo.
+# L'ampiezza dei movimenti è una scelta di regia: non ci sono misure di quanto si muova la larva nella capsula.
+NPTS, TURNS = 200, 2.45
+SLIDE = 1.15   # avanzamento lungo la spirale (rad, ~65°)
+WAVE = 0.9     # ampiezza delle onde di contrazione (unità = 10 µm)
+HEAD = 0.13    # tratto anteriore che si stacca dalla spirale (frazione della lunghezza)
+LIFT = 5.0     # sollevamento della testa sopra la spirale
+CURL = 2.6     # quanto la testa si piega verso il centro, sopra il giro vicino
+
+def larva_radius(s):
+    r = 1.25 + 0.45 * s
+    head, tail = min(1, s / 0.025), min(1, (1 - s) / 0.04)
+    return r * math.sqrt(head * (2 - head)) * (tail * (2 - tail)) ** 0.7
+
+def ease(a, b, x):
+    """0 prima di a, 1 dopo b, raccordo morbido."""
+    u = min(1.0, max(0.0, (x - a) / (b - a)))
+    return u * u * u * (u * (6 * u - 15) + 10)
+
+def activity(t):
+    return ease(3.0, 6.0, t) * (1 - ease(14.0, 17.5, t))
+
+def head_lift(t):
+    return ease(6.5, 9.0, t) * (1 - ease(13.5, 16.0, t))
+
+def head_curl(t):
+    return ease(8.5, 10.5, t) * (1 - ease(12.5, 14.5, t))
+
+def coil_point(s, t):
+    """Spirale di base (senza onde), con lo scivolamento lungo la spirale: testa in avanti."""
+    drift = 0.18 * math.sin(2 * math.pi * t / LOOP) - SLIDE * ease(5.0, 15.0, t)
+    th = 0.35 + drift + s * TURNS * 2 * math.pi
+    irr = 1 + 0.07 * math.sin(th + 0.8) + 0.04 * math.sin(2 * th + 2.1)    # spirale irregolare
+    rad = (10.6 - 7.0 * s) * irr
+    z = 5.2 * (s - 0.5) + 0.9 * math.sin(th + 0.3)
+    return Vector((1.27 * rad * math.cos(th), 0.98 * rad * math.sin(th), z))
+
+def larva_points(t):
+    """Asse della larva al tempo t: spirale di base + onde + testa che esplora.
+    Le onde spostano ogni punto perpendicolarmente alla direzione del giro adiacente: i giri non si toccano."""
+    P = [coil_point(i / (NPTS - 1), t) for i in range(NPTS)]
+    a, h, hc = activity(t), head_lift(t), head_curl(t)
+    step = round((NPTS - 1) / TURNS)                   # un giro: stesso angolo sul giro vicino
+    # sollevamento della testa: il tratto anteriore si alza per intero, poi si raccorda alla spirale
+    UP = [h * (1 - ease(0.4, 1.0, i / (NPTS - 1) / HEAD)) if i / (NPTS - 1) < HEAD else 0.0 for i in range(NPTS)]
+    out = []
+    for i, p in enumerate(P):
+        s = i / (NPTS - 1)
+        T = (P[min(i + 1, NPTS - 1)] - P[max(i - 1, 0)]).normalized()
+        D = (P[i + step] if i + step < NPTS else P[i - step]) - p
+        n = T.cross(D).normalized()
+        if n.z < 0:
+            n = -n                                     # fuori dal piano della spirale, verso l'osservatore
+        w = 0.3 * math.sin(34 * s - 2 * math.pi * 3 * t / LOOP) + 0.25 * math.sin(21 * s + 2 * math.pi * 2 * t / LOOP)
+        sn, up = s / HEAD, UP[i]                       # sn: 0 = punta, 1 = raccordo con la spirale
+        calm = 1 - max(up, UP[i - step] if i >= step else 0.0)   # niente onde sotto e dentro la testa sollevata
+        w += WAVE * a * (1 - 0.5 * s) * math.sin(2 * math.pi * (3.0 * s - 0.7 * t)) * calm   # contrazioni
+        d = n * w
+        if up > 0:
+            out_r = Vector((p.x, p.y, 0)).normalized()
+            d += Vector((0, 0, LIFT * up)) + out_r * (0.55 * math.sin(math.pi * up))
+            if sn < 0.4 and hc > 0:                    # sopra la spirale: si piega verso il centro e ondeggia
+                ph = 2 * math.pi * 0.35 * (t - 10.5)
+                d += (-out_r * (CURL * (0.65 + 0.35 * math.sin(ph))) + T * (0.8 * math.sin(ph + 1.3))) * ((1 - sn / 0.4) ** 2 * hc)
+        out.append(p + d)
+    return out
+
 # ------------------------------------------------------------------ citoplasma e nuclei
 CX, CY, CZ = 17.0, 12.2, 11.5
 bpy.ops.mesh.primitive_uv_sphere_add(segments=96, ring_count=64, radius=1.0)
@@ -336,10 +410,29 @@ def mat_volume(name, color, absorb, density, noise_scale=None):
     return m
 nuc_m = mat_volume("Nucleo", "#a88290", "#6a4858", 6.5, noise_scale=2.5)
 nl_m = mat_volume("Nucleolo", "#7a3a4c", "#5a2438", 12.0)
+SWEEP = [larva_points(j / 4) for j in range(DUR * 4 + 1)]   # posizioni della larva ogni 0.25 s
+def larva_gap(p, ext):
+    """Distanza minima tra un oggetto di ingombro ext e la superficie della larva in tutta la sequenza."""
+    return min((p - P[i]).length - larva_radius(i / (NPTS - 1)) - ext for P in SWEEP for i in range(0, NPTS, 2))
+n_moved = n_stuck = 0
 for i in range(46):
     u, ph, rr = rng.uniform(-1, 1), rng.uniform(0, 2 * math.pi), 0.78 + 0.17 * rng.random()
-    s = math.sqrt(1 - u * u); k = 0.5 + 0.3 * rng.random()
-    loc = (CX * u * rr, CY * s * math.cos(ph) * rr, CZ * s * math.sin(ph) * rr)
+    k = 0.5 + 0.3 * rng.random()
+    e = 1.3 * k; ext = e + 0.4                         # semiasse massimo del nucleo; + margine
+    # se la larva in movimento lo attraverserebbe, il nucleo scorre sul guscio verso l'alto o il basso;
+    # vicino ai poli, dove l'anello è troppo stretto, si sposta anche verso l'equatore
+    for du in (0.0, 0.15, 0.3, 0.45):
+        uu = u * (1 - du); s = math.sqrt(1 - uu * uu)
+        for dph in [0.0] + [q * sg * 0.12 for q in range(1, 14) for sg in (1, -1)]:
+            loc = Vector((CX * uu * rr, CY * s * math.cos(ph + dph) * rr, CZ * s * math.sin(ph + dph) * rr))
+            f_in = math.sqrt((loc.x / (CX - e)) ** 2 + (loc.y / (CY - e)) ** 2 + (loc.z / (CZ - e)) ** 2)
+            if f_in > 0.96:
+                loc *= 0.96 / f_in                     # interamente dentro il citoplasma, senza sporgere
+            if larva_gap(loc, ext) > 0:
+                break
+        if larva_gap(loc, ext) > 0:
+            break
+    n_moved += (du, dph) != (0.0, 0.0); n_stuck += larva_gap(loc, ext) <= 0
     rot = (rng.random() * 3, rng.random() * 3, rng.random() * 3)
     bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=1.0, location=loc, rotation=rot)
     o = bpy.context.active_object; o.name = f"Nucleo_{i:02d}"
@@ -349,35 +442,20 @@ for i in range(46):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.28)
     nl = bpy.context.active_object; nl.name = f"Nucleolo_{i:02d}"; nl.data.materials.append(nl_m)
     nl.parent = o; nl.location = (0.25, 0.1, 0.3); nl.scale = (1 / 1.1, 1 / 0.8, 1 / 0.65)
+print(f"nuclei: {n_moved} spostati fuori dal percorso della larva, {n_stuck} ancora a contatto")
 
 # ------------------------------------------------------------------ larva (curva animata)
-NPTS, TURNS = 200, 2.45
-def larva_radius(s):
-    r = 1.25 + 0.45 * s
-    head, tail = min(1, s / 0.025), min(1, (1 - s) / 0.04)
-    return r * math.sqrt(head * (2 - head)) * (tail * (2 - tail)) ** 0.7
-
-def larva_point(s, t):
-    drift = 0.18 * math.sin(2 * math.pi * t / LOOP)
-    th = 0.35 + drift + s * TURNS * 2 * math.pi
-    irr = 1 + 0.07 * math.sin(th + 0.8) + 0.04 * math.sin(2 * th + 2.1)    # spirale irregolare
-    rad = (10.6 - 7.0 * s) * irr + 0.32 * math.sin(34 * s - 2 * math.pi * 3 * t / LOOP)
-    z = 4.6 * (s - 0.5) + 0.9 * math.sin(th + 0.3) + 0.35 * math.sin(21 * s + 2 * math.pi * 2 * t / LOOP)
-    return Vector((1.27 * rad * math.cos(th), 0.98 * rad * math.sin(th), z))
-
 cu = bpy.data.curves.new("Larva_curva", "CURVE")
 cu.dimensions = "3D"; cu.bevel_depth = 1.0; cu.bevel_resolution = 6
 cu.use_fill_caps = True; cu.resolution_u = 3
 sp = cu.splines.new("POLY"); sp.points.add(NPTS - 1)
-for i, p in enumerate(sp.points):
-    s = i / (NPTS - 1)
-    p.co = (*larva_point(s, 0), 1.0); p.radius = larva_radius(s)
+for i, (p, c) in enumerate(zip(sp.points, larva_points(0))):
+    p.co = (*c, 1.0); p.radius = larva_radius(i / (NPTS - 1))
 link(bpy.data.objects.new("Larva_L1", cu))
 cu.materials.append(mat_larva())
 for f in range(1 - KEY_PAD * KEY_STEP, FRAMES + 2 + KEY_PAD * KEY_STEP, KEY_STEP):
-    t = (f - 1) / FPS
-    for i, p in enumerate(sp.points):
-        p.co = (*larva_point(i / (NPTS - 1), t), 1.0)
+    for p, c in zip(sp.points, larva_points((f - 1) / FPS)):
+        p.co = (*c, 1.0)
         p.keyframe_insert("co", frame=f)
 
 # ------------------------------------------------------------------ capillari e globuli rossi
@@ -608,8 +686,8 @@ def add_rbc(name, scale_k):
 n_rbc = 0
 for w_i, path in enumerate(walks):
     L = path.L[-1]
-    laps = max(1, round(180 / L))                # giri interi per loop: moto ciclico senza stacchi
-    v = laps / FRAMES
+    laps = max(1, round(180 / L))                # giri interi in LOOP secondi: velocità ~0.1 unità/fotogramma
+    v = laps / (FPS * LOOP)
     # treni di globuli stipati alternati a tratti vuoti
     starts, d = [], rng.uniform(0, 5)
     while d < L - 1:
@@ -682,14 +760,23 @@ cam_d.sensor_fit = "VERTICAL"; cam_d.lens_unit = "FOV"; cam_d.angle_y = math.rad
 cam_d.clip_start, cam_d.clip_end = 1, 600
 cam_d.dof.use_dof = True; cam_d.dof.aperture_fstop = 0.12   # fibre in primo piano morbide
 cam = link(bpy.data.objects.new("Camera", cam_d)); scene.camera = cam
-tc = cam.constraints.new("TRACK_TO"); tc.target = cyto; tc.track_axis = "TRACK_NEGATIVE_Z"; tc.up_axis = "UP_Y"
+mira = link(bpy.data.objects.new("Mira_camera", None))   # punto inquadrato: dal centro verso la testa
+tc = cam.constraints.new("TRACK_TO"); tc.target = mira; tc.track_axis = "TRACK_NEGATIVE_Z"; tc.up_axis = "UP_Y"
+def cam_state(t):
+    """Distanza, azimut, elevazione e punto mirato (coordinate three.js) al tempo t: parte dall'inquadratura
+    della clip precedente e si avvicina lentamente, spostandosi verso il lato in cui la testa si solleva."""
+    d = 78 - 18 * ease(1.0, 16.0, t) - 0.12 * t
+    az = 0.30 * ease(2.0, 17.0, t) + 0.004 * t
+    el = 0.24 + 0.06 * ease(2.0, 17.0, t)
+    tgt = Vector((3.0, -2.0, 1.0)) * ease(4.0, 16.0, t)
+    return d, az, el, tgt
 for f in range(1 - KEY_PAD * 10, FRAMES + 2 + KEY_PAD * 10, 10):
-    t = (f - 1) / FPS; w = 2 * math.pi * t / LOOP
-    az = 0.55 * math.sin(w); el = 0.22 * math.sin(2 * w + 0.6) + 0.12
-    d = 78 - 8 * (0.5 - 0.5 * math.cos(w))
-    x, y3, z3 = d * math.sin(az) * math.cos(el), d * math.sin(el), d * math.cos(az) * math.cos(el)
-    cam.location = (x, -z3, y3); cam.keyframe_insert("location", frame=f)
-    cam_d.dof.focus_distance = d - 4; cam_d.dof.keyframe_insert("focus_distance", frame=f)
+    t = (f - 1) / FPS
+    d, az, el, tgt = cam_state(t)
+    p = tgt + Vector((d * math.sin(az) * math.cos(el), d * math.sin(el), d * math.cos(az) * math.cos(el)))
+    cam.location = (p.x, -p.z, p.y); cam.keyframe_insert("location", frame=f)
+    mira.location = (tgt.x, -tgt.z, tgt.y); mira.keyframe_insert("location", frame=f)
+    cam_d.dof.focus_distance = d - 4 + 3 * ease(4.0, 16.0, t); cam_d.dof.keyframe_insert("focus_distance", frame=f)
 
 # ------------------------------------------------------------------ salvataggio / render
 if "--res" in args:
@@ -702,7 +789,7 @@ if "--still" in args:
     scene.render.image_settings.file_format = "PNG"
     bpy.ops.render.render(write_still=True)
 if "--render" in args:
-    # --fstart / --fend: intervallo da renderizzare (l'animazione resta definita sull'intero loop)
+    # --fstart / --fend: intervallo da renderizzare (l'animazione resta definita sull'intera sequenza)
     scene.frame_start = opt("--fstart", 1); scene.frame_end = opt("--fend", FRAMES)
     scene.render.use_persistent_data = True
     scene.render.filepath = opt("--render", "//render/frame_")
