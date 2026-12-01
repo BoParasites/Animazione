@@ -55,9 +55,12 @@ Unità di scena: 1 = 10 µm (capsula ~500 × 280 µm, larva ~1 mm × 30 µm).
   `python3 nurse_cell_blender.py -- --samples 24 --res 40 --render /percorso/f_ --fstart 1 --fend 100`
   `ffmpeg -framerate 30 -i /percorso/f_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 18 -preset slow nurse_cell_cycles_10s.mp4`
   (codificata senza `-g`: ha il piccolo scatto al fotogramma 251).
-- Tempi su CPU a 4 core (container senza GPU): ~45–60 s/fotogramma a 768×432 con 16–24 campioni (di più
-  quando la camera è vicina e il citoplasma riempie l'inquadratura), più ~2 min per il primo fotogramma
-  di ogni processo; ~15 min/fotogramma a 1920×1080 con 64 campioni. La sequenza in Full HD va fatta su una GPU.
+- Tempi su CPU a 4 core (container senza GPU), 768×432 con 24 campioni: ~50 s/fotogramma per la clip da
+  10 s, 72–91 s/fotogramma per la sequenza da 20 s (di più quando la camera è vicina), 13,6 ore in tutto.
+  La differenza dipende soprattutto dal container: rifatti sulla stessa macchina della sequenza da 20 s,
+  i primi fotogrammi della clip da 10 s prendono ~66 s l'uno (contro ~72 s della scena nuova). In più ~2 min
+  per il primo fotogramma di ogni processo; ~15 min/fotogramma a 1920×1080 con 64 campioni (primo container).
+  La sequenza in Full HD va fatta su una GPU.
 - `blender/anteprime/`: fotogrammi renderizzati in Cycles.
 
 Semplificazioni note: le striature sono a scala approssimata; nuclei e capillari sono disposti
