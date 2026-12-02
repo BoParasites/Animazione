@@ -56,10 +56,10 @@ SECONDS = 20.0
 S_SCOLEX = 0.24
 S_NECK = 0.50
 SEGS = [  # (inizio, fine, larghezza iniziale, larghezza finale, spessore/larghezza)
-    (0.50, 0.69, 0.160, 0.196, 0.60),   # immatura 1
-    (0.69, 0.95, 0.200, 0.236, 0.55),   # immatura 2
-    (0.95, 1.51, 0.244, 0.293, 0.50),   # matura
-    (1.51, 2.76, 0.250, 0.470, 0.52),   # gravida: attacco stretto, ovoidale (immagini SEM)
+    (0.50, 0.69, 0.160, 0.196, 0.82),   # immatura 1
+    (0.69, 0.95, 0.200, 0.236, 0.80),   # immatura 2
+    (0.95, 1.51, 0.244, 0.293, 0.76),   # matura
+    (1.51, 2.76, 0.250, 0.470, 0.74),   # gravida: attacco stretto, ovoidale (immagini SEM)
 ]
 L = SEGS[-1][1]
 S_ANCHOR = 1.40                     # punto del corpo tenuto al centro della scena
@@ -120,7 +120,7 @@ def _build_profiles():
     a[dome] = ROST_CROWN * np.sqrt(np.clip(1 - ((ROST_H - s[dome]) / ROST_H) ** 2, 0, 1))
     m = (s >= ROST_H) & (s <= 0.52)
     a[m] = _ANT(s[m])
-    r_ant = 1.0 - 0.06 * smoothstep(0.10, 0.22, s) - 0.16 * smoothstep(0.22, 0.42, s)
+    r_ant = 1.0 - 0.04 * smoothstep(0.10, 0.22, s) - 0.08 * smoothstep(0.22, 0.42, s)
     # strobilo
     strob = np.zeros_like(s)
     rstrob = np.zeros_like(s)
@@ -128,18 +128,20 @@ def _build_profiles():
         mm = (s >= s0) & (s < s1 + (1e-9 if i == len(SEGS) - 1 else 0))
         x = (s[mm] - s0) / (s1 - s0)
         if i < len(SEGS) - 1:
-            w = (w0 + (w1 - w0) * (1 - (1 - x) ** 1.7)) / 2
-            w *= 1 + 0.13 * smoothstep(0.72, 0.975, x)       # margine craspedoto
+            # massima larghezza = w1 (dato), un po' dietro la metà; estremi più stretti
+            wmax = w1
+            bulge = np.clip(1 - ((x - 0.52) / 0.56) ** 2, 0, 1) ** 0.8
+            w = (0.50 * wmax + 0.50 * wmax * bulge) / 2
         else:
             w = _gravid_halfwidth(x, w0, w1)
         strob[mm] = w
         rstrob[mm] = rr
     # discontinuità ai confini: rese ripide ma lisce, con un solco sottile
-    strob_s = gaussian_filter1d(strob, 0.0025 / (s[1] - s[0]))
+    strob_s = gaussian_filter1d(strob, 0.009 / (s[1] - s[0]))
     rstrob_s = gaussian_filter1d(rstrob, 0.02 / (s[1] - s[0]))
     groove = np.ones_like(s)
     for (s0, s1, *_r) in SEGS[1:]:
-        groove *= 1 - 0.20 * np.exp(-((s - s0 - 0.004) / 0.007) ** 2)
+        groove *= 1 - 0.10 * np.exp(-((s - s0 - 0.002) / 0.010) ** 2)
     strob_s *= groove
     blend = smoothstep(0.50, 0.53, s)
     a = np.where(s < 0.50, a, a * (1 - blend) + strob_s * blend)
@@ -151,7 +153,7 @@ def _build_profiles():
     a[tail] *= np.clip(1 - u ** 3, 0, 1) ** 0.42
     b = a * ratio
     # esponente della superellisse: sezione tonda nello scolice, a "cuscino" nello strobilo
-    p = 2.0 + 0.6 * smoothstep(0.30, 0.70, s)
+    p = 2.0 + 0.15 * smoothstep(0.30, 0.70, s)
     return a, b, p
 
 
@@ -318,8 +320,8 @@ class Body:
         U, Vv = section_point(SS, TT)
         # piccole asimmetrie del contorno (un verme vero non è simmetrico al micron)
         w = smoothstep(0.26, 0.40, SS)
-        U *= 1 + w * np.where(U > 0, 0.022 * np.sin(TAU * SS / 0.41 + 0.7) + 0.012 * np.sin(TAU * SS / 0.17),
-                              0.020 * np.sin(TAU * SS / 0.37 + 2.3) + 0.012 * np.sin(TAU * SS / 0.13 + 1.0))
+        U *= 1 + w * np.where(U > 0, 0.030 * np.sin(TAU * SS / 0.41 + 0.7) + 0.015 * np.sin(TAU * SS / 0.17),
+                              0.028 * np.sin(TAU * SS / 0.37 + 2.3) + 0.015 * np.sin(TAU * SS / 0.13 + 1.0))
         Vv *= 1 + w * np.where(Vv > 0, 0.03 * np.sin(TAU * SS / 0.53 + 0.4), 0.025 * np.sin(TAU * SS / 0.47 + 1.9))
         P = np.stack([SS, U, Vv], -1)               # (nr, NT, 3)
         dth = np.roll(P, -1, axis=1) - np.roll(P, 1, axis=1)
@@ -390,9 +392,17 @@ class Body:
             rr = np.linalg.norm(d[near], axis=1)
             self.pores.append((near, rr))
         # rughe trasversali (fase legata al corpo: si stringono quando il tessuto si contrae)
-        ps = _wrinkle_phase(s) + 0.22 * np.sin(th + 7.3 * s) + 0.12 * np.sin(2 * th - 11.0 * s + 1.0)
-        self.wr_g = (0.5 + 0.5 * np.sin(TAU * ps)) ** 2
-        self.wr_m = (0.55 + 0.45 * np.sin(TAU * s / 0.11 + 3 * th)) * smoothstep(0.21, 0.27, s) \
+        rng = np.random.default_rng(5)
+        kf = rng.normal(0, 1, (7, 2)) * np.array([60.0, 2.0])
+        ph = rng.uniform(0, TAU, 7)
+        field = sum(np.sin(kf[i, 0] * s + np.round(kf[i, 1]) * th + ph[i]) for i in range(7)) / 7
+        ps = _wrinkle_phase(s) + 0.9 * field + 0.25 * np.sin(th + 7.3 * s)
+        x = ps - np.round(ps)
+        self.wr_g = np.exp(-(x / 0.17) ** 2)                 # pieghe strette tra fasce piatte
+        kf2 = rng.normal(0, 1, (5, 2)) * np.array([25.0, 2.0])
+        ph2 = rng.uniform(0, TAU, 5)
+        f2 = sum(np.sin(kf2[i, 0] * s + np.round(kf2[i, 1]) * th + ph2[i]) for i in range(5)) / 5
+        self.wr_m = np.clip(0.5 + 1.2 * f2, 0.1, 1.0) * smoothstep(0.21, 0.27, s) \
             * (1 - smoothstep(L - 0.05, L - 0.01, s))
         self.wr_grav = smoothstep(1.50, 1.60, s)
         self.s = s
@@ -411,7 +421,7 @@ class Body:
             d[near] += 0.016 * np.exp(-(rr / 0.026) ** 2) - 0.016 * np.exp(-(rr / 0.0085) ** 2)
         # rughe: sempre un poco, molto di più dove passa l'onda di contrazione
         contr = np.clip((1 - lam) / 0.10, 0, 1)
-        amp = self.wr_m * (0.0010 + 0.0070 * contr + 0.0012 * self.wr_grav)
+        amp = self.wr_m * (0.0005 + 0.0030 * contr + 0.0008 * self.wr_grav)
         d -= amp * self.wr_g
         return d
 
@@ -716,11 +726,11 @@ def rodrigues(w):
 
 # (inizio, fine, cicli/min, ampiezza della contrazione longitudinale)
 _GRAD = lambda s_mid: 24.9 - (24.9 - 6.6) * (s_mid - 0.24) / (L - 0.24)
-PERISTALSIS = [(0.24, 0.50, _GRAD(0.37), 0.11),
-               (0.50, 0.69, _GRAD(0.595), 0.10),
-               (0.69, 0.95, _GRAD(0.82), 0.09),
-               (0.95, 1.51, _GRAD(1.23), 0.08),
-               (1.51, L, _GRAD(2.135), 0.07)]
+PERISTALSIS = [(0.24, 0.50, _GRAD(0.37), 0.13),
+               (0.50, 0.69, _GRAD(0.595), 0.12),
+               (0.69, 0.95, _GRAD(0.82), 0.11),
+               (0.95, 1.51, _GRAD(1.23), 0.10),
+               (1.51, L, _GRAD(2.135), 0.09)]
 
 
 def fields(s, t):
@@ -733,7 +743,10 @@ def fields(s, t):
     lam = np.ones_like(s, dtype=float)
     for i, (ra, rb, fpm, A) in enumerate(PERISTALSIS):
         w = window(s, ra, rb, 0.012)
-        lam = lam + w * A * np.sin(TAU * (fpm / 60.0 * t - (s - ra) / (1.3 * (rb - ra))) + 1.7 * i)
+        ph = fpm / 60.0 * t - (s - ra) / (1.3 * (rb - ra)) + 0.27 * i
+        x = ph - np.round(ph)
+        pulse = np.exp(-(x / 0.16) ** 2)          # zona contratta stretta che scorre indietro
+        lam = lam + w * A * 1.6 * (0.284 - pulse)
     hv = 0.65 * math.sin(TAU * t / 6.2) + 0.35 * math.sin(TAU * t / 3.1 + 1.3)
     hu = 0.60 * math.sin(TAU * t / 7.4 + 2.1) + 0.40 * math.sin(TAU * t / 2.9 + 0.2)
     kv = (strob * (0.24 * np.sin(TAU * (s / 2.4 - t / 9.0) + 0.4) + 0.20 * np.sin(TAU * s / 3.0 + 0.9))
@@ -890,8 +903,8 @@ def add_tint(ob, rest):
     g = smoothstep(1.55, 1.75, s) * (1 - smoothstep(L - 0.12, L - 0.02, s))
     core = np.clip(1 - np.abs(u) / (a + 1e-6), 0, 1) ** 0.8
     k = (0.75 * g * core)[:, None]
-    white = np.array([0.86, 0.88, 0.90])
-    cream = np.array([0.93, 0.87, 0.74])
+    white = np.array([0.92, 0.92, 0.92])
+    cream = np.array([0.95, 0.90, 0.76])
     col = white * (1 - k) + cream * k
     at = ob.data.attributes.new('tinta', 'FLOAT_COLOR', 'POINT')
     rgba = np.concatenate([col, np.ones((len(col), 1))], 1).astype(np.float32)
@@ -899,39 +912,63 @@ def add_tint(ob, rest):
 
 
 def mat_body_live():
-    """Tessuto vivo/fresco: bianco latte, diffusione sottosuperficiale (traslucido ai
-    margini sottili), film d'acqua lucido, velluto dei microtrichi."""
+    """Tessuto vivo/fresco (foto allo stereomicroscopio): bianco latte caldo,
+    traslucido ai margini sottili, interno lattiginoso non uniforme, superficie
+    opaca e vellutata (microtrichi) senza strato lucido "plastico"."""
     m, nt, out = mat_new('tegumento_vivo')
-    attr = nt.nodes.new('ShaderNodeAttribute'); attr.attribute_name = 'rest'; attr.location = (-900, 0)
-    tint = nt.nodes.new('ShaderNodeAttribute'); tint.attribute_name = 'tinta'; tint.location = (-300, 400)
-    noise = node(nt, 'ShaderNodeTexNoise', (-650, 100), Scale=90.0, Detail=6.0, Roughness=0.6)
-    nt.links.new(attr.outputs['Vector'], noise.inputs['Vector'])
-    zone = nt.nodes.new('ShaderNodeAttribute'); zone.attribute_name = 'ventose'; zone.location = (-650, -250)
-    strength = node(nt, 'ShaderNodeMapRange', (-420, -250))
-    strength.inputs['To Min'].default_value = 0.12
-    strength.inputs['To Max'].default_value = 0.7       # ventose rugose (SEM)
+    attr = nt.nodes.new('ShaderNodeAttribute'); attr.attribute_name = 'rest'; attr.location = (-1100, 0)
+    tint = nt.nodes.new('ShaderNodeAttribute'); tint.attribute_name = 'tinta'; tint.location = (-500, 500)
+    # nuvolosità interna: densità e colore variano su 40-150 µm
+    cloud = node(nt, 'ShaderNodeTexNoise', (-850, 350), Scale=16.0, Detail=6.0, Roughness=0.66)
+    nt.links.new(attr.outputs['Vector'], cloud.inputs['Vector'])
+    cmix = nt.nodes.new('ShaderNodeMix'); cmix.location = (-250, 450)
+    cmix.data_type = 'RGBA'; cmix.blend_type = 'MULTIPLY'
+    cmix.inputs['Factor'].default_value = 1.0
+    cramp = nt.nodes.new('ShaderNodeValToRGB'); cramp.location = (-550, 300)
+    cramp.color_ramp.elements[0].position = 0.25
+    cramp.color_ramp.elements[0].color = (0.74, 0.75, 0.78, 1)
+    cramp.color_ramp.elements[1].position = 0.75
+    cramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1)
+    nt.links.new(cloud.outputs['Fac'], cramp.inputs['Fac'])
+    nt.links.new(tint.outputs['Color'], cmix.inputs[6])
+    nt.links.new(cramp.outputs['Color'], cmix.inputs[7])
+    sss_scale = node(nt, 'ShaderNodeMapRange', (-250, 200))
+    sss_scale.inputs['To Min'].default_value = 0.65
+    sss_scale.inputs['To Max'].default_value = 1.35
+    nt.links.new(cloud.outputs['Fac'], sss_scale.inputs['Value'])
+    # rilievo: micro-irregolarità (5-20 µm) + ventose rugose
+    fine = node(nt, 'ShaderNodeTexNoise', (-850, 0), Scale=160.0, Detail=4.0, Roughness=0.55)
+    mid = node(nt, 'ShaderNodeTexNoise', (-850, -200), Scale=45.0, Detail=3.0, Roughness=0.5)
+    nt.links.new(attr.outputs['Vector'], fine.inputs['Vector'])
+    nt.links.new(attr.outputs['Vector'], mid.inputs['Vector'])
+    hsum = node(nt, 'ShaderNodeMath', (-600, -100)); hsum.operation = 'MULTIPLY_ADD'
+    hsum.inputs[1].default_value = 0.6
+    nt.links.new(fine.outputs['Fac'], hsum.inputs[0])
+    nt.links.new(mid.outputs['Fac'], hsum.inputs[2])
+    zone = nt.nodes.new('ShaderNodeAttribute'); zone.attribute_name = 'ventose'; zone.location = (-850, -400)
+    strength = node(nt, 'ShaderNodeMapRange', (-600, -400))
+    strength.inputs['To Min'].default_value = 0.16
+    strength.inputs['To Max'].default_value = 0.7
     nt.links.new(zone.outputs['Fac'], strength.inputs['Value'])
-    bump = node(nt, 'ShaderNodeBump', (-200, -100), Strength=0.12, Distance=0.002)
-    nt.links.new(noise.outputs['Fac'], bump.inputs['Height'])
+    bump = node(nt, 'ShaderNodeBump', (-300, -150), Strength=0.16, Distance=0.002)
+    nt.links.new(hsum.outputs['Value'], bump.inputs['Height'])
     nt.links.new(strength.outputs['Result'], bump.inputs['Strength'])
     b = node(nt, 'ShaderNodeBsdfPrincipled', (150, 100))
-    nt.links.new(tint.outputs['Color'], b.inputs['Base Color'])
-    b.inputs['Roughness'].default_value = 0.38
-    b.inputs['IOR'].default_value = 1.38
+    nt.links.new(cmix.outputs[2], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.45
+    b.inputs['IOR'].default_value = 1.37
+    b.inputs['Specular IOR Level'].default_value = 0.35
     b.inputs['Subsurface Weight'].default_value = 1.0
-    b.inputs['Subsurface Radius'].default_value = (0.20, 0.18, 0.16)
-    b.inputs['Subsurface Scale'].default_value = 1.0
+    b.inputs['Subsurface Radius'].default_value = (0.20, 0.14, 0.08)
+    nt.links.new(sss_scale.outputs['Result'], b.inputs['Subsurface Scale'])
     try:
         b.subsurface_method = 'RANDOM_WALK'
     except Exception:
         pass
-    b.inputs['Coat Weight'].default_value = 0.35
-    b.inputs['Coat Roughness'].default_value = 0.07
-    b.inputs['Coat IOR'].default_value = 1.33
-    b.inputs['Sheen Weight'].default_value = 0.15
-    b.inputs['Sheen Roughness'].default_value = 0.4
+    b.inputs['Coat Weight'].default_value = 0.0
+    b.inputs['Sheen Weight'].default_value = 0.12       # velluto dei microtrichi
+    b.inputs['Sheen Roughness'].default_value = 0.3
     nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
-    nt.links.new(bump.outputs['Normal'], b.inputs['Coat Normal'])
     nt.links.new(b.outputs['BSDF'], out.inputs['Surface'])
     return m
 
@@ -1075,7 +1112,7 @@ class Scene:
             sc.view_settings.look = 'AgX - Medium High Contrast'
         except Exception:
             pass
-        sc.view_settings.exposure = -0.9
+        sc.view_settings.exposure = 0.55
         setup_world()
         self.sc = sc
         rng = np.random.default_rng(seed)
@@ -1093,6 +1130,18 @@ class Scene:
         self.hooks = Hooks()
         m_hook = mat_principled('uncini', (1.0, 0.86, 0.58), 0.12, transmission=0.85, ior=1.55, coat=0.3)
         self.ob_hooks = mesh_object('uncini', self.hooks.body_coords(0.0), self.hooks.faces, m_hook)
+
+        # puntini brillanti sulla superficie (detriti, cristalli: visibili nelle foto)
+        P0 = self.body.base
+        cand = np.where((P0[:, 0] > 0.26) & (P0[:, 0] < L - 0.02))[0]
+        self.speck_idx = rng.choice(cand, 140, replace=False)
+        sp, sf = uv_sphere(8, 6)
+        self.speck_r = rng.uniform(0.0015, 0.0045, len(self.speck_idx))
+        self.speck_local = sp
+        parts = [(sp * r, sf) for r in self.speck_r]
+        Vs, Fs = merge(parts)
+        m_speck = mat_principled('puntini', (1.0, 1.0, 0.97), 0.2, coat=1.0)
+        self.ob_specks = mesh_object('puntini', Vs, Fs, m_speck)
 
         self.organs = []
         self.n_eggs = 0
@@ -1145,11 +1194,11 @@ class Scene:
 
     def _build_lights_camera(self):
         # luci
-        self.key = add_light('key', 'AREA', 4.0, 320.0, (1.0, 0.96, 0.90))
-        self.fill = add_light('fill', 'AREA', 7.0, 90.0, (0.85, 0.92, 1.0))
-        self.rim1 = add_light('rim1', 'AREA', 5.0, 650.0, (0.90, 0.95, 1.0))
-        self.rim2 = add_light('rim2', 'AREA', 5.0, 550.0, (1.0, 0.94, 0.86))
-        self.top = add_light('top', 'AREA', 14.0, 140.0, (1.0, 1.0, 1.0))
+        self.key = add_light('key', 'AREA', 2.6, 300.0, (1.0, 0.97, 0.92))     # anello attorno all'obiettivo
+        self.fill = add_light('fill', 'AREA', 6.0, 60.0, (0.95, 0.97, 1.0))
+        self.rim1 = add_light('rim1', 'AREA', 5.0, 110.0, (0.95, 0.97, 1.0))
+        self.rim2 = add_light('rim2', 'AREA', 5.0, 90.0, (1.0, 0.96, 0.90))
+        self.top = add_light('top', 'AREA', 14.0, 15.0, (1.0, 1.0, 1.0))
         self.rim1.location = (-7.5, 7.0, -2.5)
         self.rim2.location = (8.0, -6.5, -3.0)
         self.top.location = (0.0, 0.0, 12.0)
@@ -1177,6 +1226,9 @@ class Scene:
         # corpo
         Pb = self.body.body_coords(t, fields(SG, t)[0])
         set_coords(self.ob_body, to_world(Pb, CL, M))
+        cs = Pb[self.speck_idx] + self.body.nrm[self.speck_idx] * (0.5 * self.speck_r)[:, None]
+        Vs = np.concatenate([self.speck_local * r + c for r, c in zip(self.speck_r, cs)])
+        set_coords(self.ob_specks, to_world(Vs, CL, M))
         set_coords(self.ob_hooks, to_world(self.hooks.body_coords(t), CL, M))
         for ob, V in self.organs:
             set_coords(ob, to_world(V, CL, M))
@@ -1202,7 +1254,7 @@ class Scene:
         fwd = (tgt - cp) / np.linalg.norm(tgt - cp)
         right = np.cross(fwd, [0, 0, 1.0]); right /= np.linalg.norm(right)
         up = np.cross(right, fwd)
-        self.key.location = (cp + (-0.55 * right + 0.75 * up) * dist * 1.1 + fwd * 0.6).tolist()
+        self.key.location = (cp + (-0.10 * right + 0.30 * up) * dist + fwd * 0.4).tolist()
         self.fill.location = (cp + (0.85 * right - 0.25 * up) * dist * 1.0).tolist()
         look_at(self.key, tgt.tolist())
         look_at(self.fill, tgt.tolist())
@@ -1241,7 +1293,7 @@ def main():
 
     if args.encode:
         # upscaling a 1080p, leggero alone luminoso (come un obiettivo vero), vignettatura, grana
-        vf = ('[0:v]scale=1920:1080:flags=lanczos,split[a][b];'
+        vf = ('[0:v]scale=1920:1080:flags=lanczos,rgbashift=rh=-1:bh=1,split[a][b];'
               '[b]gblur=sigma=18[g];[a][g]blend=all_mode=screen:all_opacity=0.18,'
               'vignette=angle=0.5,noise=alls=4:allf=t,format=yuv420p')
         cmd = ['ffmpeg', '-y', '-framerate', str(FPS), '-i', os.path.join(args.encode, 'f_%04d.png'),
