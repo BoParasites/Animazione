@@ -1135,9 +1135,16 @@ def main():
             out = os.path.abspath(os.path.join(args.frames, f'f_{f:04d}.png'))
             if os.path.exists(out):
                 continue
+            # più processi in parallelo: ognuno prende il primo fotogramma libero
+            lock = out + '.lock'
+            try:
+                os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
+            except FileExistsError:
+                continue
             t1 = time.time()
             S.update(f / FPS)
             S.render(out)
+            os.remove(lock)
             print(f'fotogramma {f}/{n}: {time.time() - t1:.1f}s', flush=True)
 
 

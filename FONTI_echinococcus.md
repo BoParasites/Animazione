@@ -92,7 +92,7 @@ piccoli:
 
 - spessore dorso-ventrale (40-55 % della larghezza nello strobilo);
 - dimensione dei testicoli (Ø ~30 µm) e posizione precisa degli organi;
-- numero di uova: riempiono l'utero modellato (circa 850), non è un dato;
+- numero di uova: riempiono l'utero modellato (858), non è un dato;
 - colore e ottica dei tessuti: bianco-crema traslucido, parenchima come mezzo
   diffondente, uova ambrate;
 - canali escretori (due paia longitudinali e i trasversali) solo indicativi.
@@ -103,4 +103,6 @@ Il verme è sospeso in un liquido di coltura su fondo scuro, illuminato
 lateralmente e da dietro (come in campo scuro allo stereomicroscopio), con
 qualche particella in sospensione fuori fuoco. La camera fa un giro completo
 in 20 s. Rendering: Blender 5.3 (Cycles, path tracing su CPU) pilotato da
-`render_echinococcus.py`.
+`render_echinococcus.py`: 1280×720, 32 campioni per pixel con denoise
+OpenImageDenoise, poi in montaggio upscaling a 1920×1080, leggero alone,
+vignettatura e grana (`--encode`). 600 fotogrammi a 30 fps.
