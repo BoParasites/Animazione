@@ -53,25 +53,27 @@ SECONDS = 20.0
 # 0.470, immatura 0.237 x 0.211, matura 0.553 x 0.293, gravida 1.198 x 0.470,
 # scolice largo 0.232, ventose 0.107 x 0.099, collo 0.278 (minimo 0.134),
 # 3-4 segmenti (media 3.9). Fissati (FAAL): da vivo un po' più distesi.
-S_SCOLEX = 0.22
+S_SCOLEX = 0.24
 S_NECK = 0.50
 SEGS = [  # (inizio, fine, larghezza iniziale, larghezza finale, spessore/larghezza)
-    (0.50, 0.70, 0.150, 0.192, 0.55),   # immatura 1
-    (0.70, 0.96, 0.196, 0.232, 0.48),   # immatura 2
-    (0.96, 1.52, 0.240, 0.293, 0.40),   # matura
-    (1.52, 2.76, 0.330, 0.470, 0.42),   # gravida
+    (0.50, 0.69, 0.160, 0.196, 0.60),   # immatura 1
+    (0.69, 0.95, 0.200, 0.236, 0.55),   # immatura 2
+    (0.95, 1.51, 0.244, 0.293, 0.50),   # matura
+    (1.51, 2.76, 0.250, 0.470, 0.52),   # gravida: attacco stretto, ovoidale (immagini SEM)
 ]
 L = SEGS[-1][1]
 S_ANCHOR = 1.40                     # punto del corpo tenuto al centro della scena
 
-ROST_R = 0.040                      # raggio della cupola del rostello
-SUCKER_S = 0.135                    # quota delle ventose
-SUCKER_A, SUCKER_B = 0.0535, 0.0495  # semiassi (lungo s, trasversale)
+# rostello: cupola larga (~58 % dello scolice nelle immagini SEM) con la corona al margine
+ROST_CROWN = 0.064                  # raggio della corona
+ROST_H = 0.030                      # altezza della cupola
+SUCKER_S = 0.130                    # quota delle ventose
+SUCKER_A, SUCKER_B = 0.0535, 0.0495  # semiassi (lungo s, trasversale): 107 x 99 µm
 N_HOOK_ROW = 18                     # 2 file alternate -> 36 uncini (29-44)
 HOOK_LARGE, HOOK_SMALL = 0.030, 0.022   # mm (stima adulto; larva 23.3 / 18.1 µm)
 
-GP_MATURE = (0.96 + 0.53 * 0.56, +1)   # poro genitale: (s, lato)
-GP_GRAVID = (1.52 + 0.60 * 1.24, -1)
+GP_MATURE = (0.95 + 0.53 * 0.56, +1)   # poro genitale: (s, lato)
+GP_GRAVID = (1.51 + 0.60 * 1.25, -1)
 
 N_TESTES = 31                       # 30-32 in vivo
 
@@ -87,34 +89,38 @@ def window(s, a, b, w):
 
 # ------------------------------------------------------------ profilo del corpo
 def _anterior_profile():
-    # cupola del rostello (cerchio) poi controllo PCHIP fino all'inizio della prima proglottide
-    pts = [(0.028, None), (0.040, 0.0445), (0.055, 0.0520), (0.075, 0.0740),
-           (0.100, 0.0990), (0.125, 0.1135), (0.145, 0.1160), (0.170, 0.1105),
-           (0.200, 0.0940), (0.230, 0.0800), (0.270, 0.0705), (0.350, 0.0670),
-           (0.440, 0.0700), (0.500, 0.0750), (0.520, 0.0770)]
-    s0 = pts[0][0]
-    a0 = math.sqrt(ROST_R ** 2 - (ROST_R - s0) ** 2)
-    xs = [s0] + [p[0] for p in pts[1:]]
-    ys = [a0] + [p[1] for p in pts[1:]]
-    return PchipInterpolator(xs, ys), s0
+    # dalla corona del rostello all'inizio della prima proglottide (PCHIP).
+    # Sotto la corona una leggera strozzatura (le lame sporgono sopra),
+    # poi il corpo dello scolice che porta le ventose e si assottiglia nel collo.
+    pts = [(ROST_H, ROST_CROWN), (0.040, 0.0645), (0.050, 0.0600), (0.060, 0.0625),
+           (0.080, 0.0790), (0.105, 0.0920), (0.130, 0.0975), (0.160, 0.0935),
+           (0.190, 0.0830), (0.220, 0.0740), (0.250, 0.0690), (0.320, 0.0665),
+           (0.420, 0.0700), (0.480, 0.0770), (0.500, 0.0800), (0.520, 0.0820)]
+    return PchipInterpolator([p[0] for p in pts], [p[1] for p in pts])
 
 
-_ANT, _ANT_S0 = _anterior_profile()
+_ANT = _anterior_profile()
 
-FINE_S = np.linspace(0.0, L, 22001)
+FINE_S = np.linspace(0.0, L, 27601)
+
+
+def _gravid_halfwidth(x, w0, w1):
+    """Proglottide gravida ovoidale: attacco stretto, massima larghezza a ~38 %,
+    poi si restringe verso un'estremità smussata (SEM e stereomicroscopio)."""
+    up = w0 + (w1 - w0) * np.sin(0.5 * math.pi * np.clip(x / 0.38, 0, 1)) ** 0.75
+    down = w1 * (1 - 0.30 * np.clip((x - 0.38) / 0.62, 0, 1) ** 1.6)
+    return 0.5 * np.where(x < 0.38, up, down)
 
 
 def _build_profiles():
     s = FINE_S
     a = np.zeros_like(s)
-    ratio = np.zeros_like(s)
-    # anteriore
-    dome = s < _ANT_S0
-    a[dome] = np.sqrt(np.maximum(ROST_R ** 2 - (ROST_R - s[dome]) ** 2, 0))
-    m = (s >= _ANT_S0) & (s <= 0.52)
+    # cupola del rostello (ellisse schiacciata)
+    dome = s < ROST_H
+    a[dome] = ROST_CROWN * np.sqrt(np.clip(1 - ((ROST_H - s[dome]) / ROST_H) ** 2, 0, 1))
+    m = (s >= ROST_H) & (s <= 0.52)
     a[m] = _ANT(s[m])
-    ratio[:] = 1.0
-    r_ant = 1.0 - 0.07 * smoothstep(0.10, 0.20, s) - 0.17 * smoothstep(0.20, 0.42, s)
+    r_ant = 1.0 - 0.06 * smoothstep(0.10, 0.22, s) - 0.16 * smoothstep(0.22, 0.42, s)
     # strobilo
     strob = np.zeros_like(s)
     rstrob = np.zeros_like(s)
@@ -122,12 +128,11 @@ def _build_profiles():
         mm = (s >= s0) & (s < s1 + (1e-9 if i == len(SEGS) - 1 else 0))
         x = (s[mm] - s0) / (s1 - s0)
         if i < len(SEGS) - 1:
-            w = w0 + (w1 - w0) * (1 - (1 - x) ** 1.7)
+            w = (w0 + (w1 - w0) * (1 - (1 - x) ** 1.7)) / 2
             w *= 1 + 0.13 * smoothstep(0.72, 0.975, x)       # margine craspedoto
         else:
-            w = w0 + (w1 - w0) * smoothstep(0.0, 0.58, x) ** 0.8
-            w *= 1 - 0.05 * smoothstep(0.65, 1.0, x)
-        strob[mm] = w / 2
+            w = _gravid_halfwidth(x, w0, w1)
+        strob[mm] = w
         rstrob[mm] = rr
     # discontinuità ai confini: rese ripide ma lisce, con un solco sottile
     strob_s = gaussian_filter1d(strob, 0.0025 / (s[1] - s[0]))
@@ -139,13 +144,14 @@ def _build_profiles():
     blend = smoothstep(0.50, 0.53, s)
     a = np.where(s < 0.50, a, a * (1 - blend) + strob_s * blend)
     ratio = r_ant * (1 - smoothstep(0.42, 0.60, s)) + rstrob_s * smoothstep(0.42, 0.60, s)
-    # estremità posteriore arrotondata
-    e = 0.11
+    # estremità posteriore smussata (quasi tronca)
+    e = 0.085
     tail = s > L - e
-    a[tail] *= np.sqrt(np.clip(1 - ((s[tail] - (L - e)) / e) ** 2, 0, 1)) ** 0.9
+    u = (s[tail] - (L - e)) / e
+    a[tail] *= np.clip(1 - u ** 3, 0, 1) ** 0.42
     b = a * ratio
     # esponente della superellisse: sezione tonda nello scolice, a "cuscino" nello strobilo
-    p = 2.0 + 0.7 * smoothstep(0.30, 0.70, s)
+    p = 2.0 + 0.6 * smoothstep(0.30, 0.70, s)
     return a, b, p
 
 
@@ -274,26 +280,34 @@ def implicit_mesh(blobs, lo, hi, step=0.006, level=0.5, noise=None, rng=None):
 
 
 # ------------------------------------------------------------ corpo (tubo)
-NT = 192
+NT = 256
 
 
 def ring_stations():
-    st = [np.arange(0.0015, 0.24, 0.0024),            # scolice
-          np.arange(0.24, 0.52, 0.0055),             # collo
-          np.arange(0.52, L - 0.13, 0.0085),         # strobilo
-          np.arange(L - 0.13, L - 0.0008, 0.004)]    # estremità
+    st = [np.arange(0.0012, 0.24, 0.0020),            # scolice
+          np.arange(0.24, 0.95, 0.0035),             # collo e immature (rughe fitte)
+          np.arange(0.95, L - 0.09, 0.0050),         # matura e gravida
+          np.arange(L - 0.09, L - 0.0006, 0.0028)]   # estremità
     st = np.concatenate(st)
     extra = []
     for (s0, *_r) in SEGS[1:]:
-        extra.append(np.arange(s0 - 0.03, s0 + 0.03, 0.0022))
+        extra.append(np.arange(s0 - 0.02, s0 + 0.02, 0.0018))
     for sg, _side in (GP_MATURE, GP_GRAVID):
-        extra.append(np.arange(sg - 0.05, sg + 0.05, 0.003))
+        extra.append(np.arange(sg - 0.04, sg + 0.04, 0.0025))
     st = np.unique(np.round(np.concatenate([st] + extra), 5))
     keep = [st[0]]
     for x in st[1:]:
-        if x - keep[-1] > 0.0012:
+        if x - keep[-1] > 0.0010:
             keep.append(x)
     return np.array(keep)
+
+
+def _wrinkle_phase(s):
+    """Fase delle rughe trasversali: passo ~20 µm in collo e immature, ~30 µm
+    nella gravida (SEM: rughe fitte, più grossolane sulla gravida)."""
+    lam_w = np.where(FINE_S < 0.95, 0.020, 0.020 + 0.010 * smoothstep(0.95, 1.6, FINE_S))
+    ph = np.concatenate([[0.0], np.cumsum(np.diff(FINE_S) / lam_w[1:])])
+    return np.interp(s, FINE_S, ph)
 
 
 class Body:
@@ -320,10 +334,12 @@ class Body:
         self.th = th
         self.base = P.reshape(-1, 3)
         self.nrm = n.reshape(-1, 3)
+        self.theta = TT.reshape(-1)
         apex = np.array([[0.0, 0.0, 0.0]])
         tail = np.array([[L, 0.0, 0.0]])
         self.base = np.vstack([self.base, apex, tail])
         self.nrm = np.vstack([self.nrm, [[-1, 0, 0]], [[1, 0, 0]]])
+        self.theta = np.concatenate([self.theta, [0.0, 0.0]])
         F = []
         nr = self.nr
         for i in range(nr - 1):
@@ -341,57 +357,67 @@ class Body:
 
     def _prep_features(self):
         P = self.base
-        # ventose: centro sulla superficie a s=SUCKER_S, angoli 45°+k*90°
+        s = P[:, 0]
+        th = self.theta
+        # ventose: cuscinetti sporgenti con un foro centrale piccolo e profondo (SEM)
         self.suckers = []
         for k in range(4):
-            th = math.radians(45 + 90 * k)
-            u, v = section_point(SUCKER_S, th)
+            ang = math.radians(45 + 90 * k)
+            u, v = section_point(SUCKER_S, ang)
             c = np.array([SUCKER_S, float(u), float(v)])
-            # normale della superficie in quel punto
             i = np.argmin(np.sum((P[:-2] - c) ** 2, axis=1))
             nc = self.nrm[i] / np.linalg.norm(self.nrm[i])
             e1 = np.array([1.0, 0, 0]) - nc[0] * nc
             e1 /= np.linalg.norm(e1)
             e2 = np.cross(nc, e1)
             d = P - c
-            near = np.where(np.sum(d ** 2, axis=1) < (2.2 * SUCKER_A) ** 2)[0]
+            near = np.where(np.sum(d ** 2, axis=1) < (1.6 * SUCKER_A) ** 2)[0]
             x = d[near] @ e1
             y = d[near] @ e2
             rho = np.sqrt((x / SUCKER_A) ** 2 + (y / SUCKER_B) ** 2)
             self.suckers.append((near, rho, k))
+        self.sucker_zone = np.zeros(len(P))
+        for near, rho, k in self.suckers:
+            self.sucker_zone[near] = np.maximum(self.sucker_zone[near], 1 - smoothstep(0.85, 1.05, rho))
         # pori genitali
         self.pores = []
         for sg, side in (GP_MATURE, GP_GRAVID):
-            th = 0.0 if side > 0 else math.pi
-            u, v = section_point(sg, th)
+            ang = 0.0 if side > 0 else math.pi
+            u, v = section_point(sg, ang)
             c = np.array([sg, float(u), float(v)])
             d = P - c
             near = np.where(np.sum(d ** 2, axis=1) < 0.06 ** 2)[0]
             rr = np.linalg.norm(d[near], axis=1)
             self.pores.append((near, rr))
-        # rostello: punti anteriori (spostamento assiale)
-        self.rost = np.where(P[:, 0] < 0.09)[0]
+        # rughe trasversali (fase legata al corpo: si stringono quando il tessuto si contrae)
+        ps = _wrinkle_phase(s) + 0.22 * np.sin(th + 7.3 * s) + 0.12 * np.sin(2 * th - 11.0 * s + 1.0)
+        self.wr_g = (0.5 + 0.5 * np.sin(TAU * ps)) ** 2
+        self.wr_m = (0.55 + 0.45 * np.sin(TAU * s / 0.11 + 3 * th)) * smoothstep(0.21, 0.27, s) \
+            * (1 - smoothstep(L - 0.05, L - 0.01, s))
+        self.wr_grav = smoothstep(1.50, 1.60, s)
+        self.s = s
 
-    def displacement(self, t):
+    def displacement(self, t, lam):
         d = np.zeros(len(self.base))
         for near, rho, k in self.suckers:
             o = sucker_open(t, k)
-            ap = 0.46 + 0.14 * o
-            depth = 0.040 + 0.016 * o
-            rim = 0.022 - 0.006 * o
-            h = np.zeros_like(rho)
-            inside = rho < ap
-            h[inside] = rim - depth * (1 - (rho[inside] / ap) ** 2) ** 0.85
-            ring = (rho >= ap) & (rho < 1.0)
-            h[ring] = rim * np.cos(0.5 * math.pi * (rho[ring] - ap) / (1 - ap)) ** 2
-            h += 0.004 * np.exp(-((rho - ap) / 0.05) ** 2)          # labbro
-            d[near] += h
+            ap = 0.15 + 0.13 * o                      # foro piccolo che si apre e si chiude
+            H = 0.013 + 0.006 * (1 - o)               # il bordo sporge di più quando stringe
+            hc = H * np.clip(1 - rho ** 2, 0, 1) ** 0.40             # cuscinetto muscolare
+            fun = 0.016 * np.clip(1 - rho / 0.78, 0, 1) ** 1.2         # imbuto verso il foro
+            hole = 0.040 * (1 - smoothstep(0.45 * ap, ap, rho))       # foro profondo
+            d[near] += hc - fun - hole
         for near, rr in self.pores:
             d[near] += 0.016 * np.exp(-(rr / 0.026) ** 2) - 0.016 * np.exp(-(rr / 0.0085) ** 2)
+        # rughe: sempre un poco, molto di più dove passa l'onda di contrazione
+        contr = np.clip((1 - lam) / 0.10, 0, 1)
+        amp = self.wr_m * (0.0010 + 0.0070 * contr + 0.0012 * self.wr_grav)
+        d -= amp * self.wr_g
         return d
 
-    def body_coords(self, t):
-        P = self.base + self.displacement(t)[:, None] * self.nrm
+    def body_coords(self, t, lam_grid):
+        lam = np.interp(self.s, SG, lam_grid)
+        P = self.base + self.displacement(t, lam)[:, None] * self.nrm
         P = rostellum_shift(P, t)
         return P
 
@@ -403,39 +429,75 @@ def sucker_open(t, k):
     return 0.5 + 0.5 * math.copysign(abs(x) ** 0.7, x)
 
 
-def rostellum_protrusion(t):
-    return 0.007 * math.sin(TAU * t / 4.6 + 0.8) + 0.003 * math.sin(TAU * t / 1.9)
+ROST_EVENTS = [1.2, 6.6, 11.3, 16.9]     # istanti (s) in cui il rostello si espande
+
+
+def rostellum_state(t):
+    """0 = uncini abbassati, 1 = rostello espanso con gli uncini alzati a disco.
+    La fase espansa è momentanea e torna rapidamente indietro (osservazione in
+    vitro su E. granulosus, Nature 1963); tempi stimati."""
+    e = 0.0
+    for t0 in ROST_EVENTS:
+        x = t - t0
+        if 0 <= x < 0.35:
+            e = max(e, float(smoothstep(0, 0.35, x)))
+        elif 0.35 <= x < 0.6:
+            e = max(e, 1.0)
+        elif 0.6 <= x < 1.5:
+            e = max(e, 1 - float(smoothstep(0.6, 1.5, x)))
+    return e
 
 
 def rostellum_shift(P, t):
+    e = rostellum_state(t)
     P = P.copy()
     s = P[:, 0]
-    m = s < 0.09
-    P[m, 0] -= rostellum_protrusion(t) * (1 - s[m] / 0.09) ** 2
+    m = s < 0.07
+    w = (1 - s[m] / 0.07) ** 2
+    P[m, 0] -= 0.010 * e * w                                   # il rostello sporge
+    P[m, 1:] *= (1 + 0.10 * e * (1 - smoothstep(0.035, 0.07, s[m])))[:, None]   # e si allarga
     return P
 
 
-# ------------------------------------------------------------ uncini rostellari
-def build_hooks():
-    parts = []
-    for row, (s_g, size, large) in enumerate(((0.030, HOOK_LARGE, True), (0.041, HOOK_SMALL, False))):
-        blade_frac = 0.50 if large else 0.41
-        V, F = _hook_um(size * 1000, blade_frac)
-        a_s = float(prof(s_g)[0])
-        # tangente e normale del profilo (s, r) alla guardia
-        ds = 1e-3
-        dr = (float(prof(s_g + ds)[0]) - float(prof(s_g - ds)[0])) / (2 * ds)
-        T = np.array([1.0, dr]); T /= np.linalg.norm(T)
-        Nn = np.array([-T[1], T[0]])
-        for kk in range(N_HOOK_ROW):
-            phi = TAU * (kk + 0.5 * row) / N_HOOK_ROW + 0.02 * math.sin(7 * kk + row)
-            x, y, z = V[:, 0] * 1e-3, V[:, 1] * 1e-3, V[:, 2] * 1e-3
+class Hooks:
+    """Due file alternate di uncini; ruotano attorno alla guardia quando il
+    rostello si espande (lame alzate a disco) e tornano giù (lame verso il dietro)."""
+    TILT_LOW, TILT_HIGH = math.radians(-8), math.radians(40)
+
+    def __init__(self):
+        self.rows = []
+        F_all, off = [], 0
+        for row, (s_g, size, large) in enumerate(((0.010, HOOK_LARGE, True), (0.018, HOOK_SMALL, False))):
+            blade_frac = 0.50 if large else 0.41
+            V, F = _hook_um(size * 1000, blade_frac)
+            a_s = float(prof(s_g)[0])
+            ds = 2e-4
+            dr = (float(prof(s_g + ds)[0]) - float(prof(s_g - ds)[0])) / (2 * ds)
+            T = np.array([1.0, dr]); T /= np.linalg.norm(T)
+            Nn = np.array([-T[1], T[0]])
+            phis = [TAU * (kk + 0.5 * row) / N_HOOK_ROW + 0.02 * math.sin(7 * kk + row)
+                    for kk in range(N_HOOK_ROW)]
+            self.rows.append((V * 1e-3, s_g, a_s, T, Nn, phis))
+            for _ in phis:
+                F_all.extend([tuple(i + off for i in f) for f in F])
+                off += len(V)
+        self.faces = F_all
+
+    def body_coords(self, t):
+        e = rostellum_state(t)
+        al = self.TILT_LOW + (self.TILT_HIGH - self.TILT_LOW) * e
+        ca, sa = math.cos(al), math.sin(al)
+        out = []
+        for V, s_g, a_s, T, Nn, phis in self.rows:
+            x = V[:, 0] * ca - V[:, 1] * sa
+            y = V[:, 0] * sa + V[:, 1] * ca
+            z = V[:, 2]
             s = s_g + x * T[0] + y * Nn[0]
             r = a_s + x * T[1] + y * Nn[1]
-            u = r * math.cos(phi) - z * math.sin(phi)
-            v = r * math.sin(phi) + z * math.cos(phi)
-            parts.append((np.stack([s, u, v], -1), F))
-    return merge(parts)
+            for phi in phis:
+                out.append(np.stack([s, r * math.cos(phi) - z * math.sin(phi),
+                                     r * math.sin(phi) + z * math.cos(phi)], -1))
+        return rostellum_shift(np.vstack(out), t)
 
 
 def _hook_um(total, blade_frac, nside=8):
@@ -458,13 +520,13 @@ def _hook_um(total, blade_frac, nside=8):
     fine = np.array(fine)
     x = fine[:, 0]
     bl = 13.4 * b
-    rad = np.where(x < 0, 1.25 + 0.4 * (x + hl) / hl,
-                   1.85 * (1 - np.clip(x / bl, 0, 1)) ** 0.8 + 0.1)
-    path3 = np.stack([fine[:, 0], fine[:, 1], np.zeros(len(fine))], -1)
+    rad = np.where(x < 0, 1.9 + 0.6 * (x + hl) / hl,
+                   2.7 * (1 - np.clip(x / bl, 0, 1)) ** 0.75 + 0.15)
+    path3 = np.stack([fine[:, 0], fine[:, 1] + 2.6, np.zeros(len(fine))], -1)
     V, F = tube_along(path3, rad, nside)
-    V[:, 2] *= 0.65
+    V[:, 2] *= 0.7
     gs, gf = uv_sphere(8, 6)
-    gs = gs * np.array([2.0, 2.4, 1.3]) + np.array([0.6, -3.9, 0.0])
+    gs = gs * np.array([2.8, 3.0, 1.9]) + np.array([0.6, -1.6, 0.0])
     return merge([(V, F), (gs, gf)])
 
 
@@ -652,14 +714,26 @@ def rodrigues(w):
     return np.eye(3) + math.sin(th) * K + (1 - math.cos(th)) * K @ K
 
 
+# (inizio, fine, cicli/min, ampiezza della contrazione longitudinale)
+_GRAD = lambda s_mid: 24.9 - (24.9 - 6.6) * (s_mid - 0.24) / (L - 0.24)
+PERISTALSIS = [(0.24, 0.50, _GRAD(0.37), 0.11),
+               (0.50, 0.69, _GRAD(0.595), 0.10),
+               (0.69, 0.95, _GRAD(0.82), 0.09),
+               (0.95, 1.51, _GRAD(1.23), 0.08),
+               (1.51, L, _GRAD(2.135), 0.07)]
+
+
 def fields(s, t):
     neck = window(s, 0.25, 0.50, 0.05)
     strob = smoothstep(0.45, 0.62, s)
     grav = smoothstep(1.45, 1.75, s)
-    n1 = 0.7 * math.sin(TAU * t / 5.1) + 0.3 * math.sin(TAU * t / 2.3 + 0.7)
-    lam = (1 + 0.15 * neck * n1
-           + strob * 0.045 * np.sin(TAU * (s / 1.05 - t / 3.6))
-           + grav * 0.035 * math.sin(TAU * t / 7.7 + 1.1))
+    # onde peristaltiche unidirezionali (dall'avanti all'indietro); ogni regione ha il
+    # suo ritmo, con frequenza che cala linearmente lungo lo strobilo da ~25 a ~7
+    # cicli/min (Hymenolepis diminuta: Sukhdeo & Kerr 1992) -> qui per segmento
+    lam = np.ones_like(s, dtype=float)
+    for i, (ra, rb, fpm, A) in enumerate(PERISTALSIS):
+        w = window(s, ra, rb, 0.012)
+        lam = lam + w * A * np.sin(TAU * (fpm / 60.0 * t - (s - ra) / (1.3 * (rb - ra))) + 1.7 * i)
     hv = 0.65 * math.sin(TAU * t / 6.2) + 0.35 * math.sin(TAU * t / 3.1 + 1.3)
     hu = 0.60 * math.sin(TAU * t / 7.4 + 2.1) + 0.40 * math.sin(TAU * t / 2.9 + 0.2)
     kv = (strob * (0.24 * np.sin(TAU * (s / 2.4 - t / 9.0) + 0.4) + 0.20 * np.sin(TAU * s / 3.0 + 0.9))
@@ -807,6 +881,61 @@ def mat_body():
     return m
 
 
+def add_tint(ob, rest):
+    """Colore di base per vertice: bianco latte leggermente azzurrato, più crema
+    dove l'utero pieno di uova sta sotto la superficie (gravida), come nelle foto
+    allo stereomicroscopio."""
+    s, u, v = rest[:, 0], rest[:, 1], rest[:, 2]
+    a, b, _p = prof(s)
+    g = smoothstep(1.55, 1.75, s) * (1 - smoothstep(L - 0.12, L - 0.02, s))
+    core = np.clip(1 - np.abs(u) / (a + 1e-6), 0, 1) ** 0.8
+    k = (0.75 * g * core)[:, None]
+    white = np.array([0.86, 0.88, 0.90])
+    cream = np.array([0.93, 0.87, 0.74])
+    col = white * (1 - k) + cream * k
+    at = ob.data.attributes.new('tinta', 'FLOAT_COLOR', 'POINT')
+    rgba = np.concatenate([col, np.ones((len(col), 1))], 1).astype(np.float32)
+    at.data.foreach_set('color', rgba.ravel())
+
+
+def mat_body_live():
+    """Tessuto vivo/fresco: bianco latte, diffusione sottosuperficiale (traslucido ai
+    margini sottili), film d'acqua lucido, velluto dei microtrichi."""
+    m, nt, out = mat_new('tegumento_vivo')
+    attr = nt.nodes.new('ShaderNodeAttribute'); attr.attribute_name = 'rest'; attr.location = (-900, 0)
+    tint = nt.nodes.new('ShaderNodeAttribute'); tint.attribute_name = 'tinta'; tint.location = (-300, 400)
+    noise = node(nt, 'ShaderNodeTexNoise', (-650, 100), Scale=90.0, Detail=6.0, Roughness=0.6)
+    nt.links.new(attr.outputs['Vector'], noise.inputs['Vector'])
+    zone = nt.nodes.new('ShaderNodeAttribute'); zone.attribute_name = 'ventose'; zone.location = (-650, -250)
+    strength = node(nt, 'ShaderNodeMapRange', (-420, -250))
+    strength.inputs['To Min'].default_value = 0.12
+    strength.inputs['To Max'].default_value = 0.7       # ventose rugose (SEM)
+    nt.links.new(zone.outputs['Fac'], strength.inputs['Value'])
+    bump = node(nt, 'ShaderNodeBump', (-200, -100), Strength=0.12, Distance=0.002)
+    nt.links.new(noise.outputs['Fac'], bump.inputs['Height'])
+    nt.links.new(strength.outputs['Result'], bump.inputs['Strength'])
+    b = node(nt, 'ShaderNodeBsdfPrincipled', (150, 100))
+    nt.links.new(tint.outputs['Color'], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.38
+    b.inputs['IOR'].default_value = 1.38
+    b.inputs['Subsurface Weight'].default_value = 1.0
+    b.inputs['Subsurface Radius'].default_value = (0.20, 0.18, 0.16)
+    b.inputs['Subsurface Scale'].default_value = 1.0
+    try:
+        b.subsurface_method = 'RANDOM_WALK'
+    except Exception:
+        pass
+    b.inputs['Coat Weight'].default_value = 0.35
+    b.inputs['Coat Roughness'].default_value = 0.07
+    b.inputs['Coat IOR'].default_value = 1.33
+    b.inputs['Sheen Weight'].default_value = 0.15
+    b.inputs['Sheen Roughness'].default_value = 0.4
+    nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    nt.links.new(bump.outputs['Normal'], b.inputs['Coat Normal'])
+    nt.links.new(b.outputs['BSDF'], out.inputs['Surface'])
+    return m
+
+
 def mat_volume(name, color, density, absorb_color, absorb, aniso=0.3):
     """Organo come regione di tessuto più densa: superficie trasparente, volume diffondente."""
     m, nt, out = mat_new(name)
@@ -914,7 +1043,8 @@ def look_at(ob, target):
 
 
 class Scene:
-    def __init__(self, res, samples, seed=11):
+    def __init__(self, res, samples, seed=11, cleared=False):
+        self.cleared = cleared
         bpy.ops.wm.read_factory_settings(use_empty=True)
         sc = bpy.context.scene
         sc.render.engine = 'CYCLES'
@@ -945,7 +1075,7 @@ class Scene:
             sc.view_settings.look = 'AgX - Medium High Contrast'
         except Exception:
             pass
-        sc.view_settings.exposure = 0.1
+        sc.view_settings.exposure = -0.9
         setup_world()
         self.sc = sc
         rng = np.random.default_rng(seed)
@@ -953,16 +1083,27 @@ class Scene:
         # corpo
         self.body = Body()
         rest = self.body.base
-        self.m_body = mat_body()
+        self.m_body = mat_body() if cleared else mat_body_live()
         self.ob_body = mesh_object('verme', rest.copy(), self.body.faces, self.m_body, rest=rest)
+        add_tint(self.ob_body, rest)
+        za = self.ob_body.data.attributes.new('ventose', 'FLOAT', 'POINT')
+        za.data.foreach_set('value', self.body.sucker_zone.astype(np.float32))
 
-        # uncini
-        Vh, Fh = build_hooks()
-        self.hooks_rest = Vh
+        # uncini (dinamici: si alzano a disco quando il rostello si espande)
+        self.hooks = Hooks()
         m_hook = mat_principled('uncini', (1.0, 0.86, 0.58), 0.12, transmission=0.85, ior=1.55, coat=0.3)
-        self.ob_hooks = mesh_object('uncini', Vh.copy(), Fh, m_hook)
+        self.ob_hooks = mesh_object('uncini', self.hooks.body_coords(0.0), self.hooks.faces, m_hook)
 
-        # organi
+        self.organs = []
+        self.n_eggs = 0
+        if cleared:
+            self._build_organs(rng)
+
+        self._build_particles(rng)
+        self._build_lights_camera()
+
+    def _build_organs(self, rng):
+        # versione "chiarificata": parenchima traslucido con organi e uova visibili
         org = build_organs(rng)
         self.n_eggs = org['n_uova']
         mats = {
@@ -976,12 +1117,12 @@ class Scene:
             'uova': mat_principled('uova', (0.80, 0.68, 0.46), 0.45, sss=0.6, sss_r=(0.008, 0.006, 0.003)),
             'canali': mat_volume('canali', (0.90, 0.92, 0.94), 1.0, (0.80, 0.84, 0.88), 9.0),
         }
-        self.organs = []
         for k, m in mats.items():
             V, F = org[k]
             ob = mesh_object(k, V.copy(), F, m)
             self.organs.append((ob, V))
 
+    def _build_particles(self, rng):
         # particelle sospese nel mezzo (detriti, cellule): fuori fuoco, danno profondità
         parts = []
         self.part_rest = []
@@ -1002,6 +1143,7 @@ class Scene:
         m_part = mat_volume('particelle', (0.70, 0.70, 0.66), 14.0, (0.80, 0.78, 0.72), 5.0)
         self.ob_part = mesh_object('particelle', Vp.copy(), Fp, m_part)
 
+    def _build_lights_camera(self):
         # luci
         self.key = add_light('key', 'AREA', 4.0, 320.0, (1.0, 0.96, 0.90))
         self.fill = add_light('fill', 'AREA', 7.0, 90.0, (0.85, 0.92, 1.0))
@@ -1033,10 +1175,9 @@ class Scene:
         cw = to_world(np.stack([ss, 0 * ss, 0 * ss], -1), CL, M)
         self.centroid = 0.5 * (cw.min(0) + cw.max(0))
         # corpo
-        Pb = self.body.body_coords(t)
+        Pb = self.body.body_coords(t, fields(SG, t)[0])
         set_coords(self.ob_body, to_world(Pb, CL, M))
-        # uncini: seguono la protrusione del rostello
-        set_coords(self.ob_hooks, to_world(rostellum_shift(self.hooks_rest, t), CL, M))
+        set_coords(self.ob_hooks, to_world(self.hooks.body_coords(t), CL, M))
         for ob, V in self.organs:
             set_coords(ob, to_world(V, CL, M))
         # particelle: lenta deriva
@@ -1092,7 +1233,10 @@ def main():
     ap.add_argument('--encode', default=None, help='cartella fotogrammi da montare')
     ap.add_argument('--video', default='echinococcus_orbita.mp4')
     ap.add_argument('--threads', type=int, default=0)
+    ap.add_argument('--chiarificato', action='store_true',
+                    help='parenchima traslucido con organi e uova visibili (come un preparato)')
     ap.add_argument('--look', default=None, help='dist,az,el,tx,ty,tz (solo controllo)')
+    ap.add_argument('--closeup', default=None, help='dist,az,el attorno allo scolice (solo controllo)')
     args = ap.parse_args()
 
     if args.encode:
@@ -1108,7 +1252,7 @@ def main():
 
     res = tuple(int(x) for x in args.res.split('x'))
     t0 = time.time()
-    S = Scene(res, args.samples)
+    S = Scene(res, args.samples, cleared=args.chiarificato)
     if args.threads:
         S.sc.render.threads_mode = 'FIXED'
         S.sc.render.threads = args.threads
@@ -1121,6 +1265,10 @@ def main():
             S.update(f / FPS)
             if args.look:
                 S.override_camera([float(x) for x in args.look.split(',')])
+            if args.closeup:
+                d, az, el = (float(x) for x in args.closeup.split(','))
+                sc_w = to_world(np.array([[0.09, 0.0, 0.0]]), centerline(f / FPS), world_matrix(f / FPS))[0]
+                S.override_camera([d, az, el, *sc_w])
             S.render(os.path.abspath(os.path.join(args.outdir, f'prev_{f:04d}.png')))
             print(f'fotogramma {f}: {time.time() - t1:.1f}s', flush=True)
         return

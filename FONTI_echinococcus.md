@@ -77,32 +77,87 @@ sinistro: i pori alternano in modo irregolare).
   [doi:10.1007/BF00925726](https://doi.org/10.1007/BF00925726). Nel modello sono
   resi solo come lucentezza vellutata (sono troppo piccoli per la scala).
 
-Non ho trovato misure di ampiezza o frequenza dei movimenti dell'adulto. I
-movimenti dell'animazione sono quindi inventati in modo plausibile e tenuti
-piccoli:
+### Movimento: dati dai cestodi
 
-- onda di contrazione/allungamento lungo lo strobilo (±4,5 %, periodo 3,6 s);
-- collo che si allunga e accorcia (±15 %) e si piega: lo scolice "cerca"
-  oscillando di circa ±20° e ruotando un poco;
-- ventose che si aprono e chiudono in modo indipendente (2,7-3,4 s);
-- rostello che sporge e rientra di pochi micrometri;
-- lieve flessione dorso-ventrale e laterale lenta del corpo (9-11 s).
+Per *Echinococcus* adulto non ho trovato misure del movimento. Ho usato quindi
+i dati di un altro ciclofillideo adulto, *Hymenolepis diminuta*, molto più lungo
+(decine di cm): è un'analogia, non una misura su *Echinococcus*.
+
+- **Onde peristaltiche unidirezionali lungo lo strobilo**, in verso opposto
+  alla direzione di avanzamento (dall'avanti all'indietro), a 24,9 ± 0,9
+  cicli/min nei segmenti anteriori, con calo lineare fino a 6,6 ± 1,4 cicli/min
+  in quelli posteriori. Ogni regione, anche separata dal resto, mantiene il
+  proprio ritmo: Sukhdeo & Kerr 1992, *Parasitology* 104:331-336,
+  [doi:10.1017/s0031182000061783](https://doi.org/10.1017/s0031182000061783).
+- "*H. diminuta* propels itself with unidirectional peristaltic-like
+  waveforms": Sukhdeo 1992, *Exp Parasitol* 74:300-306,
+  [doi:10.1016/0014-4894(92)90153-2](https://doi.org/10.1016/0014-4894(92)90153-2).
+- Schemi ritmici costanti sia nello scolice sia nello strobilo (registrati in
+  vitro con trasduttore di forza e video al rallentatore): Sukhdeo, Hsu,
+  Thompson & Mettrick 1984, *J Parasitol* 70:682-688 (solo abstract).
+- **Rostello di *E. granulosus* in vitro:** il rostello può espandersi al
+  massimo alzando gli uncini a formare un disco anteriore. È una fase momentanea
+  che passa rapidamente a uncini abbassati, e le illustrazioni dei testi, fatte
+  su esemplari fissati, non la mostrano. *Nature* 199:402 (1963),
+  doi:10.1038/199402a0, "Secretory activity by the scolex of *Echinococcus
+  granulosus* in vitro". Non ho potuto leggere l'articolo (sito bloccato dalla
+  rete di questo ambiente): il contenuto viene dal riassunto di un motore di
+  ricerca e non ho verificato gli autori.
+- I protoscolici (precursori dello scolice) si muovono attivamente, di più a
+  37 °C: Ritler et al. 2017, *PLoS Negl Trop Dis* 11:e0005618,
+  [doi:10.1371/journal.pntd.0005618](https://doi.org/10.1371/journal.pntd.0005618).
+  La serotonina ne aumenta la motilità: Camicia et al. 2013, *Int J Parasitol*
+  43:647-659,
+  [doi:10.1016/j.ijpara.2013.03.006](https://doi.org/10.1016/j.ijpara.2013.03.006).
+
+Come l'ho tradotto nell'animazione:
+
+- **Onde di contrazione** che corrono dall'avanti all'indietro, separate per
+  regione. La frequenza va da 24 cicli/min (collo) a 11 cicli/min (proglottide
+  gravida), lungo il gradiente lineare di *H. diminuta*, valutato a metà di
+  ogni regione. Le ampiezze sono stime: ±11 % nel collo, ±7 % nella gravida.
+  Dove il tessuto si contrae si ingrossa (a volume costante) e le rughe
+  trasversali si approfondiscono.
+- **Rostello:** quattro volte in 20 s si espande, alza gli uncini a disco per
+  circa 0,25 s e li riabbassa in circa 1 s. I tempi sono stimati.
+- **Ventose:** si aprono e si chiudono indipendenti (2,7-3,4 s, stima).
+- **Collo che si piega e scolice che "cerca"** (±20°), più una lenta flessione
+  del corpo (stime).
+
+### Confronto con immagini di riferimento
+
+Correzioni fatte confrontando foto allo stereomicroscopio, preparati
+chiarificati e SEM di adulti di *E. granulosus* (fornite come riferimento, non
+incluse nel repository):
+
+- proglottide gravida ovoidale, con l'attacco stretto, la massima larghezza
+  verso il primo terzo e l'estremità smussata;
+- ventose a cuscinetto muscolare sporgente, con imbuto e foro centrale piccolo
+  e profondo, e superficie rugosa;
+- rostello largo (circa metà dello scolice) con due file di uncini a raggiera,
+  lame che sporgono dal margine;
+- rughe trasversali fitte, più grossolane sulla gravida;
+- tessuto fresco bianco latte, poco trasparente e lucido; le uova non si vedono
+  dall'esterno (si vedono solo nel preparato chiarificato).
 
 ## Cosa è stimato (non misurato)
 
 - spessore dorso-ventrale (40-55 % della larghezza nello strobilo);
 - dimensione dei testicoli (Ø ~30 µm) e posizione precisa degli organi;
 - numero di uova: riempiono l'utero modellato (858), non è un dato;
-- colore e ottica dei tessuti: bianco-crema traslucido, parenchima come mezzo
-  diffondente, uova ambrate;
+- colore e ottica dei tessuti: bianco latte con diffusione sottosuperficiale
+  (raggio ~0,2 mm), un po' più crema sopra l'utero pieno di uova;
 - canali escretori (due paia longitudinali e i trasversali) solo indicativi.
 
 ## Messa in scena
 
 Il verme è sospeso in un liquido di coltura su fondo scuro, illuminato
-lateralmente e da dietro (come in campo scuro allo stereomicroscopio), con
+lateralmente e da dietro (come allo stereomicroscopio su fondo nero), con
 qualche particella in sospensione fuori fuoco. La camera fa un giro completo
 in 20 s. Rendering: Blender 5.3 (Cycles, path tracing su CPU) pilotato da
 `render_echinococcus.py`: 1280×720, 32 campioni per pixel con denoise
 OpenImageDenoise, poi in montaggio upscaling a 1920×1080, leggero alone,
 vignettatura e grana (`--encode`). 600 fotogrammi a 30 fps.
+
+Con `--chiarificato` si ottiene invece la versione "da preparato": parenchima
+traslucido con testicoli, ovario, utero e uova visibili all'interno.
