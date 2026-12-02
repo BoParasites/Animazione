@@ -406,6 +406,7 @@ class Body:
         self.wr_m = np.clip(0.5 + 1.2 * f2, 0.1, 1.0) * smoothstep(0.21, 0.27, s) \
             * (1 - smoothstep(L - 0.05, L - 0.01, s))
         self.wr_grav = smoothstep(1.50, 1.60, s)
+        self.wr_on = smoothstep(0.21, 0.27, s) * (1 - smoothstep(L - 0.05, L - 0.01, s))
         self.s = s
 
     def displacement(self, t, lam):
@@ -422,7 +423,7 @@ class Body:
             d[near] += 0.016 * np.exp(-(rr / 0.026) ** 2) - 0.016 * np.exp(-(rr / 0.0085) ** 2)
         # rughe: sempre un poco, molto di più dove passa l'onda di contrazione
         contr = np.clip((1 - lam) / 0.18, 0, 1)
-        amp = self.wr_m * (0.0005 + 0.0060 * contr + 0.0008 * self.wr_grav)
+        amp = (0.35 + 0.65 * self.wr_m) * self.wr_on * (0.0032 + 0.0055 * contr + 0.0010 * self.wr_grav)
         d -= amp * self.wr_g
         return d
 
@@ -946,21 +947,41 @@ def mat_body_live():
     hsum.inputs[1].default_value = 0.6
     nt.links.new(fine.outputs['Fac'], hsum.inputs[0])
     nt.links.new(mid.outputs['Fac'], hsum.inputs[2])
+    wav = nt.nodes.new('ShaderNodeTexWave'); wav.location = (-850, -650)
+    wav.wave_type = 'BANDS'; wav.bands_direction = 'X'; wav.wave_profile = 'SIN'
+    wav.inputs['Scale'].default_value = 22.0          # passo ~14 µm lungo l'asse
+    wav.inputs['Distortion'].default_value = 5.0
+    wav.inputs['Detail'].default_value = 3.0
+    wav.inputs['Detail Scale'].default_value = 1.2
+    nt.links.new(attr.outputs['Vector'], wav.inputs['Vector'])
+    sxyz = nt.nodes.new('ShaderNodeSeparateXYZ'); sxyz.location = (-850, -850)
+    nt.links.new(attr.outputs['Vector'], sxyz.inputs[0])
+    mask = node(nt, 'ShaderNodeMapRange', (-650, -850))
+    mask.inputs['From Min'].default_value = 0.22
+    mask.inputs['From Max'].default_value = 0.30
+    nt.links.new(sxyz.outputs['X'], mask.inputs['Value'])
+    wmul = node(nt, 'ShaderNodeMath', (-600, -650)); wmul.operation = 'MULTIPLY'
+    nt.links.new(wav.outputs['Fac'], wmul.inputs[0])
+    nt.links.new(mask.outputs['Result'], wmul.inputs[1])
+    hsum2 = node(nt, 'ShaderNodeMath', (-450, -300)); hsum2.operation = 'MULTIPLY_ADD'
+    hsum2.inputs[1].default_value = 0.9
+    nt.links.new(wmul.outputs['Value'], hsum2.inputs[0])
+    nt.links.new(hsum.outputs['Value'], hsum2.inputs[2])
     zone = nt.nodes.new('ShaderNodeAttribute'); zone.attribute_name = 'ventose'; zone.location = (-850, -400)
     strength = node(nt, 'ShaderNodeMapRange', (-600, -400))
-    strength.inputs['To Min'].default_value = 0.16
+    strength.inputs['To Min'].default_value = 0.45
     strength.inputs['To Max'].default_value = 0.7
     nt.links.new(zone.outputs['Fac'], strength.inputs['Value'])
     bump = node(nt, 'ShaderNodeBump', (-300, -150), Strength=0.16, Distance=0.002)
-    nt.links.new(hsum.outputs['Value'], bump.inputs['Height'])
+    nt.links.new(hsum2.outputs['Value'], bump.inputs['Height'])
     nt.links.new(strength.outputs['Result'], bump.inputs['Strength'])
     b = node(nt, 'ShaderNodeBsdfPrincipled', (150, 100))
     nt.links.new(cmix.outputs[2], b.inputs['Base Color'])
-    b.inputs['Roughness'].default_value = 0.45
+    b.inputs['Roughness'].default_value = 0.38
     b.inputs['IOR'].default_value = 1.37
-    b.inputs['Specular IOR Level'].default_value = 0.35
+    b.inputs['Specular IOR Level'].default_value = 0.5
     b.inputs['Subsurface Weight'].default_value = 1.0
-    b.inputs['Subsurface Radius'].default_value = (0.20, 0.14, 0.08)
+    b.inputs['Subsurface Radius'].default_value = (0.12, 0.085, 0.05)
     nt.links.new(sss_scale.outputs['Result'], b.inputs['Subsurface Scale'])
     try:
         b.subsurface_method = 'RANDOM_WALK'
@@ -1113,7 +1134,7 @@ class Scene:
             sc.view_settings.look = 'AgX - Medium High Contrast'
         except Exception:
             pass
-        sc.view_settings.exposure = 0.55
+        sc.view_settings.exposure = 0.35
         setup_world()
         self.sc = sc
         rng = np.random.default_rng(seed)
@@ -1195,11 +1216,15 @@ class Scene:
 
     def _build_lights_camera(self):
         # luci
-        self.key = add_light('key', 'AREA', 2.6, 300.0, (1.0, 0.97, 0.92))     # anello attorno all'obiettivo
-        self.fill = add_light('fill', 'AREA', 6.0, 60.0, (0.95, 0.97, 1.0))
+        self.key = add_light('key', 'AREA', 2.2, 420.0, (1.0, 0.97, 0.92))     # fibra ottica obliqua: luce radente
+        self.fill = add_light('fill', 'AREA', 3.0, 110.0, (0.95, 0.97, 1.0))     # anello attorno all'obiettivo
         self.rim1 = add_light('rim1', 'AREA', 5.0, 110.0, (0.95, 0.97, 1.0))
         self.rim2 = add_light('rim2', 'AREA', 5.0, 90.0, (1.0, 0.96, 0.90))
         self.top = add_light('top', 'AREA', 14.0, 15.0, (1.0, 1.0, 1.0))
+        # luce radente dalla parte dello scolice, lungo l'asse: fa leggere le rughe trasversali
+        self.rake = add_light('rake', 'AREA', 3.0, 520.0, (1.0, 0.98, 0.95))
+        self.rake.location = (-10.0, 1.5, 5.0)
+        look_at(self.rake, (0, 0, 0))
         self.rim1.location = (-7.5, 7.0, -2.5)
         self.rim2.location = (8.0, -6.5, -3.0)
         self.top.location = (0.0, 0.0, 12.0)
@@ -1255,8 +1280,8 @@ class Scene:
         fwd = (tgt - cp) / np.linalg.norm(tgt - cp)
         right = np.cross(fwd, [0, 0, 1.0]); right /= np.linalg.norm(right)
         up = np.cross(right, fwd)
-        self.key.location = (cp + (-0.10 * right + 0.30 * up) * dist + fwd * 0.4).tolist()
-        self.fill.location = (cp + (0.85 * right - 0.25 * up) * dist * 1.0).tolist()
+        self.key.location = (cp + (-0.80 * right + 0.55 * up) * dist + fwd * 0.9).tolist()
+        self.fill.location = (cp + 0.15 * up * dist + fwd * 0.3).tolist()
         look_at(self.key, tgt.tolist())
         look_at(self.fill, tgt.tolist())
 
@@ -1295,7 +1320,7 @@ def main():
     if args.encode:
         # upscaling a 1080p, leggero alone luminoso (come un obiettivo vero), vignettatura, grana
         vf = ('[0:v]scale=1920:1080:flags=lanczos,rgbashift=rh=-1:bh=1,split[a][b];'
-              '[b]gblur=sigma=18[g];[a][g]blend=all_mode=screen:all_opacity=0.18,'
+              '[b]gblur=sigma=18[g];[a][g]blend=all_mode=screen:all_opacity=0.08,'
               'vignette=angle=0.5,noise=alls=4:allf=t,format=yuv420p')
         cmd = ['ffmpeg', '-y', '-framerate', str(FPS), '-i', os.path.join(args.encode, 'f_%04d.png'),
                '-filter_complex', vf,
