@@ -23,6 +23,7 @@ Opzioni dopo "--":
   --save file.blend salva la scena
   --still F --out file.png        renderizza un solo fotogramma
   --render prefisso [--fstart A --fend B]   renderizza l'animazione (o un intervallo) in PNG
+  --gpu             renderizza sulla GPU (Metal su Mac, OptiX/CUDA su NVIDIA, HIP su AMD), se c'è
 """
 import math
 import random
@@ -779,6 +780,23 @@ for f in range(1 - KEY_PAD * 10, FRAMES + 2 + KEY_PAD * 10, 10):
     cam_d.dof.focus_distance = d - 4 + 3 * ease(4.0, 16.0, t); cam_d.dof.keyframe_insert("focus_distance", frame=f)
 
 # ------------------------------------------------------------------ salvataggio / render
+if "--gpu" in args:
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
+        try:
+            prefs.compute_device_type = kind
+        except TypeError:
+            continue  # backend non disponibile in questa build di Blender
+        prefs.get_devices()
+        gpus = [d for d in prefs.devices if d.type == kind]
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == kind
+            scene.cycles.device = "GPU"
+            print("GPU:", kind, ", ".join(d.name for d in gpus))
+            break
+    else:
+        print("nessuna GPU trovata: render sulla CPU")
 if "--res" in args:
     scene.render.resolution_percentage = opt("--res", 100)
 if "--save" in args:

@@ -61,6 +61,12 @@ Unità di scena: 1 = 10 µm (capsula ~500 × 280 µm, larva ~1 mm × 30 µm).
   i primi fotogrammi della clip da 10 s prendono ~66 s l'uno (contro ~72 s della scena nuova). In più ~2 min
   per il primo fotogramma di ogni processo; ~15 min/fotogramma a 1920×1080 con 64 campioni (primo container).
   La sequenza in Full HD va fatta su una GPU.
+- Su GPU: aggiungere `--gpu` (Metal su Mac, OptiX/CUDA/HIP altrove; se non trova una GPU usa la CPU e lo
+  scrive). Su Mac, dalla cartella del repository:
+  `/Applications/Blender.app/Contents/MacOS/Blender -b -P nurse_cell/blender/nurse_cell_blender.py -- --gpu --samples 64 --still 361 --out /percorso/prova.png`
+  (un fotogramma di prova, per misurare il tempo), poi
+  `/Applications/Blender.app/Contents/MacOS/Blender -b -P nurse_cell/blender/nurse_cell_blender.py -- --gpu --samples 64 --render /percorso/f_`
+  Il render si può interrompere e riprendere con `--fstart`.
 - `blender/anteprime/`: fotogrammi renderizzati in Cycles.
 
 Semplificazioni note: le striature sono a scala approssimata; nuclei e capillari sono disposti
