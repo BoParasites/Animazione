@@ -163,8 +163,10 @@ def mat_fiber():
 def mat_wall():
     m, nt, out = new_mat("Capsula_collagene")
     b = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    pset(b, **{"Base Color": (*hexc("#f8eadf"), 1), "Roughness": 0.1, "IOR": 1.05, "transmission": 1.0})
+    pset(b, **{"Base Color": (*hexc("#f8eadf"), 1), "Roughness": 0.14, "IOR": 1.05, "transmission": 1.0})
     # IOR 1.05: è relativo al tessuto intorno (indici ~1.36-1.42), non all'aria
+    # Roughness 0.14 (era 0.1): con 0.1 la luce chiave, rifratta dalla capsula, faceva una striscia bianca
+    # sulla larva tra 9,5 e 12 s; più ruvido la allarga e la attenua, a costo di un interno un po' più velato
     tc = nt.nodes.new("ShaderNodeTexCoord")
     mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (0.15, 1.5, 1.5)
     nz = node(nt, "ShaderNodeTexNoise", Scale=3.0, Detail=6.0)
