@@ -115,9 +115,11 @@ Come l'ho tradotto nell'animazione:
 - **Onde di contrazione** che corrono dall'avanti all'indietro, separate per
   regione. La frequenza va da 24 cicli/min (collo) a 11 cicli/min (proglottide
   gravida), lungo il gradiente lineare di *H. diminuta*, valutato a metà di
-  ogni regione. Le ampiezze sono stime: ±11 % nel collo, ±7 % nella gravida.
-  Dove il tessuto si contrae si ingrossa (a volume costante) e le rughe
-  trasversali si approfondiscono.
+  ogni regione. Ogni onda è un anello di contrazione localizzato che scorre
+  all'indietro: lì il tessuto si accorcia (fino a circa -24 % nel collo, -16 %
+  nella gravida), si ingrossa a volume costante (fino a +15 %) e le rughe
+  trasversali si approfondiscono; il resto si distende leggermente. Le
+  ampiezze sono stime, accentuate perché si vedano a questa distanza.
 - **Rostello:** quattro volte in 20 s si espande, alza gli uncini a disco per
   circa 0,25 s e li riabbassa in circa 1 s. I tempi sono stimati.
 - **Ventose:** si aprono e si chiudono indipendenti (2,7-3,4 s, stima).
@@ -153,8 +155,8 @@ incluse nel repository):
 
 Il verme è sospeso in un liquido di coltura su fondo scuro, illuminato
 lateralmente e da dietro (come allo stereomicroscopio su fondo nero), con
-qualche particella in sospensione fuori fuoco. La camera fa un giro completo
-in 20 s. Rendering: Blender 5.3 (Cycles, path tracing su CPU) pilotato da
+qualche particella in sospensione fuori fuoco. La camera gira di 240° attorno
+al verme in 20 s (abbastanza lenta da lasciar vedere le contrazioni). Rendering: Blender 5.3 (Cycles, path tracing su CPU) pilotato da
 `render_echinococcus.py`: 1280×720, 32 campioni per pixel con denoise
 OpenImageDenoise, poi in montaggio upscaling a 1920×1080, leggero alone,
 vignettatura e grana (`--encode`). 600 fotogrammi a 30 fps.

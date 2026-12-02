@@ -65,6 +65,7 @@ L = SEGS[-1][1]
 S_ANCHOR = 1.40                     # punto del corpo tenuto al centro della scena
 
 # rostello: cupola larga (~58 % dello scolice nelle immagini SEM) con la corona al margine
+ORBIT_DEG = 240.0                   # giro della camera in tutta la durata (più lento: si vedono le contrazioni)
 ROST_CROWN = 0.064                  # raggio della corona
 ROST_H = 0.030                      # altezza della cupola
 SUCKER_S = 0.130                    # quota delle ventose
@@ -420,8 +421,8 @@ class Body:
         for near, rr in self.pores:
             d[near] += 0.016 * np.exp(-(rr / 0.026) ** 2) - 0.016 * np.exp(-(rr / 0.0085) ** 2)
         # rughe: sempre un poco, molto di più dove passa l'onda di contrazione
-        contr = np.clip((1 - lam) / 0.10, 0, 1)
-        amp = self.wr_m * (0.0005 + 0.0030 * contr + 0.0008 * self.wr_grav)
+        contr = np.clip((1 - lam) / 0.18, 0, 1)
+        amp = self.wr_m * (0.0005 + 0.0060 * contr + 0.0008 * self.wr_grav)
         d -= amp * self.wr_g
         return d
 
@@ -726,11 +727,11 @@ def rodrigues(w):
 
 # (inizio, fine, cicli/min, ampiezza della contrazione longitudinale)
 _GRAD = lambda s_mid: 24.9 - (24.9 - 6.6) * (s_mid - 0.24) / (L - 0.24)
-PERISTALSIS = [(0.24, 0.50, _GRAD(0.37), 0.13),
-               (0.50, 0.69, _GRAD(0.595), 0.12),
-               (0.69, 0.95, _GRAD(0.82), 0.11),
-               (0.95, 1.51, _GRAD(1.23), 0.10),
-               (1.51, L, _GRAD(2.135), 0.09)]
+PERISTALSIS = [(0.24, 0.50, _GRAD(0.37), 0.27),
+               (0.50, 0.69, _GRAD(0.595), 0.25),
+               (0.69, 0.95, _GRAD(0.82), 0.23),
+               (0.95, 1.51, _GRAD(1.23), 0.21),
+               (1.51, L, _GRAD(2.135), 0.18)]
 
 
 def fields(s, t):
@@ -745,8 +746,8 @@ def fields(s, t):
         w = window(s, ra, rb, 0.012)
         ph = fpm / 60.0 * t - (s - ra) / (1.3 * (rb - ra)) + 0.27 * i
         x = ph - np.round(ph)
-        pulse = np.exp(-(x / 0.16) ** 2)          # zona contratta stretta che scorre indietro
-        lam = lam + w * A * 1.6 * (0.284 - pulse)
+        pulse = np.exp(-(x / 0.20) ** 2)          # zona contratta che scorre indietro
+        lam = lam + w * A * 1.4 * (0.354 - pulse)   # media ~0: contratta ~ -0.9A, resto +0.5A
     hv = 0.65 * math.sin(TAU * t / 6.2) + 0.35 * math.sin(TAU * t / 3.1 + 1.3)
     hu = 0.60 * math.sin(TAU * t / 7.4 + 2.1) + 0.40 * math.sin(TAU * t / 2.9 + 0.2)
     kv = (strob * (0.24 * np.sin(TAU * (s / 2.4 - t / 9.0) + 0.4) + 0.20 * np.sin(TAU * s / 3.0 + 0.9))
@@ -1242,7 +1243,7 @@ class Scene:
             i += n
         set_coords(self.ob_part, out)
         # camera in orbita: un giro completo in SECONDS
-        az = math.radians(-35) + TAU * t / SECONDS
+        az = math.radians(-35) + math.radians(ORBIT_DEG) * t / SECONDS
         el = math.radians(17 + 7 * math.sin(TAU * t / SECONDS + 0.6))
         dist = 5.7 + 0.2 * math.sin(TAU * t / SECONDS * 2 + 1.0)
         tgt = self.centroid
