@@ -81,7 +81,7 @@
       const u = 1 - i / (NS - 1);
       us.push(u);
       // onda peristaltica che corre dall'estremità anteriore a quella posteriore
-      const wave = 0.075 * Math.sin(2 * Math.PI * (1.3 * u - 0.42 * t));
+      const wave = 0.12 * Math.sin(2 * Math.PI * (1.3 * u - 0.42 * t)) + 0.05 * Math.sin(2 * Math.PI * (2.4 * u - 0.7 * t) + 1.0);
       const reg = 0.35 + 0.65 * smooth(0.75, 0.05, u);        // l'avantcorpo si allunga di più
       st.push(1 + E * reg + wave * (0.5 + 0.5 * smooth(0.9, 0.2, u)));
     }
@@ -223,9 +223,9 @@ const float PI = 3.14159265;
 const vec3 LK = normalize(vec3(-0.55, 1.0, 0.45));   // principale, ampia, dall'alto
 const vec3 LR = normalize(vec3(0.7, 0.42, -0.75));   // controluce radente
 const vec3 LF = normalize(vec3(0.5, 0.75, 0.9));     // riempimento
-const vec3 CK = vec3(1.0, 0.96, 0.9)*2.6;
-const vec3 CR = vec3(0.85, 0.92, 1.0)*2.2;
-const vec3 CF = vec3(0.9, 0.93, 1.0)*0.6;
+const vec3 CK = vec3(1.0, 0.97, 0.92)*2.8;
+const vec3 CR = vec3(0.92, 0.95, 1.0)*0.7;
+const vec3 CF = vec3(0.95, 0.96, 1.0)*0.9;
 
 float hash3(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float hash2(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x+p3.y)*p3.z); }
@@ -314,9 +314,12 @@ float sdBody(vec3 p, out Fr fr, out vec3 loc){
   float x = dot(q, N), y = dot(q, B), u = 1.0 - a;
   float L = uBody.w, contr = uBody2.y;
   float hw = max(uBody.x*profW(u)*ws, 0.05);
+  // margini non perfettamente regolari, diversi sui due lati
+  hw *= 1.0 + 0.035*gnoise2(vec2(u*uBody.z*1.3, sign(x)*4.0 + uTime*0.05)) + 0.015*gnoise2(vec2(u*uBody.z*5.0, sign(x)*7.0));
   float ht = uBody.y*profT(u)*ts;
-  // rughe trasversali del tegumento, più marcate quando il verme si contrae
-  ht *= 1.0 + (0.004 + 0.016*contr)*(2.0*vnoise2(vec2(u*L*1.6 + 0.8*sin(x*1.7), x*0.9)) - 1.0);
+  // rughe trasversali dove il corpo è contratto (scala di larghezza > 1)
+  float lc = clamp((ws - 1.0)*7.0, 0.0, 1.0);
+  ht *= 1.0 + (0.006 + 0.03*lc + 0.01*contr)*gnoise2(vec2(u*uBody.z*2.6 + 0.5*sin(x*1.3), x*0.7));
   float xc = clamp(x, -hw, hw), xn = xc/hw;
   // margini incurvati e ondulati (festoni) che si accentuano nella contrazione
   float ruf = (0.03 + 0.09*contr)*smoothstep(0.08, 0.3, u)*xn*xn*xn*xn;
@@ -349,11 +352,14 @@ void tissue(float u, float xn, float yn, vec3 pp, out float ss, out vec3 sa){
   float L0 = uBody.z, W = uBody.x;
   float hwr = W*profW(u);
   float v = u*L0, w = xn*hwr, ay = abs(yn), axn = abs(xn);
-  // parenchima: traslucido, rosato-crema
+  // parenchima: traslucido, crema-rosato con chiazze di pigmento più calde (come negli esemplari freschi)
   float mott = vnoise(pp*vec3(2.2, 3.0, 3.0));
-  ss = 0.75 + 0.35*mott; sa = vec3(0.045, 0.3, 0.37)*(0.85 + 0.3*vnoise(pp*1.3 + 5.0));
-  // sottile strato muscolare sotto il tegumento
-  ss += 0.25*smoothstep(0.85, 1.0, max(ay, axn));
+  float cell = vnoise(pp*vec3(26.0, 30.0, 30.0));                 // grana cellulare fine
+  float fib = vnoise(vec3(pp.x*1.2, pp.y*16.0, pp.z*16.0));       // fasci muscolari longitudinali
+  float warm = smoothstep(0.35, 0.75, vnoise(pp*vec3(0.7, 1.1, 1.1) + 11.0));
+  ss = (0.42 + 0.3*mott + 0.22*(cell - 0.5))*(0.85 + 0.3*fib);
+  ss *= 0.55 + 0.45*smoothstep(1.0, 0.45, max(ay, axn));            // margini più trasparenti
+  sa = mix(vec3(0.05, 0.24, 0.42), vec3(0.06, 0.36, 0.7), warm)*(0.85 + 0.3*vnoise(pp*1.3 + 5.0));
   // ventosa orale: coppa muscolare attorno alla bocca
   float dos = length(vec3(v - 0.34, w*1.05, yn*0.32));
   float os = smoothstep(0.36, 0.3, dos)*smoothstep(0.1, 0.17, dos);
@@ -363,43 +369,45 @@ void tissue(float u, float xn, float yn, vec3 pp, out float ss, out vec3 sa){
   float dvs = length(vec3(v - 0.2*L0, w, (yn + 0.35)*0.3));
   float vs = smoothstep(0.3, 0.24, dvs)*smoothstep(0.07, 0.13, dvs);
   float mus = max(os, max(ph*0.8, vs));
-  ss += 2.8*mus; sa += vec3(0.05, 0.28, 0.3)*mus;
+  ss += 0.7*mus; sa += vec3(0.08, 0.3, 0.45)*mus;
   // esofago e ciechi: biforcazione a ~1,3 mm, tubi laterali fino quasi alla coda
   float cx = hwr*0.6*smoothstep(1.05, 1.9, v) + 0.05*sin(v*2.1) + 0.06*(vnoise2(vec2(v*1.5, sign(w)*3.0)) - 0.5);
   float tube = length(vec2(abs(w) - cx, yn*uBody.y*0.9));
   float cae = (1.0 - smoothstep(0.065, 0.1, tube))*smoothstep(0.85, 1.05, v)*(1.0 - smoothstep(0.93, 0.97, u));
-  sa += vec3(0.45, 0.6, 0.7)*cae; ss -= 0.2*cae;
+  sa += vec3(0.9, 1.35, 1.8)*cae*(0.6 + 0.6*vnoise(pp*vec3(3.0, 8.0, 8.0))); ss -= 0.1*cae;
   // vitellari: follicoli granulari ai lati del terzo medio
   float vreg = smoothstep(0.64, 0.72, axn)*(1.0 - smoothstep(0.93, 0.99, axn))
              *smoothstep(0.23, 0.29, u)*(1.0 - smoothstep(0.53, 0.58, u))*(1.0 - smoothstep(0.55, 0.85, ay));
-  float gr = vnoise(pp*12.0)*0.6 + vnoise(pp*27.0)*0.4;
+  float gr = vnoise(pp*16.0)*0.55 + vnoise(pp*34.0)*0.45;
   float vit = vreg*smoothstep(0.48, 0.62, gr);
-  ss += 4.5*vit; sa += vec3(0.3, 0.75, 1.8)*vit;
+  ss += 1.5*vit; sa += vec3(0.65, 1.25, 2.1)*vit;
   // utero: anse trasversali convolute, piene di uova, tra acetabolo e ovario
   float uc = (u - 0.215)/0.37;
-  float env = 0.5*sqrt(max(sin(PI*clamp(uc, 0.0, 1.0)), 0.0)) + 0.13*gfbm2(vec2(v*1.1, w*0.9) + 3.0);
-  float ureg = smoothstep(0.0, 0.06, uc)*(1.0 - smoothstep(0.94, 1.0, uc))*(1.0 - smoothstep(env - 0.05, env + 0.03, axn));
+  float env = 0.5*sqrt(max(sin(PI*clamp(uc, 0.0, 1.0)), 0.0)) + 0.13*gfbm2(vec2(v*1.1, w*0.9) + 3.0) + 0.09*gnoise2(vec2(v*2.6, w*2.0) + 8.0);
+  float ureg = smoothstep(0.0, 0.08, uc)*(1.0 - smoothstep(0.9, 1.0, uc))*(1.0 - smoothstep(env - 0.1, env + 0.04, axn));
   // tratto terminale (metraterm) fino al poro genitale davanti all'acetabolo
   float met = (1.0 - smoothstep(0.05, 0.09, length(vec2(w - 0.05*sin(v*4.0), 0.0))))*smoothstep(0.155, 0.17, u)*(1.0 - smoothstep(0.21, 0.23, u));
   // anse: tubo ripiegato ottenuto da una fase deformata in due direzioni
   vec2 qv = vec2(v, w);
-  float n1 = gfbm2(qv*vec2(1.1, 1.4) + 7.0), n2 = gfbm2(qv*vec2(1.2, 1.3) + 21.0);
+  float n1 = gfbm2(qv*vec2(1.1, 1.4) + 7.0 + yn*vec2(0.35, 0.25)), n2 = gfbm2(qv*vec2(1.2, 1.3) + 21.0 - yn*vec2(0.25, 0.35));
   // anse larghe ~0,2 mm separate da sottili spazi di parenchima (isolinee di un campo liscio)
-  float tb1 = 1.0 - smoothstep(0.22, 0.34, abs(fract(n1*2.6) - 0.5));
+  float tb1 = 1.0 - smoothstep(0.18, 0.4, abs(fract(n1*2.6) - 0.5));
   float tb2 = 1.0 - smoothstep(0.28, 0.4, abs(fract(n2*2.0 + 0.3) - 0.5));
   float coil = max(tb1, tb2*0.35);
   // anse che sporgono un poco oltre il campo uterino
   float outer = (1.0 - smoothstep(env, env + 0.15, axn))*smoothstep(0.0, 0.08, uc)*(1.0 - smoothstep(0.92, 1.0, uc));
-  float ud = max(max(ureg*(0.28 + 0.72*coil), outer*coil*0.9), met*0.8)*(1.0 - smoothstep(0.6, 0.9, ay));
-  float eggs = (0.8 + 0.4*vnoise(pp*40.0))*(0.75 + 0.5*smoothstep(0.9, 0.2, uc));   // uova più scure verso il poro genitale
-  ss += 1.6*ud; sa += vec3(4.5, 7.5, 11.0)*ud*eggs;
+  float core = 1.0 - smoothstep(0.0, env + 0.05, axn);
+  float ud = max(max(ureg*(0.22 + 0.68*coil + 0.2*core), outer*coil*0.6), met*0.8)*(1.0 - smoothstep(0.6, 0.9, ay));
+  // uova più scure verso il poro genitale, a grumi
+  float eggs = (0.8 + 0.4*vnoise(pp*40.0))*(0.75 + 0.5*smoothstep(0.9, 0.2, uc))*(0.8 + 0.5*smoothstep(0.45, 0.75, vnoise(pp*5.0 + 3.0)));
+  ss += 0.9*ud; sa += vec3(3.8, 8.0, 14.0)*ud*eggs;
   // ovario: piccolo, lobato, sulla linea mediana
   vec2 dov = vec2((v - 0.6*L0)*1.1, w + 0.05);
   float ova = 1.0 - smoothstep(0.24, 0.3, length(dov) - 0.05*sin(atan(dov.y, dov.x)*3.0));
   // ricettacolo seminale: ovale, a lato dell'ovario
   float rs = 1.0 - smoothstep(0.85, 1.0, length(vec2((v - 0.645*L0)/0.42, (w - 0.32)/0.3)));
   ova *= 1.0 - smoothstep(0.5, 0.8, ay); rs *= 1.0 - smoothstep(0.55, 0.8, ay);
-  ss += 6.0*ova + 3.0*rs; sa += vec3(0.05, 0.1, 0.2)*ova + vec3(0.1, 0.12, 0.12)*rs;
+  ss += 0.8*ova + 0.45*rs; sa += vec3(0.05, 0.12, 0.25)*ova + vec3(0.06, 0.1, 0.14)*rs;
   // testicoli: due masse profondamente ramificate, in tandem. Pochi rami principali che
   // partono da un nucleo, curvi e irregolari, si biforcano e finiscono in lobi
   float tes = 0.0;
@@ -421,16 +429,16 @@ void tissue(float u, float xn, float yn, vec3 pp, out float ss, out vec3 sa){
     float lenk = 0.68 + 0.32*id;
     float lob = 0.75 + 0.5*vnoise2(vec2(r*8.0, floor(aw)*3.0 + sk));
     float th = 0.21*(1.0 - 0.4*r)*lob*(1.0 + 0.5*smoothstep(lenk - 0.18, lenk - 0.03, r));
-    float arm = (1.0 - smoothstep(th*0.55, th, fa2*max(r, 0.3)*2.0))*(1.0 - smoothstep(lenk - 0.06, lenk + 0.02, r));
-    float core = 1.0 - smoothstep(0.2, 0.34, r);
+    float arm = (1.0 - smoothstep(th*0.15, th*1.25, fa2*max(r, 0.3)*2.0))*(1.0 - smoothstep(lenk - 0.15, lenk + 0.05, r));
+    float core = 1.0 - smoothstep(0.12, 0.4, r);
     tes = max(tes, max(arm, core)*(0.8 + 0.2*vnoise(pp*14.0 + sk)));
   }
   tes *= 1.0 - smoothstep(0.35, 0.8, ay);
-  ss += 2.7*tes; sa += vec3(0.02, 0.08, 0.14)*tes;
+  ss += 0.75*tes; sa += vec3(0.03, 0.1, 0.26)*tes;
   // vescica escretrice: canale chiaro a S nell'estremità posteriore
   float exb = (1.0 - smoothstep(0.05, 0.09, abs(w - 0.15*sin(v*1.6))))*smoothstep(0.89, 0.93, u)*(1.0 - smoothstep(0.95, 0.975, u));
   ss -= 0.35*exb*(1.0 - tes);
-  ss = max(ss, 0.2);
+  ss = max(ss, 0.12);
 }
 
 // distanza di uscita da un'ellisse (semiassi r) partendo da o (interno) in direzione d
@@ -442,13 +450,6 @@ float exitEll(vec2 o, vec2 d, vec2 r){
 }
 float hg(float c, float g){ float g2 = g*g; return (1.0 - g2)/(4.0*PI*pow(1.0 + g2 - 2.0*g*c, 1.5)); }
 
-vec3 envRefl(vec3 R){
-  // due softbox e un debole ambiente
-  float k = smoothstep(0.7, 0.97, dot(R, LK));
-  float r = smoothstep(0.8, 0.98, dot(R, LR));
-  float f = smoothstep(0.7, 0.96, dot(R, LF));
-  return CK*0.6*k + CR*0.6*r + CF*0.4*f + vec3(0.012)*(0.5 + 0.5*R.y);
-}
 
 void main(){
   vec2 fc = gl_FragCoord.xy + uPix;
@@ -477,8 +478,6 @@ void main(){
       depth = t;
       vec3 n = calcNormal(p, 0.003);
       vec3 V = -rd;
-      float cv = max(dot(n, V), 0.0);
-      float F = 0.025 + 0.975*pow(1.0 - cv, 5.0);
       // ---- volume: dal punto d'ingresso fino all'uscita, nel riferimento locale
       float u0 = fr.u;
       vec3 q0 = p - fr.c;
@@ -518,7 +517,7 @@ void main(){
           float sx = (hw - x*sign(lx))/max(abs(lx), 0.05);
           float s = max(min(sy, sx), 0.0);
           float cosT = dot(ld, rd);
-          float phs = 0.55/(4.0*PI) + 0.45*hg(-cosT, 0.55);
+          float phs = 0.75/(4.0*PI) + 0.25*hg(-cosT, 0.4);
           Lin += lC[k]*exp(-sEff*s)*phs;
         }
         // luce diffusa più volte (approssimazione), dal lato più vicino
@@ -529,19 +528,11 @@ void main(){
         Lacc += Tr*ss*Lin*(vec3(1.0) - att)/max(ext, vec3(1e-3))*3.2;
         Tr *= att;
       }
-      col = (1.0 - F)*Lacc;
-      // ---- superficie bagnata
-      vec3 spec = vec3(0.0);
-      for (int k = 0; k < 3; k++){
-        vec3 ld = lN[k];
-        vec3 H = normalize(ld + V);
-        float nh = max(dot(n, H), 0.0), nl = max(dot(n, ld), 0.0);
-        float a2 = 0.07*0.07;
-        float dn = nh*nh*(a2 - 1.0) + 1.0;
-        spec += lC[k]*a2/(PI*dn*dn)*nl*0.25;
-      }
-      vec3 R = reflect(rd, n);
-      col += F*envRefl(R) + spec*F*4.0;
+      col = Lacc;
+      // tegumento opaco: solo diffusione, nessun riflesso speculare (rivela rughe e rilievi)
+      vec3 teg = vec3(0.0);
+      for (int k = 0; k < 3; k++) teg += lC[k]*max(dot(n, lN[k])*0.8 + 0.2, 0.0);
+      col += teg*vec3(0.05, 0.042, 0.036);
     }
   }
   outColor = vec4(col, depth);
@@ -578,13 +569,6 @@ void main(){
     }
   }
   vec3 c = acc/wsum*uInvN;
-  // alone morbido attorno alle luci (bagliore della lente)
-  vec3 gl = vec3(0.0);
-  for (int i = 0; i < 8; i++){
-    float a = float(i)*0.785;
-    gl += texture(uHdr, uv + vec2(cos(a), sin(a))*tx*6.0).rgb;
-  }
-  c += max(gl/8.0*uInvN - 0.9, 0.0)*0.08;
   c = aces(c*uExpo);
   c = pow(c, vec3(1.0/2.2));
   // grana e vignettatura leggere
