@@ -1,6 +1,6 @@
 """Forma del corpo ricavata dalla foto (foto/profilo.json, scritto da foto_profilo.py), in mm.
 
-semilarg(u), mediana(u): contorno del verme fotografato scalato alla lunghezza L0;
+semilarg(u), mediana(u): contorno del verme fotografato (punte arrotondate) scalato alla lunghezza L0;
 uv(u, c): coordinate nella texture della foto (e nelle mappe derivate, stesso spazio pixel).
 """
 import os, json, math
@@ -22,29 +22,21 @@ def _interp(u, arr):
     return arr[i] * (1 - a) + arr[i + 1] * a
 
 
-# estremità: nel profilo della foto la punta è a V e asimmetrica (e il profilo levigato non arriva a
-# zero). Entro RA (testa) e RC (coda) il contorno diventa un'ellisse con la larghezza e la linea
-# mediana che la foto ha a quella distanza: punte arrotondate e simmetriche.
-RA, RC = 0.028, 0.04
-
-
-def _calotta(d, r):
+# chiusura delle punte: le punte del profilo sono già arrotondate da foto_profilo.py (--arrotonda);
+# il profilo levigato però non arriva a zero all'ultimo campione, qui lo si chiude sull'ultimo 1%.
+def _calotta(d, r=0.01):
     if d >= r:
         return 1.0
     e = 1.0 - d / r
     return math.sqrt(max(1.0 - e * e, 0.0))
 
 
-def _uc(u):
-    return min(max(u, RA), 1.0 - RC)
-
-
 def _hw_px(u):
-    return max(_interp(_uc(u), ph) * _calotta(u, RA) * _calotta(1.0 - u, RC), 0.3)
+    return max(_interp(u, ph) * _calotta(u) * _calotta(1.0 - u), 0.3)
 
 
 def _mid_px(u):
-    return _interp(_uc(u), pm)
+    return _interp(u, pm)
 
 
 def semilarg(u):
@@ -56,7 +48,7 @@ def mediana(u):
 
 
 def uv(u, c):
-    # stessa forma (in px) della mesh: la foto resta in scala 1:1, l'alfa della foto fa il contorno
+    # stessa forma (in px) della mesh: la foto resta in scala 1:1
     col = xh - u * Lpx
     row = _mid_px(u) - c * _hw_px(u)
     return ((col + 0.5) / Wi, 1.0 - (row + 0.5) / Hi)

@@ -7,7 +7,7 @@ Scrive in foto/:
   semilarghezza, in frazioni della lunghezza, e la geometria del verme nella foto (px);
 - texture.png: la foto raddrizzata con i colori del bordo estesi oltre il contorno (così il
   campionamento sul margine non prende lo sfondo);
-- maschera.png: il ritaglio, per controllo.
+- maschera.png: il ritaglio, per controllo (senza l'arrotondamento delle punte, che vale solo per il profilo).
 La foto e i file derivati non vanno nel repository se i diritti della foto non lo permettono.
 """
 import sys, os, json, argparse
@@ -24,6 +24,8 @@ ap.add_argument('--testa', choices=['destra', 'sinistra'], required=True)
 ap.add_argument('--sfondo', choices=['chiaro', 'scuro'], default='chiaro')
 ap.add_argument('--soglia', type=float, default=20.0)
 ap.add_argument('--scala', type=float, default=4.0, help='ingrandimento della texture')
+ap.add_argument('--arrotonda', type=float, default=0.02,
+                help='raggio (frazione della lunghezza) con cui si arrotondano le punte del contorno')
 a = ap.parse_args()
 os.makedirs(OUT, exist_ok=True)
 
@@ -91,8 +93,16 @@ rgba = np.dstack([col, np.clip(mr * 255, 0, 255)]).astype(np.uint8)
 cv2.imwrite(os.path.join(OUT, 'texture.png'), rgba)
 cv2.imwrite(os.path.join(OUT, 'maschera.png'), mb * 255)
 
-# profilo: per ogni colonna bordo superiore e inferiore
+# profilo: per ogni colonna bordo superiore e inferiore. Prima si arrotondano le punte con
+# un'apertura morfologica (disco di raggio arrotonda * lunghezza): toglie solo gli spigoli convessi
+# più stretti del disco, quindi le punte a V diventano tonde senza cambiare il resto del contorno.
 cols = np.nonzero(mb.any(axis=0))[0]
+if a.arrotonda > 0:
+    R = max(1, int(round(a.arrotonda * (cols.max() - cols.min()))))
+    mo = cv2.morphologyEx(mb, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * R + 1, 2 * R + 1)))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(mo)
+    mb = (lab == 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+    cols = np.nonzero(mb.any(axis=0))[0]
 xh, xt = int(cols.max()), int(cols.min())          # testa a destra, coda a sinistra
 Lpx = xh - xt
 prof = []

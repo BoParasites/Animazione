@@ -8,7 +8,7 @@
 - `build_scene.py`: versione 3D, crea `clonorchis.blend` (materiale opaco con subsurface, armatura con un keyframe per fotogramma, festoni, camera fissa a 70°). Con `foto/` presente usa il contorno del verme fotografato e la disposizione vera degli organi (`--organi foto`, predefinito); altrimenti la mappa disegnata di `texture_organi.py` (`--organi disegnati`).
 - `build_foto.py`: versione foto, crea `clonorchis_foto.blend`: la foto vera del verme, ritagliata, applicata alla stessa mesh e animata con lo stesso movimento, ripresa esattamente dall'alto.
 - `foto_profilo.py`: ritaglia il verme dalla foto (vista dall'alto, sfondo uniforme), lo raddrizza e scrive in `foto/` la texture, la maschera e il profilo (contorno e linea mediana).
-- `foto_forma.py`: forma del corpo in mm ricavata da `foto/profilo.json`, con le estremità arrotondate (nella foto la punta anteriore è a V).
+- `foto_forma.py`: forma del corpo in mm ricavata da `foto/profilo.json`. Le punte del contorno sono arrotondate già in `foto_profilo.py` (apertura morfologica con un disco di raggio pari al 2% della lunghezza), perché nella foto sono a V.
 - `texture_viva.py`: dalla foto del preparato colorato ricava le mappe della versione 3D (`foto/viva_*.png`), ricolorate come i vermi vivi del video di colangioscopia di riferimento. Il grigio del corpo, il bruno-dorato della massa interna e il grigio-azzurro del margine sono misurati sui fotogrammi del video, rispetto alla parete del dotto presa come bianco. La ripartizione del bruno fra utero e vitellogeni e il tono di testicoli e ovario sono scelte mie, perché il video non li distingue.
 - `render.py`: rendering Cycles da riga di comando.
 
