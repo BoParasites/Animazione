@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sporozoiti di Plasmodium nel derma — microscopia</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #140b0d; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+'use strict';
+const params = new URLSearchParams(location.search);
+const CAPTURE = params.has('capture');
+
+// ---------- RNG deterministico ----------
+let seed = parseInt(params.get('seed') || '11', 10) >>> 0;
+const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed;
+  t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const rr = (a, b) => a + (b - a) * rnd();
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const TAU = Math.PI * 2;
+const VW = 1600, VH = 900;           // spazio virtuale
+const DS = 2;                         // passo di campionamento dei percorsi
+
+// ---------- geometria ----------
+function catmull(P, per = 24) {
+  const out = [];
+  for (let i = 0; i < P.length - 1; i++) {
+    const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+    for (let k = 0; k < per; k++) {
+      const t = k / per, t2 = t * t, t3 = t2 * t;
+      out.push([
+        0.5 * (2*p1[0] + (-p0[0]+p2[0])*t + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),
+        0.5 * (2*p1[1] + (-p0[1]+p2[1])*t + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3)]);
+    }
+  }
+  out.push(P[P.length - 1].slice());
+  return out;
+}
+function resample(pts, ds = DS) {
+  const out = [pts[0].slice()]; let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    let [x0, y0] = pts[i - 1]; const [x1, y1] = pts[i];
+    let seg = Math.hypot(x1 - x0, y1 - y0);
+    while (acc + seg >= ds) {
+      const f = (ds - acc) / seg; x0 = x0 + (x1 - x0) * f; y0 = y0 + (y1 - y0) * f;
+      out.push([x0, y0]); seg = Math.hypot(x1 - x0, y1 - y0); acc = 0;
+    }
+    acc += seg;
+  }
+  out.push(pts[pts.length - 1].slice());
+  return out;
+}
+const at = (P, s) => { const f = clamp(s / DS, 0, P.length - 1), i = Math.floor(f), u = f - i;
+  const a = P[i], b = P[Math.min(i + 1, P.length - 1)]; return [lerp(a[0], b[0], u), lerp(a[1], b[1], u)]; };
+const tanAt = (P, i) => { const a = P[Math.max(0, i - 2)], b = P[Math.min(P.length - 1, i + 2)];
+  const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; };
+function nearest(P, x, y) { let bi = 0, bd = 1e18;
+  for (let i = 0; i < P.length; i++) { const d = (P[i][0]-x)**2 + (P[i][1]-y)**2; if (d < bd) { bd = d; bi = i; } }
+  return [bi, Math.sqrt(bd)]; }
+
+// ---------- scena ----------
+const EPI = 150;                                    // spessore epidermide
+const TIP = [790, 315];                             // punta della proboscide
+const CAP = { w: 46, flow: 300,
+  c: resample(catmull([[1720, 455], [1470, 515], [1280, 640], [1170, 790], [1130, 980]])) };
+const LYM = { w: 50, flow: 70,
+  c: resample(catmull([[500, 395], [455, 470], [370, 545], [300, 615], [245, 690], [215, 735]])) };
+const NODE = { x: 175, y: 818, rx: 150, ry: 95 };
+for (const V of [CAP, LYM]) {
+  V.L = V.c.length;
+  V.sides = [-1, 1].map(sg => V.c.map((p, i) => { const [tx, ty] = tanAt(V.c, i);
+    return [p[0] - ty * sg * V.w / 2, p[1] + tx * sg * V.w / 2]; }));
+  V.breaches = [];
+}
+
+// fibre di collagene
+const fibers = [];
+for (let i = 0; i < 70; i++) {
+  let x = rr(-50, VW + 50), y = rr(EPI + 20, VH + 30), a = rr(-0.5, 0.5) + (rnd() < 0.5 ? 0 : Math.PI);
+  const pts = [[x, y]];
+  for (let k = 0; k < 6; k++) { a += rr(-0.5, 0.5); x += Math.cos(a) * 55; y += Math.sin(a) * 25; pts.push([x, y]); }
+  fibers.push({ p: catmull(pts, 8), w: rr(2, 6), a: rr(0.10, 0.22) });
+}
+
+// cellule del derma (fibroblasti fusiformi e cellule tondeggianti)
+const cells = [];
+for (let tries = 0; cells.length < 17 && tries < 5000; tries++) {
+  const round = rnd() < 0.4;
+  const rx = round ? rr(26, 32) : rr(40, 52), ry = round ? rx * rr(0.8, 0.95) : rr(17, 22);
+  const x = rr(80, VW - 60), y = rr(EPI + 60, VH - 50), rot = rr(-0.7, 0.7);
+  const R = rx + 14;
+  if (nearest(CAP.c, x, y)[1] < CAP.w / 2 + R) continue;
+  if (nearest(LYM.c, x, y)[1] < LYM.w / 2 + R) continue;
+  if (((x - NODE.x) / (NODE.rx + R)) ** 2 + ((y - NODE.y) / (NODE.ry + R)) ** 2 < 1) continue;
+  if (Math.hypot(x - TIP[0], y - TIP[1]) < 90) continue;
+  if (cells.some(c => Math.hypot(c.x - x, c.y - y) < c.rx + R + 18)) continue;
+  cells.push({ x, y, rx, ry, rot, round, hue: round ? 28 : 15, breaches: [], nx: rr(-0.25, 0.25), ny: rr(-0.2, 0.2) });
+}
+const inCell = (c, x, y) => { const dx = x - c.x, dy = y - c.y, co = Math.cos(-c.rot), si = Math.sin(-c.rot);
+  const u = dx * co - dy * si, v = dx * si + dy * co; return (u / c.rx) ** 2 + (v / c.ry) ** 2 < 1; };
+const cellAng = (c, x, y) => { const dx = x - c.x, dy = y - c.y, co = Math.cos(-c.rot), si = Math.sin(-c.rot);
+  return Math.atan2((dx * si + dy * co) / c.ry, (dx * co - dy * si) / c.rx); };
+
+// globuli rossi
+const rbcs = [];
+for (let i = 0; i < CAP.L * DS / 34; i++) rbcs.push({ u: i * 34 + rr(-6, 6), off: rr(-9, 9), r: rr(-0.3, 0.3) });
+// linfociti nel linfonodo
+const lymphos = [];
+for (let i = 0; i < 160; i++) { const a = rr(0, TAU), r = Math.sqrt(rnd()) * 0.92;
+  lymphos.push([NODE.x + Math.cos(a) * r * NODE.rx, NODE.y + Math.sin(a) * r * NODE.ry, rr(4, 6.5)]); }
+
+// ---------- sporozoiti ----------
+const N = 13, N_LYM = 4;
+const V_GLIDE = 62;            // unità/s (scivolamento)
+const spz = [];
+function tOfS(o, s) { const a = o.sT; let lo = 0, hi = a.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < s) lo = m + 1; else hi = m; }
+  return o.tDep + lo / 120; }
+for (let n = 0; n < N; n++) {
+  const toLym = n % 3 === 1 && spz.filter(s => s.toLym).length < N_LYM;
+  const V = toLym ? LYM : CAP;
+  const S = [TIP[0] + rr(-6, 6), TIP[1] + rr(-4, 6)];
+  // punto d'ingresso nel vaso
+  const lo = toLym ? 15 : Math.floor(V.L * 0.12), hi = toLym ? Math.floor(V.L * 0.45) : Math.floor(V.L * 0.6);
+  const ci = Math.floor(rr(lo, hi));
+  const cpt = V.c[ci], [tx, ty] = tanAt(V.c, ci);
+  let nx = -ty, ny = tx; if ((S[0] - cpt[0]) * nx + (S[1] - cpt[1]) * ny < 0) { nx = -nx; ny = -ny; }
+  const side = (nx * -ty + ny * tx) > 0 ? 1 : 0;
+  const Pout = [cpt[0] + nx * (V.w / 2 + 45), cpt[1] + ny * (V.w / 2 + 45)];
+  const Pin  = [cpt[0] + nx * (V.w / 2 - 14), cpt[1] + ny * (V.w / 2 - 14)];
+  // percorso di scivolamento: uscita, vagabondaggio, cellule, vaso
+  const W = [S];
+  const a0 = rr(0.3, Math.PI - 0.3);
+  W.push([S[0] + Math.cos(a0) * 35, S[1] + Math.sin(a0) * 35]);
+  const dx = Pout[0] - S[0], dy = Pout[1] - S[1], dl = Math.hypot(dx, dy), px = -dy / dl, py = dx / dl;
+  const nW = toLym ? 3 : 2;
+  const mids = [];
+  for (let k = 1; k <= nW; k++) { const f = k / (nW + 2), o = rr(-90, 90) * (k % 2 ? 1 : -1);
+    mids.push([S[0] + dx * f + px * o, Math.max(EPI + 80, S[1] + dy * f + py * o)]); }
+  // cellule lungo il cammino
+  const cand = cells.map(c => { const t = ((c.x - S[0]) * dx + (c.y - S[1]) * dy) / (dl * dl);
+      const d = Math.abs((c.x - S[0]) * px + (c.y - S[1]) * py); return { c, t, d }; })
+    .filter(o => o.t > 0.12 && o.t < 0.92 && o.d < 230).sort((a, b) => a.d - b.d).slice(0, 4);
+  const pick = cand.sort(() => rnd() - 0.5).slice(0, toLym ? 2 : 1 + (rnd() < 0.6 ? 1 : 0));
+  const route = mids.map((p, i) => ({ p, t: (i + 1) / (mids.length + 2) * 0.9 }))
+    .concat(pick.map(o => ({ p: [o.c.x + rr(-6, 6), o.c.y + rr(-4, 4)], t: o.t, cell: true })))
+    .sort((a, b) => a.t - b.t);
+  // togli punti di vagabondaggio troppo vicini alle cellule scelte
+  for (const r of route) { const q = W[W.length - 1]; if (Math.hypot(r.p[0] - q[0], r.p[1] - q[1]) > 45 || r.cell) W.push(r.p); }
+  W.push(Pout, Pin);
+  const glide = resample(catmull(W, 30));
+  // tratto trasportato dal flusso
+  const flowPts = [];
+  const lat = (V.w / 2 - 14) * (side ? 1 : -1) * 0.75;
+  for (let i = ci + 6; i < V.L; i += 3) { const [tx2, ty2] = tanAt(V.c, i), f = smooth((i - ci) / 40);
+    flowPts.push([V.c[i][0] - ty2 * lat * (1 - 0.4 * f), V.c[i][1] + tx2 * lat * (1 - 0.4 * f)]); }
+  if (!toLym) { const e = V.c[V.L - 1], [tx2, ty2] = tanAt(V.c, V.L - 1);
+    for (let k = 1; k < 8; k++) flowPts.push([e[0] + tx2 * k * 60, e[1] + ty2 * k * 60]); }
+  else { const end = [NODE.x - 90 + (spz.filter(q => q.toLym).length) * 55 + rr(-10, 10), NODE.y + rr(-30, 45)];
+    flowPts.push([NODE.x + 25 + rr(-15, 15), NODE.y - NODE.ry + 25], end); }
+  const flow = resample(catmull([glide[glide.length - 1], ...flowPts], 10));
+  const P = glide.concat(flow.slice(1));
+  const sGlide = (glide.length - 1) * DS, sEnd = (P.length - 1) * DS;
+  const tDep = 1.9 + n * 0.12 + rr(0, 0.3);
+  const v = V_GLIDE * rr(0.9, 1.1) * (toLym ? 0.72 : 1);
+  // s(t) tabulato
+  const dt = 1 / 120, sT = [0]; let s = 0, tt = 0, sp = v, tEntry = null;
+  while (s < sEnd && sT.length < 120 * 80) {
+    tt += dt;
+    if (s < sGlide) sp = v;
+    else { if (tEntry === null) tEntry = tDep + tt;
+      if (!toLym) sp = Math.min(V.flow, sp + 500 * dt);
+      else { const left = sEnd - s; sp = Math.max(6, Math.min(V.flow, left * 0.9)); } }
+    s = Math.min(sEnd, s + sp * dt); sT.push(s);
+  }
+  const o = { n, toLym, V, P, sGlide, sEnd, tDep, sT, tEntry, tDone: tDep + sT.length * dt, ph: rr(0, TAU), bend: rr(-1, 1) };
+  // eventi: rottura di membrana sulle cellule attraversate
+  for (const c of cells) { let ins = false;
+    for (let i = 0; i < glide.length; i++) { const now = inCell(c, glide[i][0], glide[i][1]);
+      if (now !== ins) { c.breaches.push({ t: tOfS(o, i * DS), a: cellAng(c, glide[i][0], glide[i][1]), enter: now }); ins = now; } } }
+  spz.push(o);
+  // breccia nell'endotelio
+  for (let i = 0; i < glide.length; i++) { const [j, d] = nearest(V.c, glide[i][0], glide[i][1]);
+    if (d < V.w / 2) { V.breaches.push({ t: tOfS(o, i * DS), i: j, side }); break; } }
+}
+// ---------- tempi e didascalie ----------
+const capEntries = spz.filter(o => !o.toLym).map(o => o.tEntry).sort((a, b) => a - b);
+const lymEntries = spz.filter(o => o.toLym).map(o => o.tEntry).sort((a, b) => a - b);
+const firstBreach = Math.min(...cells.flatMap(c => c.breaches.map(b => b.t)), 99);
+const lymDone = Math.max(...spz.filter(o => o.toLym).map(o => o.tDone));
+const T_END = Math.ceil(lymDone + 5);
+const tCap = Math.max(firstBreach + 6, capEntries[0] - 0.8);
+const tLym = Math.max(tCap + 7, lymEntries[0] - 1);
+if (params.has('debug')) console.log(JSON.stringify({ T_END, firstBreach, capEntries, lymEntries, lymDone }));
+
+function sOf(o, t) { const f = (t - o.tDep) * 120; if (f <= 0) return 0;
+  const i = Math.floor(f); if (i >= o.sT.length - 1) return o.sT[o.sT.length - 1];
+  return lerp(o.sT[i], o.sT[i + 1], f - i); }
+
+// ===================== RESA REALISTICA (microscopia a campo chiaro) =====================
+const cv = document.getElementById('c'), ctx = cv.getContext('2d', { alpha: false });
+const scene = document.createElement('canvas'); scene.width = VW; scene.height = VH;
+const sx = scene.getContext('2d');
+const far = document.createElement('canvas'); far.width = VW; far.height = VH;
+const fx = far.getContext('2d');
+let SC = 1, OX = 0, OY = 0;
+function resize() {
+  const dpr = CAPTURE ? 1 : (window.devicePixelRatio || 1);
+  cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+  SC = Math.min(cv.width / VW, cv.height / VH); OX = (cv.width - VW * SC) / 2; OY = (cv.height - VH * SC) / 2;
+}
+addEventListener('resize', resize); resize();
+const nrnd = (() => { let s = 99173; return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; })();
+
+// cheratinociti dell'epidermide (precalcolati)
+const kera = [];
+for (let row = 0; row < 6; row++) { const h = 22 - row * 1.2, y = EPI - 14 - row * 21.5; let x = -20 - nrnd() * 20;
+  while (x < VW + 40) { const w = 34 + nrnd() * 14 - row * 2.5; kera.push({ x: x + w / 2, y, w: w / 2 - 1.5, h: h / 2, row, j: (nrnd() - 0.5) * 0.3 }); x += w; } }
+
+const polyC = (g, P, close) => { g.beginPath(); g.moveTo(P[0][0], P[0][1]);
+  for (let i = 1; i < P.length; i++) g.lineTo(P[i][0], P[i][1]); if (close) g.closePath(); };
+
+// grana fotonica
+const gtile = document.createElement('canvas'); gtile.width = gtile.height = 256;
+{ const g = gtile.getContext('2d'), id = g.createImageData(256, 256);
+  for (let i = 0; i < id.data.length; i += 4) { const v = 128 + (nrnd() - 0.5) * 120;
+    id.data[i] = id.data[i+1] = id.data[i+2] = v; id.data[i+3] = 255; }
+  g.putImageData(id, 0, 0); }
+
+// granuli citoplasmatici precalcolati per cellula
+for (const c of cells) { c.gr = [];
+  const n = c.round ? 22 : 30;
+  for (let i = 0; i < n; i++) { const a = nrnd() * TAU, r = Math.sqrt(nrnd());
+    c.gr.push([Math.cos(a) * r * 0.82, Math.sin(a) * r * 0.82, 0.8 + nrnd() * 1.6, 0.15 + nrnd() * 0.2]); } }
+// micro-struttura dei fibroblasti dell'epidermide
+const keraR = kera.map(k => [nrnd(), nrnd()]);
+
+function illumination(g) {   // campo illuminato (controluce): caldo e luminoso al centro
+  const rg = g.createRadialGradient(VW * 0.52, VH * 0.42, 60, VW * 0.5, VH * 0.5, VW * 0.72);
+  rg.addColorStop(0, '#f0d6c4'); rg.addColorStop(0.5, '#e6c3af'); rg.addColorStop(1, '#cfa088');
+  g.fillStyle = rg; g.fillRect(0, 0, VW, VH);
+}
+function drawFar(t) {
+  illumination(fx);
+  // velo dermico (assorbimento tessutale, trasmesso)
+  fx.fillStyle = 'rgba(198,126,108,0.22)'; fx.fillRect(0, EPI - 4, VW, VH);
+  // gradiente di profondità del derma
+  const dg = fx.createLinearGradient(0, EPI, 0, VH); dg.addColorStop(0, 'rgba(188,112,96,0.10)'); dg.addColorStop(1, 'rgba(150,80,70,0.18)');
+  fx.fillStyle = dg; fx.fillRect(0, EPI, VW, VH);
+  // fibre collagene fuori fuoco
+  fx.lineCap = 'round';
+  for (const f of fibers) { fx.strokeStyle = `rgba(150,92,80,${f.a * 0.9})`; fx.lineWidth = f.w * 1.3; polyC(fx, f.p); fx.stroke(); }
+  // chiazze di densità del derma
+  for (let i = 0; i < 26; i++) { const x = ((i * 137) % VW), y = EPI + 40 + ((i * 251) % (VH - EPI - 60));
+    fx.fillStyle = 'rgba(178,104,90,0.09)'; fx.beginPath(); fx.ellipse(x, y, 90, 60, i, 0, TAU); fx.fill(); }
+  // epidermide (banda densa, trasmessa)
+  const eg = fx.createLinearGradient(0, 0, 0, EPI);
+  eg.addColorStop(0, 'rgba(198,120,96,0.92)'); eg.addColorStop(1, 'rgba(214,150,125,0.72)');
+  fx.fillStyle = eg; fx.fillRect(0, 0, VW, EPI);
+  kera.forEach((k, i) => { fx.fillStyle = `rgba(150,86,70,${0.10 + keraR[i][0] * 0.10})`;
+    fx.beginPath(); fx.ellipse(k.x, k.y, k.w * 1.1, k.h * 1.1 * (1 - k.row * 0.1), k.j, 0, TAU); fx.fill();
+    fx.fillStyle = 'rgba(96,52,66,0.28)'; fx.beginPath(); fx.ellipse(k.x, k.y, 3.6, 3, 0, 0, TAU); fx.fill(); });
+  fx.fillStyle = 'rgba(120,64,52,0.5)'; fx.fillRect(0, 0, VW, 12);                // strato corneo
+  fx.strokeStyle = 'rgba(120,66,54,0.4)'; fx.lineWidth = 3;                        // membrana basale
+  fx.beginPath(); for (let x = 0; x <= VW; x += 10) fx.lineTo(x, EPI + Math.sin(x * 0.02) * 4); fx.stroke();
+  // lumi dei vasi (trasmessi)
+  fx.fillStyle = 'rgba(176,54,54,0.22)'; polyC(fx, CAP.sides[0].concat(CAP.sides[1].slice().reverse()), true); fx.fill();
+  fx.fillStyle = 'rgba(150,180,150,0.12)'; polyC(fx, LYM.sides[0].concat(LYM.sides[1].slice().reverse()), true); fx.fill();
+  // corpo del linfonodo
+  fx.save(); fx.fillStyle = 'rgba(150,120,70,0.14)'; fx.strokeStyle = 'rgba(120,96,56,0.35)'; fx.lineWidth = 3;
+  fx.beginPath(); fx.ellipse(NODE.x, NODE.y, NODE.rx, NODE.ry, 0, 0, TAU); fx.fill(); fx.stroke(); fx.restore();
+}
+
+function vesselWalls(V, t, col) {
+  for (let s = 0; s < 2; s++) {
+    const gaps = V.breaches.filter(b => b.side === s).map(b => ({ i: b.i, g: wallGapOpen(b, t, 3.5) * 9 })).filter(b => b.g > 0.2);
+    sx.strokeStyle = col; sx.lineWidth = 6; sx.lineCap = 'round';
+    sx.beginPath(); let pen = false;
+    V.sides[s].forEach((p, i) => { const hole = gaps.some(b => Math.abs(i - b.i) < b.g);
+      if (hole) { pen = false; return; } if (!pen) { sx.moveTo(p[0], p[1]); pen = true; } else sx.lineTo(p[0], p[1]); });
+    sx.stroke();
+  }
+}
+function wallGapOpen(b, t, dur) { if (t < b.t - 0.15) return 0; const a = t - b.t;
+  if (a < 0.3) return smooth((a + 0.15) / 0.45); return Math.max(0, 1 - (a - 0.3) / dur); }
+
+function drawRBCs(t) {
+  const Ltot = (CAP.L - 1) * DS;
+  for (const r of rbcs) {
+    let u = (r.u + CAP.flow * t) % (Ltot + 60); if (u > Ltot) continue;
+    const i = Math.floor(u / DS), p = at(CAP.c, u), [tx, ty] = tanAt(CAP.c, i);
+    const a = Math.atan2(ty, tx) + Math.PI / 2 + r.r;
+    for (let m = 2; m >= 0; m--) {   // scia di movimento
+      const uu = u - m * 10; if (uu < 0) continue; const pp = at(CAP.c, uu);
+      const x = pp[0] - ty * r.off, y = pp[1] + tx * r.off, al = m === 0 ? 0.9 : 0.18;
+      sx.fillStyle = `rgba(178,54,52,${al})`; sx.beginPath(); sx.ellipse(x, y, 13, 6.6, a, 0, TAU); sx.fill();
+      if (m === 0) { sx.fillStyle = 'rgba(120,20,24,0.28)'; sx.beginPath(); sx.ellipse(x, y, 7.5, 3.2, a, 0, TAU); sx.fill(); }
+    }
+  }
+}
+function drawLymphFlow(t) {
+  const Ltot = (LYM.L - 1) * DS;
+  for (let k = 0; k < 16; k++) { const u = (k * 37 + LYM.flow * t) % Ltot, i = Math.floor(u / DS), p = at(LYM.c, u), [tx, ty] = tanAt(LYM.c, i);
+    const off = Math.sin(k * 2.3) * 13; sx.fillStyle = 'rgba(120,150,120,0.22)';
+    sx.beginPath(); sx.arc(p[0] - ty * off, p[1] + tx * off, 3.2, 0, TAU); sx.fill(); }
+}
+function drawNodeCells() {
+  sx.save(); sx.beginPath(); sx.ellipse(NODE.x, NODE.y, NODE.rx - 3, NODE.ry - 3, 0, 0, TAU); sx.clip();
+  for (const [x, y, r] of lymphos) { sx.fillStyle = 'rgba(96,86,120,0.5)'; sx.beginPath(); sx.arc(x, y, r, 0, TAU); sx.fill();
+    sx.fillStyle = 'rgba(60,52,92,0.4)'; sx.beginPath(); sx.arc(x + .5, y + .5, r * .62, 0, TAU); sx.fill(); }
+  sx.restore();
+}
+const inCellR = (c, x, y) => { const dx = x - c.x, dy = y - c.y, co = Math.cos(-c.rot), si = Math.sin(-c.rot);
+  const u = dx * co - dy * si, v = dx * si + dy * co; return (u / c.rx) ** 2 + (v / c.ry) ** 2 < 1; };
+
+function drawCell(c, t) {
+  const done = c.breaches.filter(b => b.t < t).length;
+  const dmg = Math.min(1, done * 0.16);
+  sx.save(); sx.translate(c.x, c.y); sx.rotate(c.rot);
+  // citoplasma: in trasmessa assorbe un filo, rifrange ai bordi
+  const rg = sx.createRadialGradient(0, 0, 2, 0, 0, c.rx);
+  rg.addColorStop(0, `rgba(150,92,86,${0.10 + dmg * 0.05})`);
+  rg.addColorStop(0.72, `rgba(140,84,80,${0.06})`);
+  rg.addColorStop(0.92, 'rgba(255,240,230,0.0)');
+  rg.addColorStop(1, 'rgba(255,246,236,0.55)');     // alone rifrattivo (phase halo)
+  sx.fillStyle = rg; sx.beginPath(); sx.ellipse(0, 0, c.rx, c.ry, 0, 0, TAU); sx.fill();
+  // granuli
+  for (const [u, v, r, a] of c.gr) { sx.fillStyle = `rgba(110,66,60,${a * (1 - dmg * 0.4)})`;
+    sx.beginPath(); sx.arc(u * c.rx, v * c.ry, r, 0, TAU); sx.fill(); }
+  // nucleo
+  const nx = c.nx * c.rx, ny = c.ny * c.ry;
+  const ng = sx.createRadialGradient(nx, ny, 1, nx, ny, c.rx * (c.round ? 0.5 : 0.42));
+  ng.addColorStop(0, `rgba(96,60,96,${0.5 - dmg * 0.2})`); ng.addColorStop(1, 'rgba(96,60,96,0)');
+  sx.fillStyle = ng; sx.beginPath(); sx.ellipse(nx, ny, c.round ? c.rx * 0.5 : c.rx * 0.42, c.ry * 0.55, 0, 0, TAU); sx.fill();
+  // bordo cellulare (sottile, rifrattivo) con brecce
+  const gaps = c.breaches.map(b => ({ a: b.a, g: wallGapOpen(b, t, 4.5) * 0.4 })).filter(b => b.g > 0.02);
+  sx.strokeStyle = `rgba(120,74,66,${0.5 - dmg * 0.2})`; sx.lineWidth = 1.6;
+  sx.beginPath(); let pen = false; const L = 80;
+  for (let k = 0; k <= L; k++) { const ang = -Math.PI + k / L * TAU;
+    const hole = gaps.some(b => Math.abs(Math.atan2(Math.sin(ang - b.a), Math.cos(ang - b.a))) < b.g);
+    if (hole) { pen = false; continue; }
+    const x = Math.cos(ang) * c.rx, y = Math.sin(ang) * c.ry; if (!pen) { sx.moveTo(x, y); pen = true; } else sx.lineTo(x, y); }
+  sx.stroke();
+  // fuoriuscita di citoplasma alla breccia
+  for (const b of c.breaches) { const a = t - b.t; if (a < 0 || a > 2.2) continue;
+    for (let k = 0; k < 5; k++) { const ang = b.a + (k - 2) * 0.16, rr2 = a * (7 + k * 2);
+      sx.fillStyle = `rgba(150,96,86,${0.4 * (1 - a / 2.2)})`;
+      sx.beginPath(); sx.arc(Math.cos(ang) * (c.rx + rr2), Math.sin(ang) * (c.ry + rr2 * 0.7), 2, 0, TAU); sx.fill(); } }
+  sx.restore();
+}
+
+const BODY = 46;
+function spzBody(o, s, alpha, wig) {
+  const K = 18, pts = [];
+  for (let k = 0; k <= K; k++) pts.push(at(o.P, Math.max(0, s - BODY * k / K)));
+  const L = [], R = [];
+  for (let k = 0; k <= K; k++) {
+    const a = pts[Math.max(0, k - 1)], b = pts[Math.min(K, k + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = -(b[1] - a[1]) / d, ny = (b[0] - a[0]) / d, u = k / K;
+    const crescent = (4.2 * o.bend + wig) * Math.sin(Math.PI * u);
+    const w = 1.1 + 3.4 * Math.pow(Math.sin(Math.PI * clamp(u, 0.02, 0.98)), 0.62);
+    const cx = pts[k][0] + nx * crescent, cy = pts[k][1] + ny * crescent;
+    L.push([cx + nx * w, cy + ny * w]); R.push([cx - nx * w, cy - ny * w]); pts[k] = [cx, cy, nx, ny];
+  }
+  // corpo: leggermente assorbente, rifrattivo
+  sx.globalAlpha = alpha;
+  const body = L.concat(R.slice().reverse());
+  const mid = pts[Math.round(K * 0.5)];
+  const bg2 = sx.createLinearGradient(pts[0][0], pts[0][1], pts[K][0], pts[K][1]);
+  bg2.addColorStop(0, 'rgba(96,110,78,0.85)'); bg2.addColorStop(0.5, 'rgba(120,134,92,0.8)'); bg2.addColorStop(1, 'rgba(92,104,74,0.78)');
+  sx.fillStyle = bg2; polyC(sx, body, true); sx.fill();
+  // alone rifrattivo (bordo chiaro) lungo un lato
+  sx.strokeStyle = 'rgba(248,255,236,0.6)'; sx.lineWidth = 1.1; polyC(sx, L, false); sx.stroke();
+  sx.strokeStyle = 'rgba(40,52,30,0.45)'; sx.lineWidth = 0.9; polyC(sx, R, false); sx.stroke();
+  // nucleo
+  sx.fillStyle = 'rgba(44,58,32,0.75)'; sx.beginPath(); sx.arc(mid[0], mid[1], 2.4, 0, TAU); sx.fill();
+  // polo apicale più chiaro
+  sx.fillStyle = 'rgba(236,246,214,0.8)'; sx.beginPath(); sx.arc(pts[1][0], pts[1][1], 1.5, 0, TAU); sx.fill();
+  sx.globalAlpha = 1;
+}
+function drawSpz(o, t) {
+  if (t < o.tDep) return;
+  const s = sOf(o, t);
+  const sg = Math.min(s, o.sGlide);
+  if (sg > 6) {   // scia di CSP, molto tenue
+    const tail = Math.max(0, sg - 120);
+    sx.strokeStyle = 'rgba(120,140,86,0.05)'; sx.lineWidth = 2.4; sx.lineCap = 'round';
+    sx.beginPath(); for (let i = Math.floor(tail / DS); i <= sg / DS; i += 2) sx.lineTo(o.P[i][0], o.P[i][1]); sx.stroke();
+  }
+  if (o.toLym === false && s >= o.sEnd - 1) return;
+  const stuck = o.toLym && s >= o.sEnd - 1;
+  const wig = stuck ? 3.2 * Math.sin(t * 2.3 + o.ph) : 0;
+  // motion blur: fantasmi lungo il cammino recente
+  if (!stuck) { spzBody(o, Math.max(0, s - 7), 0.16, 0); spzBody(o, Math.max(0, s - 3.5), 0.28, 0); }
+  spzBody(o, s, 0.96, wig);
+}
+
+// vignettatura + grana precomposte come funzioni
+function postprocess(t) {
+  // grana
+  const ox = (Math.floor(t * 30) * 53) % 200, oy = (Math.floor(t * 30) * 97) % 200;
+  sx.globalCompositeOperation = 'soft-light'; sx.globalAlpha = 0.5;
+  for (let y = -oy; y < VH; y += 256) for (let x = -ox; x < VW; x += 256) sx.drawImage(gtile, x, y);
+  sx.globalAlpha = 1; sx.globalCompositeOperation = 'source-over';
+  // vignettatura
+  const vg = sx.createRadialGradient(VW / 2, VH / 2, VH * 0.35, VW / 2, VH / 2, VW * 0.72);
+  vg.addColorStop(0, 'rgba(34,16,20,0)'); vg.addColorStop(0.7, 'rgba(34,16,20,0.08)'); vg.addColorStop(1, 'rgba(30,14,18,0.6)');
+  sx.fillStyle = vg; sx.fillRect(0, 0, VW, VH);
+}
+
+function render(t) {
+  // fondo fuori fuoco
+  drawFar(t);
+  sx.clearRect(0, 0, VW, VH);
+  sx.imageSmoothingEnabled = true;
+  sx.filter = 'blur(2.4px)'; sx.drawImage(far, 0, 0); sx.filter = 'none';
+  // piano a fuoco
+  drawLymphFlow(t);
+  drawNodeCells();
+  drawRBCs(t);
+  vesselWalls(CAP, t, 'rgba(150,46,48,0.4)');
+  vesselWalls(LYM, t, 'rgba(120,150,118,0.4)');
+  for (const c of cells) drawCell(c, t);
+  for (const o of spz) drawSpz(o, t);
+  postprocess(t);
+  // blit finale con leggerissima morbidezza
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#140b0d'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.imageSmoothingEnabled = true; ctx.filter = 'blur(0.5px)';
+  ctx.drawImage(scene, 0, 0, VW, VH, OX, OY, VW * SC, VH * SC); ctx.filter = 'none';
+}
+
+window.__T_END = T_END;
+window.__render = t => render(t);
+if (!CAPTURE) {
+  const t0 = performance.now();
+  const loop = () => { render(((performance.now() - t0) / 1000) % T_END); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+})();
+</script>
+</body>
+</html>
