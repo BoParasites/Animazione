@@ -6,6 +6,7 @@
  *   node render_video.js --video clonorchis.mp4 --seconds 20 --fps 30 [--sub 2]
  *   node render_video.js --video parte1.mp4 --from 0 --to 300   (intervallo di fotogrammi)
  *   node render_video.js --video clonorchis.mp4 --jobs 4           (processi paralleli, poi concatena)
+ *   node render_video.js --page orbita.html --video orbita.mp4 --out 1920x1080 --internal 1280x720
  *
  * Il WebGL software di Chromium usa un solo core per processo: con --jobs N
  * i fotogrammi vengono divisi tra N browser e i pezzi uniti senza ricodifica.
@@ -28,12 +29,16 @@ for (let i = 2; i < process.argv.length; i++) {
     if (v === undefined || v.startsWith('--')) args[k.slice(2)] = true; else { args[k.slice(2)] = v; i++; }
   }
 }
-const OUT = +(args.out || 1080), INTERNAL = +(args.internal || 720);
+const PAGE = args.page || 'index.html';
+const ORB = PAGE !== 'index.html';
+const OUT_S = String(args.out || (ORB ? '1920x1080' : '1080'));
+const IN_S = String(args.internal || (ORB ? '1280x720' : '720'));
+const [OUTW, OUTH] = OUT_S.includes('x') ? OUT_S.split('x').map(Number) : [+OUT_S, +OUT_S];
 const FPS = +(args.fps || 30), SECONDS = +(args.seconds || 20);
-const SUB = +(args.sub || 1), SHUTTER = +(args.shutter || 1 / 50);
+const SUB = +(args.sub || 1), SHUTTER = +(args.shutter || (ORB ? 1 / 60 : 1 / 50));
 
 function ffmpegPng(file) {
-  return spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${OUT}x${OUT}`,
+  return spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${OUTW}x${OUTH}`,
     '-i', '-', '-vf', 'vflip', '-frames:v', '1', file], { stdio: ['pipe', 'inherit', 'inherit'] });
 }
 
@@ -74,9 +79,10 @@ async function parallel() {
   const page = await browser.newPage();
   page.on('console', (m) => { if (m.type() === 'error') console.error('[pagina]', m.text()); });
   page.on('pageerror', (e) => console.error('[pagina]', e.message));
-  let url = 'file://' + path.join(__dirname, 'index.html') + `?auto&internal=${INTERNAL}&out=${OUT}`;
+  let url = 'file://' + path.join(__dirname, PAGE) + `?auto&internal=${IN_S}&out=${OUT_S}`;
   if (args.debugcam) url += '&debugcam=' + encodeURIComponent(args.debugcam);
   if (args.expo) url += '&expo=' + args.expo;
+  if (args.aper) url += '&aper=' + args.aper;
   await page.goto(url);
   await page.waitForFunction(() => window.ready === true, null, { timeout: 120000 });
 
@@ -102,7 +108,7 @@ async function parallel() {
   if (args.video) {
     const total = Math.round(FPS * SECONDS);
     const from = +(args.from || 0), to = Math.min(+(args.to || total), total);
-    const ff = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${OUT}x${OUT}`,
+    const ff = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${OUTW}x${OUTH}`,
       '-r', String(FPS), '-i', '-', '-vf', 'vflip', '-c:v', 'libx264', '-preset', 'slow', '-crf', String(args.crf || 17),
       '-pix_fmt', 'yuv420p', '-movflags', '+faststart', args.video], { stdio: ['pipe', 'inherit', 'inherit'] });
     const tStart = Date.now();
