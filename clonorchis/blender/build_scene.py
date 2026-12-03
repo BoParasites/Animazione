@@ -6,7 +6,7 @@ Uso:  python build_scene.py [--out clonorchis.blend]
 La scena contiene:
 - corpo lenticolare a margini sottili, con UV per la mappa degli organi (tex/*.png);
 - materiale opaco con subsurface scattering (nessun riflesso speculare apprezzabile);
-- armatura di NB ossa con un keyframe per fotogramma (movimento di moto.py, dal video);
+- armatura di NB ossa con un keyframe per fotogramma (locomozione a ventose alternate di moto.py);
 - due shape key in quadratura per i festoni dei margini che scorrono;
 - tre luci ad area, sfondo nero, camera fissa.
 """
