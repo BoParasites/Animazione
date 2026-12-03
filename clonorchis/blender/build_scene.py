@@ -35,7 +35,10 @@ else:
     semilarg, mediana, uv = (lambda u: W * prof_w(u)), (lambda u: 0.0), (lambda u, c: (u, 0.5 * (c + 1)))
     tex_dir = os.path.join(HERE, 'tex')
     MAPPE = ('colore.png', 'densita.png', 'rilievo.png')
-body, verts, vu, vc = scena.corpo(sc, semilarg, lambda u: T * prof_t(u), mediana, uv)
+# spessore: il preparato è schiacciato sotto il vetrino; qui il corpo è 1,6 volte più spesso del profilo
+# di forma.py (circa 1 mm al massimo) perché abbia volume. È una scelta, non una misura.
+SPESS = float(args.get('spessore', 1.6))
+body, verts, vu, vc = scena.corpo(sc, semilarg, lambda u: SPESS * T * prof_t(u), mediana, uv)
 arm, frame_pts = scena.scheletro_e_moto(sc, body, verts, vu, vc, semilarg)
 
 # ------------------------------------------------------------------ materiale
@@ -78,7 +81,7 @@ links.new(den.outputs['Color'], mr.inputs['Value'])
 links.new(mr.outputs['Result'], bsdf.inputs['Subsurface Scale'])
 # rilievo degli organi + grana fine del tegumento
 bump1 = nodes.new('ShaderNodeBump'); bump1.location = (-450, -300)
-bump1.inputs['Strength'].default_value = 0.35
+bump1.inputs['Strength'].default_value = float(args.get('rilievo', 0.6))
 bump1.inputs['Distance'].default_value = 0.03
 links.new(ril.outputs['Color'], bump1.inputs['Height'])
 noi = nodes.new('ShaderNodeTexNoise'); noi.location = (-800, -600)
@@ -107,14 +110,17 @@ body.data.materials.append(mat)
 # ------------------------------------------------------------------ mondo, camera, luci, render
 scena.mondo_nero(sc)
 cam, CEN = scena.camera_prospettica(sc, frame_pts, el_deg=70, az_deg=12, fill=0.92)
-# luce principale quasi dalla direzione della camera, come la luce dell'endoscopio nel video di
-# riferimento (il verme appare opaco e grigio, non luminoso); un po' di luce radente da più lati per
-# staccare i margini sottili dal fondo nero e poca luce trasmessa da sotto, invisibile alla camera
-scena.area(sc, CEN, 'luce_camera', (-5, -15, 36), 1600, 18, (1.0, 0.98, 0.96))
-for k, (az, pw) in enumerate([(30, 720), (130, 480), (215, 640), (310, 400)]):
+# luce quasi dalla direzione della camera, come la luce dell'endoscopio nel video di riferimento
+# (il verme appare opaco e grigio, non luminoso); un po' di luce radente da più lati per staccare i
+# margini sottili dal fondo nero e poca luce trasmessa da sotto, invisibile alla camera
+scena.area(sc, CEN, 'luce_camera', (-5, -15, 36), 1750, 18, (1.0, 0.98, 0.96))
+# luce principale bassa da sinistra: modella il dorso bombato (chiaro da un lato, più scuro verso il
+# margine opposto) e fa leggere il rilievo degli organi
+scena.area(sc, CEN, 'luce_chiave', (-24, 10, 12), 1500, 8, (1.0, 0.98, 0.95))
+for k, (az, pw) in enumerate([(30, 500), (130, 340), (215, 450), (310, 280)]):
     a = math.radians(az)
     scena.area(sc, CEN, f'luce_radente_{k}', (30 * math.cos(a), 30 * math.sin(a), 9), pw, 14, (1.0, 0.97, 0.93))
-sotto = scena.area(sc, CEN, 'luce_trasmessa', (0, 0, -16), 1600, 34, (1.0, 0.97, 0.92))   # margini appena traslucidi
+sotto = scena.area(sc, CEN, 'luce_trasmessa', (0, 0, -16), 1500, 34, (1.0, 0.97, 0.92))   # margini appena traslucidi
 sotto.visible_camera = False
-scena.impostazioni_render(sc, exposure=0.0)
+scena.impostazioni_render(sc, exposure=0.2)
 scena.salva(OUT)
