@@ -40,6 +40,7 @@
     aperture: params.get('aper') ? +params.get('aper') : undefined,
     cam: params.get('cam') || undefined,
     camSide: params.get('lato') ? +params.get('lato') : undefined,
+    avanza: params.has('avanza') ? params.get('avanza') !== '0' : undefined,
   });
   window.R = R;
   window.renderFrame = (t, sub, shutter) => { R.render(t, sub, shutter); R.finish(); return true; };

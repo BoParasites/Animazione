@@ -61,21 +61,39 @@
     cup: 0.035,   // margini appena incurvati verso il ventre
   };
   // profilo della larghezza: anteriore affusolato, massimo tra 0,45 e 0,65, posteriore arrotondato
+  // (come nel preparato colorato: avantcorpo che si restringe ma punta smussata, coda larga e tonda)
   function profW(u) {
     u = clamp(u, 0, 1);
-    const a = 1 - Math.pow(1 - clamp(u / 0.47, 0, 1), 2.2);
-    const x = clamp((u - 0.6) / 0.4, 0, 1);
-    const p = Math.pow(Math.max(1 - x * x, 0), 0.5);
-    return Math.sqrt((a * p) * (a * p) + 0.0036);
+    const a = 0.2 + 0.8 * Math.pow(Math.sin(Math.PI / 2 * clamp(u / 0.52, 0, 1)), 1.3);
+    const tp = 1 - 0.15 * Math.pow(smooth(0.62, 1.0, u), 1.5);
+    const e = 1 - clamp((1 - u) / 0.107, 0, 1);
+    return Math.max(a * tp * Math.sqrt(Math.max(1 - e * e, 0)), 0.03);
   }
 
   // movimento: tutto è funzione del tempo, nessuno stato
-  function pose(t) {
-    const L0 = BODY.L0;
-    // allungamento globale: estensione lenta, contrazione più rapida
+  // allungamento globale: estensione lenta, contrazione più rapida
+  function extE(t) {
     const cyc = (t / 3.7 + 0.15 * fbm1(t * 0.2, 5)) % 1;
     const extShape = cyc < 0.68 ? smooth(0, 0.68, cyc) : 1 - smooth(0.68, 1, cyc);
-    const E = 0.27 * (extShape - 0.45) + 0.03 * fbm1(t * 0.5, 6);
+    return 0.27 * (extShape - 0.45) + 0.03 * fbm1(t * 0.5, 6);
+  }
+  // avanzamento a ventose alterne: mentre il corpo si allunga tiene la parte posteriore
+  // (acetabolo e corpo che fa attrito), mentre si accorcia tiene la ventosa orale
+  let LOCO = false;
+  function gripHead(t) {                    // 1 = ventosa orale attaccata, 0 = presa posteriore
+    const dE = (extE(t + 0.05) - extE(t - 0.05)) / 0.1;
+    return smooth(-0.03, 0.05, -dE);
+  }
+  function poseBody(t) {
+    const L0 = BODY.L0;
+    const E = extE(t);
+    // la testa si abbassa in ~0,4 s prima di attaccarsi; dopo il distacco si risolleva in ~0,8 s
+    let g = 0;
+    if (LOCO) {
+      let gp = 0, gf = 0;
+      for (let k = 0; k <= 4; k++) { gp += gripHead(t - 0.2 * k) / 5; gf += gripHead(t + 0.1 * k) / 5; }
+      g = Math.max(gp, gf);
+    }
     const st = [], us = [];
     for (let i = 0; i < NS; i++) {
       const u = 1 - i / (NS - 1);
@@ -87,8 +105,9 @@
     }
     // curvatura (rad/mm) e beccheggio (sollevamento della testa)
     const bendSlow = 0.06 * fbm1(t * 0.13, 11);
-    const headYaw = 1.2 * fbm1(t * 0.32 + 4.0, 12);                 // la testa sonda ai lati
-    const headLift = 0.6 * smooth(-0.35, 0.6, fbm1(t * 0.27 + 9.0, 13)); // e si alza a tratti
+    // la testa sonda ai lati e si alza a tratti; quando la ventosa orale è attaccata sta giù
+    const headYaw = 1.2 * fbm1(t * 0.32 + 4.0, 12) * (1 - 0.6 * g);
+    const headLift = 0.6 * smooth(-0.35, 0.6, fbm1(t * 0.27 + 9.0, 13)) * (1 - g);
     const roll = 0.35 * fbm1(t * 0.4 + 2.0, 14);
     const kap = [], pit = [], rol = [];
     let headNorm = 0;
@@ -143,6 +162,44 @@
     // contrazione: rughe e margini ondulati più marcati
     const contr = clamp(-E / 0.12, 0, 1);
     return { pos, Ns, wsc, tsc, Lcur, contr };
+  }
+  // punto di presa: media pesata tra ventosa orale e corpo posteriore (u 0,33–0,86)
+  function gripPoint(P, g) {
+    const head = mul(add(P.pos[NS - 1], P.pos[NS - 2]), 0.5);
+    let post = [0, 0, 0];
+    for (let i = 3; i <= 14; i++) post = add(post, P.pos[i]);
+    post = mul(post, 1 / 12);
+    return add(mul(head, g), mul(post, 1 - g));
+  }
+  // spostamento nel piano: il punto che tiene resta fermo; tabella precalcolata (deterministica)
+  const LT0 = -1, LDT = 1 / 120;
+  let locoTab = null;
+  function locoOffset(t) {
+    if (!locoTab) {
+      locoTab = [[0, 0]];
+      let X = [0, 0], Pa = poseBody(LT0);
+      const n = Math.ceil((DUR + 2) / LDT);
+      for (let k = 0; k < n; k++) {
+        const ta = LT0 + k * LDT, tb = ta + LDT;
+        const Pb = poseBody(tb), g = gripHead(ta + 0.5 * LDT);
+        const d = sub(gripPoint(Pb, g), gripPoint(Pa, g));
+        X = [X[0] - d[0], X[1] - d[2]];
+        locoTab.push(X);
+        Pa = Pb;
+      }
+    }
+    const f = clamp((t - LT0) / LDT, 0, locoTab.length - 1.001);
+    const k = Math.floor(f), a = f - k;
+    const A = locoTab[k], B = locoTab[k + 1];
+    return [A[0] + (B[0] - A[0]) * a, 0, A[1] + (B[1] - A[1]) * a];
+  }
+  function pose(t) {
+    const P = poseBody(t);
+    if (LOCO) {
+      const o = locoOffset(t);
+      for (let i = 0; i < NS; i++) P.pos[i] = add(P.pos[i], o);
+    }
+    return P;
   }
 
   // ------------------------------------------------------------ camera
@@ -202,7 +259,7 @@
   const fixedCache = {};
   function cameraFissa(aspect, side) {
     aspect = aspect || 16 / 9;
-    const key = aspect.toFixed(4) + '|' + side;
+    const key = aspect.toFixed(4) + '|' + side + '|' + LOCO;
     if (fixedCache[key]) return fixedCache[key];
     let target = [0, 0, 0], axis = [0, 0, 0], n = 0;
     const Ps = [];
@@ -223,8 +280,19 @@
     const f = mul(back, -1);
     const r = norm(cross(f, [0, 1, 0]));
     const u = cross(r, f);
+    // centra l'ingombro di tutta la clip (percorso compreso)
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const P of Ps) for (let i = 0; i < NS; i++) {
+      const w = BODY.W * profW(1 - i / (NS - 1)) * P.wsc[i];
+      for (const sgn of [-1, 1]) {
+        const q = sub(add(P.pos[i], mul(P.Ns[i], sgn * w)), target);
+        const x = dot(q, r), y = dot(q, u);
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+    }
+    target = add(target, add(mul(r, 0.5 * (x0 + x1)), mul(u, 0.5 * (y0 + y1))));
     let dist = 0;
-    for (const P of Ps) dist = Math.max(dist, fitDist(P, target, f, r, u, aspect, 0.8));
+    for (const P of Ps) dist = Math.max(dist, fitDist(P, target, f, r, u, aspect, 0.86));
     const pos = add(target, mul(back, dist));
     return (fixedCache[key] = { pos, f, r, u, target, focus: dist });
   }
@@ -289,17 +357,21 @@ float fbm2(vec2 p){ float a = 0.0, w = 0.55; for(int i=0;i<3;i++){ a += w*vnoise
 // ---------------------------------------------------------------- forma
 float profW(float u){
   u = clamp(u, 0.0, 1.0);
-  float a = 1.0 - pow(1.0 - clamp(u/0.47, 0.0, 1.0), 2.2);
-  float x = clamp((u - 0.6)/0.4, 0.0, 1.0);
-  float p = pow(max(1.0 - x*x, 0.0), 0.5);
-  return sqrt(a*a*p*p + 0.0036);
+  // anteriore: si restringe nel terzo anteriore ma la punta resta smussata (ventosa orale)
+  float a = 0.2 + 0.8*pow(sin(1.5707963*clamp(u/0.52, 0.0, 1.0)), 1.3);
+  // posteriore: resta largo e si chiude con un arrotondamento di ~1,6 mm, senza spigolo
+  float tp = 1.0 - 0.15*pow(smoothstep(0.62, 1.0, u), 1.5);
+  float e = 1.0 - clamp((1.0 - u)/0.107, 0.0, 1.0);
+  return max(a*tp*sqrt(max(1.0 - e*e, 0.0)), 0.03);
 }
 // fattore che trasforma la sezione ellittica in lenticolare (margini sottili)
 float lensK(float xn){ return 0.18 + 0.82*sqrt(max(1.0 - xn*xn, 0.0)); }
 float profT(float u){
   float t = 0.42 + 0.58*smoothstep(0.03, 0.42, u)*(1.0 - 0.45*smoothstep(0.72, 1.0, u));
-  t += 0.35*exp(-pow((u - 0.024)/0.024, 2.0));         // ventosa orale
-  return t;
+  t += 0.12*exp(-pow((u - 0.03)/0.03, 2.0));           // ventosa orale (appena rilevata)
+  // la coda si chiude anche in spessore, come in larghezza
+  float e = 1.0 - clamp((1.0 - u)/0.107, 0.0, 1.0);
+  return t*max(sqrt(max(1.0 - e*e, 0.0)), 0.15);
 }
 vec3 spP(int i){
   if (i < 0) return 2.0*uSp[0].xyz - uSp[1].xyz;
@@ -400,7 +472,7 @@ void tissue(float u, float xn, float yn, vec3 pp, out float ss, out vec3 sa){
   // acetabolo, sul lato ventrale
   float dvs = length(vec3(v - 0.2*L0, w, (yn + 0.35)*0.3));
   float vs = smoothstep(0.3, 0.24, dvs)*smoothstep(0.07, 0.13, dvs);
-  float mus = max(os, max(ph*0.8, vs));
+  float mus = max(os*0.6, max(ph*0.7, vs));
   ss += 0.7*mus; sa += vec3(0.08, 0.3, 0.45)*mus;
   // esofago e ciechi: biforcazione a ~1,3 mm, tubi laterali fino quasi alla coda
   float cx = hwr*0.6*smoothstep(1.05, 1.9, v) + 0.05*sin(v*2.1) + 0.06*(vnoise2(vec2(v*1.5, sign(w)*3.0)) - 0.5);
@@ -528,16 +600,19 @@ void main(){
         vec3 ps = p + rd*(dt*(float(i) + jit));
         vec3 q = ps - fr.c;
         float x = dot(q, fr.N), yr = dot(q, fr.B), z = dot(q, fr.T);
-        float u = clamp(u0 - z/L, 0.0, 1.0);
+        float uz = u0 - z/L;
+        float u = clamp(uz, 0.0, 1.0);
         float hw = max(uBody.x*profW(u)*fr.ws, 0.05), ht = uBody.y*profT(u)*fr.ts;
         float xc = clamp(x, -hw, hw);
         float y = yr - cup*xc*xc;
         float xn = x/hw;
         float hte = ht*lensK(clamp(xn, -1.0, 1.0));
         float yn = y/hte;
-        if (xn*xn + yn*yn > 1.06) continue;
+        // oltre le estremità: dentro la calotta (stessa forma della distanza)
+        float ov = max(max(-uz, uz - 1.0), 0.0)*L/(max(hw, hte)*1.05);
+        if (xn*xn + yn*yn + ov*ov > 1.06) continue;
         float ss; vec3 sa;
-        tissue(u, xn, y/ht, vec3(u*uBody.z, x/fr.ws, y/fr.ts), ss, sa);
+        tissue(u, xn, y/ht, vec3(uz*uBody.z, x/fr.ws, y/fr.ts), ss, sa);
         // luce che arriva al campione: attenuazione per diffusione (colore dal coefficiente efficace)
         vec3 sEff = sqrt(3.0*sa*(sa + vec3(ss*0.45)));
         vec3 Lin = vec3(0.0);
@@ -636,7 +711,8 @@ void main(){
   function create(canvas, opts) {
     const given = {};
     for (const [k, v] of Object.entries(opts || {})) if (v !== undefined && v !== null) given[k] = v;
-    opts = Object.assign({ inW: 1280, inH: 720, outW: 1920, outH: 1080, exposure: 0.55, fovDeg: 30, aperture: 12, cam: 'orbita', camSide: 1 }, given);
+    opts = Object.assign({ inW: 1280, inH: 720, outW: 1920, outH: 1080, exposure: 0.55, fovDeg: 30, aperture: 12, cam: 'orbita', camSide: 1, avanza: false }, given);
+    LOCO = !!opts.avanza;
     canvas.width = opts.outW; canvas.height = opts.outH;
     const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true, alpha: false });
     if (!gl) throw new Error('WebGL2 non disponibile');
@@ -738,5 +814,5 @@ void main(){
     return { gl, render, readRGB, finish, setInternal: alloc, opts };
   }
 
-  global.ClonorchisOrbita = { create, pose, camera, cameraFissa, BODY, NS, DUR, profW };
+  global.ClonorchisOrbita = { create, pose, camera, cameraFissa, setAvanza: (v) => { LOCO = !!v; locoTab = null; }, BODY, NS, DUR, profW };
 })(typeof window !== 'undefined' ? window : globalThis);

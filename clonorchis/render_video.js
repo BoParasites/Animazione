@@ -85,6 +85,7 @@ async function parallel() {
   if (args.aper) url += '&aper=' + args.aper;
   if (args.cam) url += '&cam=' + args.cam;
   if (args.lato) url += '&lato=' + args.lato;
+  if (args.avanza) url += '&avanza=1';
   await page.goto(url);
   await page.waitForFunction(() => window.ready === true, null, { timeout: 120000 });
 
