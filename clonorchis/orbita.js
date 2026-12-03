@@ -147,10 +147,11 @@
 
   // ------------------------------------------------------------ camera
   const DUR = 20;
-  const FOV = 30, FILL = 0.74;    // campo verticale (gradi), frazione del quadro occupata al massimo
+  const FOV = 30, FILL0 = 0.74;    // campo verticale (gradi), frazione del quadro occupata al massimo
   // distanza che fa stare tutto il verme nel quadro, vista da direzione fissata
-  function fitDist(P, target, dir, r, u, aspect) {
+  function fitDist(P, target, dir, r, u, aspect, fill) {
     const th = Math.tan(FOV * Math.PI / 360);
+    const FILL = fill || FILL0;
     let need = 0;
     for (let i = 0; i < NS; i += 1) {
       const w = BODY.W * profW(1 - i / (NS - 1)) * P.wsc[i];
@@ -195,6 +196,37 @@
     dist = Math.min(dist / 7.0, 34);
     const pos = add(B.target, mul(B.back, dist));
     return { pos, f: B.f, r: B.r, u: B.u, target: B.target, focus: dist };
+  }
+
+  // camera ferma: una sola posizione per tutta la clip, verme disteso in orizzontale nel quadro
+  const fixedCache = {};
+  function cameraFissa(aspect, side) {
+    aspect = aspect || 16 / 9;
+    const key = aspect.toFixed(4) + '|' + side;
+    if (fixedCache[key]) return fixedCache[key];
+    let target = [0, 0, 0], axis = [0, 0, 0], n = 0;
+    const Ps = [];
+    for (let t = 0; t < DUR; t += 0.25) {
+      const P = pose(t);
+      Ps.push(P);
+      let c = [0, 0, 0];
+      for (let i = 0; i < NS; i++) c = add(c, P.pos[i]);
+      target = add(target, mul(c, 1 / NS));
+      axis = add(axis, sub(P.pos[0], P.pos[NS - 1]));
+      n++;
+    }
+    target = mul(target, 1 / n);
+    const heading = Math.atan2(axis[2], axis[0]);
+    const az = heading + side * Math.PI / 2;
+    const el = 60 * Math.PI / 180;
+    const back = [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)];
+    const f = mul(back, -1);
+    const r = norm(cross(f, [0, 1, 0]));
+    const u = cross(r, f);
+    let dist = 0;
+    for (const P of Ps) dist = Math.max(dist, fitDist(P, target, f, r, u, aspect, 0.8));
+    const pos = add(target, mul(back, dist));
+    return (fixedCache[key] = { pos, f, r, u, target, focus: dist });
   }
 
   // ------------------------------------------------------------ shader
@@ -604,7 +636,7 @@ void main(){
   function create(canvas, opts) {
     const given = {};
     for (const [k, v] of Object.entries(opts || {})) if (v !== undefined && v !== null) given[k] = v;
-    opts = Object.assign({ inW: 1280, inH: 720, outW: 1920, outH: 1080, exposure: 0.55, fovDeg: 30, aperture: 12 }, given);
+    opts = Object.assign({ inW: 1280, inH: 720, outW: 1920, outH: 1080, exposure: 0.55, fovDeg: 30, aperture: 12, cam: 'orbita', camSide: 1 }, given);
     canvas.width = opts.outW; canvas.height = opts.outH;
     const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true, alpha: false });
     if (!gl) throw new Error('WebGL2 non disponibile');
@@ -644,7 +676,7 @@ void main(){
     let lastCam = null;
     function drawScene(t, pix) {
       const P = pose(t);
-      const cam = camera(t, opts.outW / opts.outH);
+      const cam = opts.cam === 'fissa' ? cameraFissa(opts.outW / opts.outH, opts.camSide) : camera(t, opts.outW / opts.outH);
       lastCam = cam;
       let c = [0, 0, 0];
       for (let i = 0; i < NS; i++) {
@@ -706,5 +738,5 @@ void main(){
     return { gl, render, readRGB, finish, setInternal: alloc, opts };
   }
 
-  global.ClonorchisOrbita = { create, pose, camera, BODY, NS, DUR, profW };
+  global.ClonorchisOrbita = { create, pose, camera, cameraFissa, BODY, NS, DUR, profW };
 })(typeof window !== 'undefined' ? window : globalThis);

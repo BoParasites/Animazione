@@ -83,6 +83,8 @@ async function parallel() {
   if (args.debugcam) url += '&debugcam=' + encodeURIComponent(args.debugcam);
   if (args.expo) url += '&expo=' + args.expo;
   if (args.aper) url += '&aper=' + args.aper;
+  if (args.cam) url += '&cam=' + args.cam;
+  if (args.lato) url += '&lato=' + args.lato;
   await page.goto(url);
   await page.waitForFunction(() => window.ready === true, null, { timeout: 120000 });
 

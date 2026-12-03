@@ -38,6 +38,8 @@
     outW: Math.round(outW), outH: Math.round(outH), inW: Math.round(inW), inH: Math.round(inH),
     exposure: params.get('expo') ? +params.get('expo') : undefined,
     aperture: params.get('aper') ? +params.get('aper') : undefined,
+    cam: params.get('cam') || undefined,
+    camSide: params.get('lato') ? +params.get('lato') : undefined,
   });
   window.R = R;
   window.renderFrame = (t, sub, shutter) => { R.render(t, sub, shutter); R.finish(); return true; };
