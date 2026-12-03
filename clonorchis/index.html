@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Clonorchis sinensis – colangioscopia simulata</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #bbb; font: 13px/1.4 system-ui, sans-serif; }
+  #wrap { display: flex; align-items: center; justify-content: center; height: 100%; }
+  canvas { height: min(100vh, 100vw); width: min(100vh, 100vw); display: block; }
+  #ui { position: fixed; left: 10px; bottom: 10px; display: flex; gap: 10px; align-items: center; opacity: .75; }
+  #ui:hover { opacity: 1; }
+  button, select { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 3px 8px; }
+  input[type=range] { width: 260px; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+<div id="ui">
+  <button id="play">pausa</button>
+  <input id="time" type="range" min="0" max="20" step="0.01" value="0">
+  <span id="tl">0.0 s</span>
+  <label>qualità <select id="q">
+    <option value="360">bassa</option>
+    <option value="540" selected>media</option>
+    <option value="720">alta</option>
+  </select></label>
+</div>
+<script src="scene.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  const auto = params.has('auto');
+  const canvas = document.getElementById('c');
+  const R = Clonorchis.create(canvas, {
+    internal: +(params.get('internal') || (auto ? 720 : 540)),
+    out: +(params.get('out') || 1080),
+    debugCam: params.get('debugcam') ? JSON.parse(params.get('debugcam')) : null,
+    exposure: params.get('expo') ? +params.get('expo') : undefined,
+  });
+  window.R = R;
+  window.renderFrame = (t, sub, shutter) => { R.render(t, sub, shutter); R.finish(); return true; };
+  window.frameB64 = () => {
+    const a = R.readRGB();
+    let s = '';
+    const CH = 0x8000;
+    for (let i = 0; i < a.length; i += CH) s += String.fromCharCode.apply(null, a.subarray(i, i + CH));
+    return btoa(s);
+  };
+  window.ready = true;
+  if (!auto) {
+    const DUR = 20;
+    let playing = true, t0 = performance.now(), t = 0;
+    const tl = document.getElementById('tl'), slider = document.getElementById('time');
+    document.getElementById('play').onclick = (e) => {
+      playing = !playing; e.target.textContent = playing ? 'pausa' : 'avvia';
+      t0 = performance.now() - t * 1000;
+    };
+    slider.oninput = () => { t = +slider.value; t0 = performance.now() - t * 1000; };
+    document.getElementById('q').onchange = (e) => R.setInternal(+e.target.value);
+    document.getElementById('q').value = String(R.opts.internal);
+    (function loop() {
+      if (playing) { t = ((performance.now() - t0) / 1000) % DUR; slider.value = t; }
+      tl.textContent = t.toFixed(1) + ' s';
+      R.render(t, 1);
+      requestAnimationFrame(loop);
+    })();
+  }
+</script>
+</body>
+</html>
