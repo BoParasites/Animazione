@@ -33,28 +33,42 @@ DUR = 20.0
 D = math.pi / 180
 
 # --- programma (tempo s, valore); tra le chiavi spline di Hermite, ferma sugli estremi ---
+# I tempi della contrazione sono quelli della parte anteriore: la parte posteriore segue in ritardo
+# (vedi tempo_locale), come nel filmato, dove il corpo trascinato finisce di avanzare per ultimo.
 # accorciamento del corpo dietro l'avantcorpo (1 = riposo, 0,75 = contratto come nel filmato)
-K_EB = [(0, 0.8), (1.0, 0.8), (4.2, 1.0), (4.7, 1.0), (8.9, 0.75), (9.4, 0.75), (12.6, 1.0),
-        (14.9, 1.0), (19.1, 0.75), (19.6, 0.75), (20.0, 0.78)]
+K_EB = [(0, 0.8), (0.8, 0.8), (3.8, 1.0), (4.3, 1.0), (8.5, 0.75), (10.2, 0.75), (13.2, 1.0),
+        (14.7, 1.0), (18.9, 0.75), (20.0, 0.75)]
+CONTR = [(4.3, 8.5), (14.7, 18.9)]   # finestre di contrazione (testa attaccata)
+LAG, STRASC = 0.35, 0.8              # ritardo e rallentamento della coda rispetto alla parte anteriore (s)
 # presa: 0 = parte posteriore, 1 = ventosa orale
-K_G = [(0, 0), (4.2, 0), (4.7, 1), (8.9, 1), (9.4, 0), (14.4, 0), (14.9, 1), (19.1, 1), (19.6, 0), (20, 0)]
+K_G = [(0, 0), (3.8, 0), (4.3, 1), (9.7, 1), (10.2, 0), (14.2, 0), (14.7, 1), (20, 1)]
 # allungamento dell'avantcorpo
-K_EF = [(0, 1.0), (1.0, 1.0), (4.2, 1.15), (4.7, 1.15), (8.9, 1.0), (9.4, 1.0), (12.6, 1.15),
-        (14.4, 1.1), (14.9, 1.1), (19.1, 0.98), (20, 1.02)]
+K_EF = [(0, 1.0), (0.8, 1.0), (3.8, 1.1), (4.3, 1.1), (8.5, 1.0), (10.2, 1.0), (13.2, 1.1),
+        (14.2, 1.06), (14.7, 1.06), (18.9, 0.98), (20, 0.98)]
 # piega del collo (gradi) e direzione del corpo (gradi): durante la contrazione il corpo si riallinea
-K_YAW = [(0, 0), (1.0, 0), (4.2, 8), (4.7, 8), (8.9, 0), (9.4, 0), (12.6, -7), (14.9, -7),
-         (19.1, 0), (20, 0)]
-K_TH0 = [(0, 0), (4.7, 0), (8.9, 8), (14.9, 8), (19.1, 1), (20, 1)]
-# ondeggiamento laterale del corpo durante la contrazione (rad)
-K_SWAY = [(0, 0), (4.7, 0), (6.8, 0.08), (8.9, 0), (14.9, 0), (17.0, -0.07), (19.1, 0), (20, 0)]
+K_YAW = [(0, 0), (0.8, 0), (3.8, 8), (4.3, 8), (8.5, 0), (10.2, 0), (13.2, -7), (14.7, -7),
+         (18.9, 0), (20, 0)]
+K_TH0 = [(0, 0), (4.3, 0), (8.5, 8), (14.7, 8), (18.9, 1), (20, 1)]
+# ondeggiamento laterale del corpo trascinato (rad)
+K_SWAY = [(0, 0), (4.3, 0), (6.6, 0.09), (9.4, 0), (14.7, 0), (17.0, -0.08), (19.8, 0), (20, 0)]
 # sollevamento dell'avantcorpo e cenno della punta (gradi), solo quando la testa è libera
-K_LIFT = [(0, 0), (1.0, 0), (2.6, 8), (3.8, 6), (4.3, 0), (9.4, 0), (11.0, 9), (12.2, 5),
-          (12.8, 1), (13.5, 4), (14.3, 0), (20, 0)]
-K_NOD = [(0, 0), (1.0, 0), (2.8, -6), (4.3, 0), (9.4, 0), (11.2, -8), (12.8, 0), (13.6, -4),
-         (14.3, 0), (20, 0)]
+K_LIFT = [(0, 0), (0.8, 0), (2.4, 8), (3.4, 6), (3.9, 0), (10.2, 0), (11.8, 9), (12.9, 5),
+          (13.4, 1), (13.8, 4), (14.2, 0), (20, 0)]
+K_NOD = [(0, 0), (0.8, 0), (2.6, -6), (3.9, 0), (10.2, 0), (12.0, -8), (13.4, 0), (13.8, -4),
+         (14.2, 0), (20, 0)]
 # ampiezza del sondaggio laterale della punta (gradi)
-K_PROBE = [(0, 1), (1.0, 2), (2.5, 5), (4.0, 3), (4.4, 0), (9.4, 0), (10.5, 5), (12.2, 4),
-           (13.4, 3), (14.3, 0), (19.6, 0), (20, 2)]
+K_PROBE = [(0, 1), (0.8, 2), (2.2, 5), (3.5, 3), (3.9, 0), (10.2, 0), (11.2, 5), (12.8, 4),
+           (13.6, 3), (14.1, 0), (20, 0)]
+
+
+def tempo_locale(u, t):
+    """durante la contrazione la parte posteriore parte un po' dopo e finisce più tardi (trascinata)"""
+    x = clamp((u - 0.15) / 0.8, 0.0, 1.0)
+    lag, stra = LAG * x, STRASC * x
+    for cs, ce in CONTR:
+        if cs <= t <= ce + lag + stra:
+            return cs + max(t - cs - lag, 0.0) * (ce - cs) / (ce - cs + stra)
+    return t
 
 
 def curve(keys, t):
@@ -108,23 +122,27 @@ def bump(u, c, w):
 
 
 def body_frame(t):
-    """forma del corpo nel riferimento dell'acetabolo (origine all'acetabolo, direzione th0)"""
+    """forma del corpo con origine nell'acetabolo"""
     s = state(t)
     uc = [(i + 0.5) / NB for i in range(NB)]
     dsr = L0 / NB
-    st, kap, pit, rol = [], [], [], []
+    st, kap, pit, rol, hd = [], [], [], [], []
     for u in uc:
         fwd = smooth(U_VS + 0.05, U_VS - 0.03, u)            # 1 nell'avantcorpo
         wb = smooth(0.1, 0.2, u) * smooth(1.0, 0.8, u)      # parte che si contrae (come nel filmato)
         wf = smooth(0.22, 0.12, u)
-        x = 1.0 + (s['Eb'] - 1.0) * wb + (s['Ef'] - 1.0) * wf
+        tl = tempo_locale(u, t)
+        x = 1.0 + (curve(K_EB, tl) - 1.0) * wb + (s['Ef'] - 1.0) * wf
         x += (1 - fwd) * 0.012 * math.sin(2 * math.pi * (0.8 * u - t / 6.5))   # respiro appena percettibile
         st.append(x)
         k = s['yaw'] * fwd * bump(u, 0.15, 0.07) / (0.07 * math.sqrt(math.pi) * L0 * 0.84)
         k += s['probe'] * bump(u, 0.05, 0.045) / (0.045 * math.sqrt(math.pi) * L0 * 0.75)
         # ondeggiamento laterale del corpo che si contrae: una S lungo il corpo posteriore
         k += s['sway'] * (1 - fwd) * math.sin(2 * math.pi * (u - U_VS) / (1 - U_VS)) * 2.2 / L0
+        # corpo mai perfettamente dritto: una leggera curvatura che cambia lentamente
+        k += (1 - fwd) * (0.012 + 0.01 * math.sin(2 * math.pi * t / 11.0)) * math.sin(math.pi * u) / L0 * 6
         kap.append(k)
+        hd.append(curve(K_TH0, tl) * D)
         p = s['lift'] * smooth(U_VS + 0.06, U_VS - 0.06, u) + s['nod'] * smooth(0.12, 0.02, u)
         pit.append(p)
         rol.append(0.03 * math.sin(2 * math.pi * t / 7.3) * fwd)
@@ -135,23 +153,21 @@ def body_frame(t):
     def tdir(th, ph):
         return (math.cos(ph) * math.cos(th), math.cos(ph) * math.sin(th), math.sin(ph))
 
-    th = 0.0
+    th = s['th0']
     for i in range(JA - 1, -1, -1):                     # verso la testa
         ds = dsr * st[i]
         th += kap[i] * dsr
         d = tdir(th, pit[i])
         Tn[i] = d
         P[i] = tuple(P[i + 1][c] + d[c] * ds for c in range(3))
-    th = 0.0
-    for i in range(JA, NB):                             # verso la coda
+    acc = 0.0
+    for i in range(JA, NB):                             # verso la coda: si riallinea in ritardo
         ds = dsr * st[i]
-        th -= kap[i] * dsr
-        d = tdir(th, pit[i])
+        acc -= kap[i] * dsr
+        d = tdir(hd[i] + acc, pit[i])
         Tn[i] = d
         P[i + 1] = tuple(P[i][c] - d[c] * ds for c in range(3))
-    c0, s0 = math.cos(s['th0']), math.sin(s['th0'])
-    rotz = lambda v: (c0 * v[0] - s0 * v[1], s0 * v[0] + c0 * v[1], v[2])
-    return [rotz(p) for p in P], [rotz(d) for d in Tn], st, rol, s
+    return P, Tn, st, rol, s
 
 
 def node_at(P, u):

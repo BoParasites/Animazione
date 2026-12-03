@@ -290,7 +290,7 @@ cd.sensor_width = 36
 cd.clip_start, cd.clip_end = 1.0, 2000.0
 cam = bpy.data.objects.new('camera', cd)
 # direzione fissa; centro e distanza scelti perché il verme resti nel quadro per tutta la clip
-el, az, FILL = math.radians(46), math.radians(18), 0.86
+el, az, FILL = math.radians(70), math.radians(12), 0.86
 back = Vector((math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)))
 fw = -back
 rt = fw.cross(Vector((0, 0, 1))).normalized()
