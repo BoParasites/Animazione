@@ -104,7 +104,11 @@ def state(t):
     free = 1.0 - g                                    # la testa è libera solo se non fa presa
     jit = lambda a, *ps: a * sum(math.sin(2 * math.pi * t / p + k) for k, p in enumerate(ps)) / len(ps)
     probe_amp = curve(K_PROBE, t) * free
+    # attività: quanto il corpo si sta accorciando o allungando in questo momento (0-1)
+    att = clamp(abs(curve(K_EB, t + 0.25) - curve(K_EB, t - 0.25)) / 0.05
+                + abs(curve(K_EF, t + 0.25) - curve(K_EF, t - 0.25)) / 0.03, 0.0, 1.0)
     return {
+        'attivita': att,
         'g': g,
         'Eb': curve(K_EB, t),
         'Ef': curve(K_EF, t) + jit(0.01, 2.9, 4.1) * free,
@@ -134,6 +138,10 @@ def body_frame(t):
         tl = tempo_locale(u, t)
         x = 1.0 + (curve(K_EB, tl) - 1.0) * wb + (s['Ef'] - 1.0) * wf
         x += (1 - fwd) * 0.012 * math.sin(2 * math.pi * (0.8 * u - t / 6.5))   # respiro appena percettibile
+        # il tessuto non si accorcia in modo uniforme: bande di contrazione irregolari che scorrono
+        x *= 1 + (0.018 + 0.02 * s['attivita']) * (
+            0.6 * math.sin(2 * math.pi * (u / 0.29 - t / 3.7) + 0.8 * math.sin(2 * math.pi * t / 9.1))
+            + 0.4 * math.sin(2 * math.pi * (u / 0.17 + t / 5.3) + 1.3))
         st.append(x)
         k = s['yaw'] * fwd * bump(u, 0.15, 0.07) / (0.07 * math.sqrt(math.pi) * L0 * 0.84)
         k += s['probe'] * bump(u, 0.05, 0.045) / (0.045 * math.sqrt(math.pi) * L0 * 0.75)

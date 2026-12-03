@@ -2,13 +2,23 @@
 
 - `forma.py`: profilo a riposo (larghezza e spessore lungo il corpo, in mm).
 - `texture_organi.py`: disegna la mappa degli organi interni (`tex/`), dalle posizioni del preparato colorato.
-- `moto.py`: locomozione ricalcata sui filmati di Fasciola hepatica adulta forniti come riferimento. Nella prima scena di "Movimento fasciola 2" (camera ferma) la parte anteriore resta attaccata e il corpo dietro di essa si contrae verso la testa: ogni punto avanza in proporzione alla distanza dalla testa (accorciamento del 25-29%), in circa 4 s, lento-veloce-lento. Il modello riproduce questa contrazione: contrazione del 25% in 4,2 s, con la testa ferma. Come nel filmato, la parte posteriore viene trascinata in ritardo: parte un po' dopo, finisce di avanzare per ultima (circa 0,5 s dopo) e si riallinea dietro al collo con un leggero arco. La fase che i filmati non mostrano l'ho dedotta dalla letteratura: la parte posteriore tiene, il corpo si riallunga e la testa avanza sondando. Ci sono due passi completi e una pausa, e il verme avanza di circa 6 mm in 20 s.
+- `moto.py`: locomozione ricalcata sui filmati di Fasciola hepatica adulta forniti come riferimento. Nella prima scena di "Movimento fasciola 2" (camera ferma) la parte anteriore resta attaccata e il corpo dietro di essa si contrae verso la testa: ogni punto avanza in proporzione alla distanza dalla testa (accorciamento del 25-29%), in circa 4 s, lento-veloce-lento. Il modello riproduce questa contrazione: contrazione del 25% in 4,2 s, con la testa ferma. Come nel filmato, la parte posteriore viene trascinata in ritardo: parte un po' dopo, finisce di avanzare per ultima (circa 0,5 s dopo) e si riallinea dietro al collo con un leggero arco. La fase che i filmati non mostrano l'ho dedotta dalla letteratura: la parte posteriore tiene, il corpo si riallunga e la testa avanza sondando. Ci sono due passi completi e una pausa, e il verme avanza di circa 5-6 mm in 20 s.
   Durata dell'allungamento, pausa e gesti di sondaggio sono stime; le velocità presumono che il filmato sia a velocità reale.
-- `build_scene.py`: crea `clonorchis.blend` (mesh, materiale con subsurface, armatura con un keyframe per fotogramma, festoni, luci, camera fissa dall'alto, a 70°, come nei filmati di riferimento).
+- `scena.py`: parti comuni alle due versioni (mesh lenticolare, armatura e shape key animate da `moto.py`, camere, luci, impostazioni di render).
+- `build_scene.py`: versione 3D, crea `clonorchis.blend` (materiale opaco con subsurface, armatura con un keyframe per fotogramma, festoni, camera fissa a 70°). Con `foto/` presente usa il contorno del verme fotografato e la disposizione vera degli organi (`--organi foto`, predefinito); altrimenti la mappa disegnata di `texture_organi.py` (`--organi disegnati`).
+- `build_foto.py`: versione foto, crea `clonorchis_foto.blend`: la foto vera del verme, ritagliata, applicata alla stessa mesh e animata con lo stesso movimento, ripresa esattamente dall'alto.
+- `foto_profilo.py`: ritaglia il verme dalla foto (vista dall'alto, sfondo uniforme), lo raddrizza e scrive in `foto/` la texture, la maschera e il profilo (contorno e linea mediana).
+- `foto_forma.py`: forma del corpo in mm ricavata da `foto/profilo.json`, con le estremità arrotondate (nella foto la punta anteriore è a V).
+- `texture_viva.py`: dalla foto del preparato colorato ricava le mappe della versione 3D (`foto/viva_*.png`), ricolorate come i vermi vivi del video di colangioscopia di riferimento. Il grigio del corpo, il bruno-dorato della massa interna e il grigio-azzurro del margine sono misurati sui fotogrammi del video, rispetto alla parete del dotto presa come bianco. La ripartizione del bruno fra utero e vitellogeni e il tono di testicoli e ovario sono scelte mie, perché il video non li distingue.
 - `render.py`: rendering Cycles da riga di comando.
 
-Rigenerare: `python texture_organi.py && python build_scene.py` (serve `bpy` 5.3, Python 3.13).
-Aprire `clonorchis.blend` in Blender 5.3 o successivo: l'animazione è già nei keyframe, non servono script.
+Rigenerare:
+- versione 3D senza foto: `python texture_organi.py && python build_scene.py --organi disegnati`;
+- con la foto: `python foto_profilo.py FOTO.jpg --testa destra --soglia 50`, poi `python texture_viva.py && python build_scene.py` (3D) e `python build_foto.py` (foto).
+
+Serve `bpy` 5.3 (Python 3.13); `foto_profilo.py` e `texture_viva.py` usano anche `opencv-python` e `numpy`.
+La foto del preparato e i file derivati (`foto/`) non sono nel repository, perché non so di chi siano i diritti della foto. I due `.blend` caricano le immagini da `foto/`, quindi senza quella cartella vanno rigenerati.
+Aprire i `.blend` in Blender 5.3 o successivo: l'animazione è già nei keyframe, non servono script.
 Unità: 1 = 1 mm.
 
 Riferimenti in letteratura (coerenti con i filmati):
