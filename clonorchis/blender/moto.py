@@ -29,7 +29,11 @@ U_VS = 0.2                     # acetabolo: origine del riferimento del corpo
 JA = round(U_VS * NB)
 U_OS = 0.03                    # presa anteriore (ventosa orale)
 U_RA = 0.88                    # presa posteriore (corpo posteriore appoggiato)
-DUR = 20.0
+DUR_PROG = 20.0               # durata del programma qui sotto (s)
+# velocità di riproduzione: 1,25 = il programma scorre il 25% più veloce delle misure (contrazione
+# di circa 3,4 s invece dei 4 s misurati), su richiesta: a velocità misurata sembrava lento
+VEL = 1.25
+DUR = DUR_PROG / VEL          # durata della clip (s)
 D = math.pi / 180
 
 # --- programma (tempo s, valore); tra le chiavi spline di Hermite, ferma sugli estremi ---
@@ -202,7 +206,7 @@ def _offset_table():
     X = [0.0, 0.0]
     tab = [tuple(X)]
     Pa, sa = body_frame(0.0)[0], state(0.0)
-    for k in range(int(math.ceil((DUR + 1.0) / _DT))):
+    for k in range(int(math.ceil((DUR_PROG + 1.0) / _DT))):
         tb = (k + 1) * _DT
         Pb, sb = body_frame(tb)[0], state(tb)
         g = 0.5 * (sa['g'] + sb['g'])
@@ -223,7 +227,8 @@ def offset(t):
 
 
 def body(t):
-    """posa del corpo: per ogni osso (0 = punta anteriore) testa, assi e scale"""
+    """posa del corpo al tempo t della clip: per ogni osso (0 = punta anteriore) testa, assi e scale"""
+    t = t * VEL                                        # tempo del programma
     P, Tn, st, rol, s = body_frame(t)
     o = offset(t)
     P = [(p[0] + o[0], p[1] + o[1], p[2]) for p in P]

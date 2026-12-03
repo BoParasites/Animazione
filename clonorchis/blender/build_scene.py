@@ -106,15 +106,15 @@ body.data.materials.append(mat)
 
 # ------------------------------------------------------------------ mondo, camera, luci, render
 scena.mondo_nero(sc)
-cam, CEN = scena.camera_prospettica(sc, frame_pts, el_deg=70, az_deg=12)
+cam, CEN = scena.camera_prospettica(sc, frame_pts, el_deg=70, az_deg=12, fill=0.92)
 # luce principale quasi dalla direzione della camera, come la luce dell'endoscopio nel video di
 # riferimento (il verme appare opaco e grigio, non luminoso); un po' di luce radente da più lati per
 # staccare i margini sottili dal fondo nero e poca luce trasmessa da sotto, invisibile alla camera
-scena.area(sc, CEN, 'luce_camera', (-5, -15, 36), 2600, 18, (1.0, 0.98, 0.96))
-for k, (az, pw) in enumerate([(30, 900), (130, 600), (215, 800), (310, 500)]):
+scena.area(sc, CEN, 'luce_camera', (-5, -15, 36), 1600, 18, (1.0, 0.98, 0.96))
+for k, (az, pw) in enumerate([(30, 720), (130, 480), (215, 640), (310, 400)]):
     a = math.radians(az)
     scena.area(sc, CEN, f'luce_radente_{k}', (30 * math.cos(a), 30 * math.sin(a), 9), pw, 14, (1.0, 0.97, 0.93))
-sotto = scena.area(sc, CEN, 'luce_trasmessa', (0, 0, -16), 1200, 34, (1.0, 0.97, 0.92))
+sotto = scena.area(sc, CEN, 'luce_trasmessa', (0, 0, -16), 1600, 34, (1.0, 0.97, 0.92))   # margini appena traslucidi
 sotto.visible_camera = False
 scena.impostazioni_render(sc, exposure=0.0)
 scena.salva(OUT)

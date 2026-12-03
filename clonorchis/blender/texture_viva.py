@@ -13,10 +13,13 @@ presa come bianco); la ripartizione del bruno fra utero e vitellogeni e il tono 
 sono una mia scelta, il video non li distingue.
 """
 import os, json
+import sys
 import numpy as np
 import cv2
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from forma import L0
 D = os.path.join(HERE, 'foto')
 t = cv2.imread(os.path.join(D, 'texture.png'), cv2.IMREAD_UNCHANGED).astype(np.float32) / 255
 bgr, alpha = t[..., :3], t[..., 3]
@@ -66,7 +69,7 @@ utero = np.array([0.30, 0.40, 0.53])             # bruno-dorato (uova)
 ovario = np.array([0.46, 0.46, 0.49])            # grigio
 testicoli = np.array([0.63, 0.61, 0.62])         # grigio chiaro (scelta mia)
 vitello = np.array([0.31, 0.42, 0.52])           # bruno-dorato chiaro, granuloso
-ventose = np.array([0.64, 0.59, 0.60])           # come il lobo chiaro del video (0.62, 0.60, 0.65 RGB)
+ventose = np.array([0.60, 0.58, 0.59])           # come il lobo chiaro del video (0.62, 0.60, 0.65 RGB)
 
 w_ut = (org_soft * z_utero)[..., None]
 w_ov = (org_soft * z_ovario)[..., None]
@@ -77,11 +80,20 @@ col = col * (1 - 0.8 * w_ut) + utero * 0.8 * w_ut
 col = col * (1 - 0.6 * w_ov) + ovario * 0.6 * w_ov
 col = col * (1 - 0.45 * w_te) + testicoli * 0.45 * w_te
 col = col * (1 - 0.55 * w_vi) + vitello * 0.55 * w_vi
-# ventose orale e ventrale: zone poco più dense e rosate
-os_ = np.exp(-(((U - 0.02) / 0.02) ** 2 + (C / 0.45) ** 2))
-vs_ = np.exp(-(((U - 0.2) / 0.018) ** 2 + (C / 0.25) ** 2))
-w_s = np.clip(os_ + vs_, 0, 1)[..., None]
-col = col * (1 - 0.35 * w_s) + ventose * 0.35 * w_s
+# ventose: muscolose, viste dal dorso attraverso il corpo come dischi un po' più chiari e rilevati.
+# Orale: centro e diametro (circa 0,55 mm) presi dal preparato, dove è ben visibile a u = 0,05.
+# Ventrale: nel preparato non si distingue; la metto a un quinto della lunghezza, come nelle
+# descrizioni della specie, più piccola dell'orale (diametro 0,4 mm, stima).
+PXMM = Lpx / L0
+w_s = np.zeros_like(U); bordo_s = np.zeros_like(U)
+for u0, R_mm in ((0.05, 0.27), (0.2, 0.2)):
+    cx, cy, R = xh - u0 * Lpx, float(np.interp(u0, pu, pm)), R_mm * PXMM
+    r = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+    w_s = np.maximum(w_s, sm(1.2 * R, 0.4 * R, r))
+    bordo_s = np.maximum(bordo_s, np.exp(-((r - 0.85 * R) / (0.2 * R)) ** 2))
+w_s = w_s[..., None]
+col = col * (1 - 0.3 * w_s) + ventose * 0.3 * w_s
+col = np.clip(col * (1 + 0.04 * bordo_s[..., None]), 0, 1)
 col = np.clip(col * (1 - 0.18 * det[..., None] * np.clip(w_ut + 0.4 * w_te + w_vi, 0, 1)), 0, 1)
 # variazioni lente di tono, come nel tessuto vero
 rng = np.random.default_rng(3)
@@ -94,11 +106,11 @@ edge = sm(0.75, 1.0, np.abs(C))[..., None]
 col = col * (1 - 0.45 * edge) + np.array([0.54, 0.47, 0.43]) * 0.45 * edge
 
 dens = np.clip(0.15 + 0.85 * np.maximum.reduce([0.8 * org_soft * z_utero, 0.5 * org * z_vit, 0.2 * org_soft * z_test,
-                                                0.4 * org_soft * z_ovario, 0.5 * w_s[..., 0]]), 0, 1)
+                                                0.4 * org_soft * z_ovario, 0.15 * w_s[..., 0]]), 0, 1)
 # grana del tegumento (fine) + rilievo degli organi
 g = cv2.GaussianBlur(rng.normal(0, 1, (H, Wd)).astype(np.float32), (0, 0), 1.5)
 g = g / (np.abs(g).max() + 1e-6)
-ril = np.clip(0.5 + 0.35 * org_soft - 0.15 * edge[..., 0] + 0.08 * g, 0, 1)
+ril = np.clip(0.5 + 0.35 * org_soft - 0.15 * edge[..., 0] + 0.08 * g + 0.12 * w_s[..., 0] + 0.08 * bordo_s, 0, 1)
 
 cv2.imwrite(os.path.join(D, 'viva_colore.png'), (col * 255).astype(np.uint8))
 cv2.imwrite(os.path.join(D, 'viva_densita.png'), (dens * 255).astype(np.uint8))

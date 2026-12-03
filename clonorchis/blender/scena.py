@@ -15,8 +15,8 @@ sys.path.insert(0, HERE)
 from forma import L0, smooth
 import moto
 
-FPS, DUR = 30, 20.0
-NFR = int(FPS * DUR)
+FPS, DUR = 30, moto.DUR
+NFR = int(round(FPS * DUR))
 
 
 def argomenti():
@@ -200,9 +200,10 @@ def scheletro_e_moto(sc, body, verts, vu, vc, semilarg):
         # ondulazioni del contorno: onde che scorrono con velocità e ampiezza irregolari, più vive
         # quando il corpo si contrae o si allunga
         att = 0.45 + 0.55 * s.get('attivita', 0.5)
+        tp = t * moto.VEL                              # stesso tempo del programma del movimento
         for n, (side, lam, pair) in enumerate(lato):
-            A = att * (0.55 + 0.45 * _rumore(t, n, (5.3, 8.9, 13.7)))
-            ph = 2 * math.pi * t / (6.0 + 1.3 * n) * (1 if n % 2 else -1) + 1.4 * _rumore(t, n + 7, (7.1, 11.3))
+            A = att * (0.55 + 0.45 * _rumore(tp, n, (5.3, 8.9, 13.7)))
+            ph = 2 * math.pi * tp / (6.0 + 1.3 * n) * (1 if n % 2 else -1) + 1.4 * _rumore(tp, n + 7, (7.1, 11.3))
             kv[pair[0]].append(A * math.cos(ph))
             kv[pair[1]].append(A * math.sin(ph))
         if f % 100 == 0:

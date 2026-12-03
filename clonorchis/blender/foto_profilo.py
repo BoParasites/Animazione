@@ -26,6 +26,8 @@ ap.add_argument('--soglia', type=float, default=20.0)
 ap.add_argument('--scala', type=float, default=4.0, help='ingrandimento della texture')
 ap.add_argument('--arrotonda', type=float, default=0.02,
                 help='raggio (frazione della lunghezza) con cui si arrotondano le punte del contorno')
+ap.add_argument('--liscia', type=float, default=5.0,
+                help='levigatura del contorno (sigma in campioni, %d campioni sulla lunghezza)' % NP)
 a = ap.parse_args()
 os.makedirs(OUT, exist_ok=True)
 
@@ -120,9 +122,13 @@ for i in range(NP):
 yc = np.array([p[1] if p[1] is not None else np.nan for p in prof]); hw = np.array([p[2] for p in prof])
 idx = np.arange(NP)
 yc = np.interp(idx, idx[~np.isnan(yc)], yc[~np.isnan(yc)])
-k5 = np.ones(7) / 7
-yc_s = np.convolve(np.pad(yc, 3, mode='edge'), k5, mode='valid')
-hw_s = np.convolve(np.pad(hw, 3, mode='edge'), k5, mode='valid')
+# levigatura gaussiana: toglie le piccole irregolarità del bordo del preparato (pieghe, schiacciamento),
+# che animate sembrano bozzi; il contorno resta quello del verme
+sg = max(a.liscia, 0.5)
+kk = np.exp(-0.5 * (np.arange(-int(3 * sg), int(3 * sg) + 1) / sg) ** 2); kk /= kk.sum()
+pw = len(kk) // 2
+yc_s = np.convolve(np.pad(yc, pw, mode='edge'), kk, mode='valid')
+hw_s = np.convolve(np.pad(hw, pw, mode='edge'), kk, mode='valid')
 info = {
     'foto': os.path.basename(a.foto),
     'larghezza_px': int(Wd), 'altezza_px': int(H),
