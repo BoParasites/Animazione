@@ -1,16 +1,23 @@
-"""Movimento di Clonorchis sinensis ricalcato sui filmati di Fasciola hepatica adulta forniti come riferimento.
+"""Locomozione di Clonorchis sinensis ricalcata sui filmati di Fasciola hepatica adulta forniti come riferimento.
 
-Cosa si vede e si misura nei filmati (presumendo che siano a velocità reale):
-- il verme resta ancorato e non avanza: il corpo è quasi fermo (area che varia di pochi punti
-  percentuali in 6 s, punta che si sposta dell'1% della lunghezza nelle riprese intere);
-- si muove la parte anteriore (il cono cefalico in Fasciola; in Clonorchis l'avantcorpo davanti
-  all'acetabolo): si piega lentamente di lato (circa 15-30 gradi, 5-10 gradi al secondo), si allunga
-  e si accorcia di circa un quarto, a tratti si solleva dal piano e sonda, poi si riabbassa;
-- fasi di attività alternate a fasi quasi immobili;
-- le spalle e i margini si gonfiano e si increspano lentamente.
-Questo concorda con la letteratura (attività a raffiche alternate a quiete: Holmes e Fairweather 1983;
-avantcorpo più mobile del resto: Krupenko e Dobrovolskij 2018).
-La sequenza dei movimenti e le ampiezze sono scelte da me entro i valori misurati.
+Misure fatte sul filmato "Movimento fasciola 2", prima scena (0-9 s, camera ferma: le particelle dello
+sfondo restano immobili), presumendo che sia a velocità reale:
+- la parte anteriore resta attaccata (si sposta di pochi pixel);
+- il corpo dietro di essa si contrae verso la testa in modo quasi uniforme: ogni punto avanza in
+  proporzione alla sua distanza dalla testa, con un accorciamento del 25-29%;
+- la contrazione dura circa 4 s, lenta all'inizio, più rapida a metà, lenta alla fine;
+- durante la contrazione il corpo ondeggia appena di lato (circa 4% della lunghezza) e i margini si increspano.
+Il resto del passo non si vede nei filmati: la fase in cui il corpo si riallunga e la testa va avanti
+mentre la parte posteriore resta ferma l'ho dedotta dalla letteratura (attacco alternato delle
+ventose: Bennett 1975; raffiche di attività alternate a quiete: Holmes e Fairweather 1983).
+Le durate di questa fase, la pausa e i gesti di sondaggio sono stime.
+
+Ciclo:
+ 1. allungamento: la parte posteriore tiene; il corpo si riallunga e l'avantcorpo sonda, la testa avanza;
+ 2. la ventosa orale si attacca;
+ 3. contrazione (dal filmato): la testa tiene, il corpo si accorcia del 25% e la parte posteriore
+    viene tirata avanti; il corpo si riallinea dietro al collo;
+ 4. la parte posteriore si riappoggia e tiene.
 
 Assi Blender: Z in alto; il verme a riposo è lungo +X (testa a +X). Unità: mm, secondi.
 """
@@ -18,28 +25,36 @@ import math
 from forma import L0, W, T, prof_w, prof_t, smooth, clamp
 
 NB = 48                        # ossa lungo il corpo
-U_VS = 0.2                     # acetabolo (ventosa ventrale): punto di ancoraggio
-JA = round(U_VS * NB)          # nodo dell'acetabolo: origine del riferimento del corpo
+U_VS = 0.2                     # acetabolo: origine del riferimento del corpo
+JA = round(U_VS * NB)
+U_OS = 0.03                    # presa anteriore (ventosa orale)
+U_RA = 0.88                    # presa posteriore (corpo posteriore appoggiato)
 DUR = 20.0
 D = math.pi / 180
 
-# chiavi (tempo s, valore). Tra le chiavi: spline di Hermite con tangenti alle differenze centrali.
-# piega laterale dell'avantcorpo (gradi, + = verso sinistra guardando dalla coda)
-K_YAW = [(0, 0), (2.4, -3), (4.2, 9), (5.6, 16), (6.8, 18), (8.6, -8), (9.6, -10),
-         (11.2, -5), (12.6, 1), (14.0, 0), (15.8, -2), (17.6, -19), (18.8, -21), (20.0, -15)]
-# sollevamento dell'avantcorpo dal piano (gradi)
-K_LIFT = [(0, 0), (2.6, 0), (4.6, 5), (6.6, 7), (8.4, 1), (9.2, 2), (10.4, 24), (11.4, 30),
-          (12.2, 18), (13.2, 0), (16.2, 0), (17.6, 6), (19.0, 4), (20.0, 2)]
-# cenno della punta (gradi, - = punta verso il basso)
-K_NOD = [(0, 0), (4.0, 0), (5.6, -6), (7.0, 2), (9.4, 0), (10.8, -14), (11.6, -22),
-         (12.4, -10), (13.2, 0), (17.0, 0), (18.4, -8), (20.0, -4)]
-# allungamento dell'avantcorpo (1 = riposo)
-K_EXT = [(0, 1.0), (2.4, 1.0), (4.4, 1.12), (6.4, 1.2), (8.6, 0.97), (9.4, 0.96), (10.8, 1.26),
-         (11.6, 1.3), (12.6, 1.05), (13.4, 0.86), (14.6, 0.88), (16.2, 0.98), (18.2, 1.22),
-         (20.0, 1.15)]
+# --- programma (tempo s, valore); tra le chiavi spline di Hermite, ferma sugli estremi ---
+# accorciamento del corpo dietro l'avantcorpo (1 = riposo, 0,75 = contratto come nel filmato)
+K_EB = [(0, 0.8), (1.0, 0.8), (4.2, 1.0), (4.7, 1.0), (8.9, 0.75), (9.4, 0.75), (12.6, 1.0),
+        (14.9, 1.0), (19.1, 0.75), (19.6, 0.75), (20.0, 0.78)]
+# presa: 0 = parte posteriore, 1 = ventosa orale
+K_G = [(0, 0), (4.2, 0), (4.7, 1), (8.9, 1), (9.4, 0), (14.4, 0), (14.9, 1), (19.1, 1), (19.6, 0), (20, 0)]
+# allungamento dell'avantcorpo
+K_EF = [(0, 1.0), (1.0, 1.0), (4.2, 1.15), (4.7, 1.15), (8.9, 1.0), (9.4, 1.0), (12.6, 1.15),
+        (14.4, 1.1), (14.9, 1.1), (19.1, 0.98), (20, 1.02)]
+# piega del collo (gradi) e direzione del corpo (gradi): durante la contrazione il corpo si riallinea
+K_YAW = [(0, 0), (1.0, 0), (4.2, 8), (4.7, 8), (8.9, 0), (9.4, 0), (12.6, -7), (14.9, -7),
+         (19.1, 0), (20, 0)]
+K_TH0 = [(0, 0), (4.7, 0), (8.9, 8), (14.9, 8), (19.1, 1), (20, 1)]
+# ondeggiamento laterale del corpo durante la contrazione (rad)
+K_SWAY = [(0, 0), (4.7, 0), (6.8, 0.08), (8.9, 0), (14.9, 0), (17.0, -0.07), (19.1, 0), (20, 0)]
+# sollevamento dell'avantcorpo e cenno della punta (gradi), solo quando la testa è libera
+K_LIFT = [(0, 0), (1.0, 0), (2.6, 8), (3.8, 6), (4.3, 0), (9.4, 0), (11.0, 9), (12.2, 5),
+          (12.8, 1), (13.5, 4), (14.3, 0), (20, 0)]
+K_NOD = [(0, 0), (1.0, 0), (2.8, -6), (4.3, 0), (9.4, 0), (11.2, -8), (12.8, 0), (13.6, -4),
+         (14.3, 0), (20, 0)]
 # ampiezza del sondaggio laterale della punta (gradi)
-K_PROBE = [(0, 0), (3.0, 0), (5.0, 5), (6.8, 6), (8.4, 2), (10.2, 4), (11.6, 7), (13.0, 1),
-           (16.6, 1), (18.0, 6), (20.0, 4)]
+K_PROBE = [(0, 1), (1.0, 2), (2.5, 5), (4.0, 3), (4.4, 0), (9.4, 0), (10.5, 5), (12.2, 4),
+           (13.4, 3), (14.3, 0), (19.6, 0), (20, 2)]
 
 
 def curve(keys, t):
@@ -57,8 +72,9 @@ def curve(keys, t):
         a = keys[max(j - 1, 0)]
         b = keys[min(j + 1, n - 1)]
         m = (b[1] - a[1]) / (b[0] - a[0])
-        # niente rimbalzi sulle chiavi che sono massimi o minimi locali
         if 0 < j < n - 1 and (keys[j][1] - a[1]) * (b[1] - keys[j][1]) <= 0:
+            m = 0.0                                   # ferma sugli estremi e sui tratti piani
+        if j in (0, n - 1):
             m = 0.0
         return m
 
@@ -70,14 +86,19 @@ def curve(keys, t):
 
 
 def state(t):
-    # piccole variazioni irregolari sovrapposte (somma di seni non commensurabili)
+    g = clamp(curve(K_G, t), 0.0, 1.0)
+    free = 1.0 - g                                    # la testa è libera solo se non fa presa
     jit = lambda a, *ps: a * sum(math.sin(2 * math.pi * t / p + k) for k, p in enumerate(ps)) / len(ps)
-    probe_amp = curve(K_PROBE, t)
+    probe_amp = curve(K_PROBE, t) * free
     return {
-        'yaw': (curve(K_YAW, t) + jit(1.5, 3.7, 5.3)) * D,
-        'lift': max(curve(K_LIFT, t), 0.0) * D,
-        'nod': curve(K_NOD, t) * D,
-        'E': curve(K_EXT, t) + jit(0.015, 2.9, 4.1),
+        'g': g,
+        'Eb': curve(K_EB, t),
+        'Ef': curve(K_EF, t) + jit(0.01, 2.9, 4.1) * free,
+        'yaw': (curve(K_YAW, t) + jit(1.2, 3.7, 5.3) * free) * D,
+        'th0': curve(K_TH0, t) * D,
+        'sway': curve(K_SWAY, t),
+        'lift': max(curve(K_LIFT, t), 0.0) * D * free,
+        'nod': curve(K_NOD, t) * D * free,
         'probe': probe_amp * D * math.sin(2 * math.pi * t / 1.6 + 0.6 * math.sin(2 * math.pi * t / 4.3)),
     }
 
@@ -87,27 +108,26 @@ def bump(u, c, w):
 
 
 def body_frame(t):
-    """forma del corpo con origine nell'acetabolo, che resta fermo"""
+    """forma del corpo nel riferimento dell'acetabolo (origine all'acetabolo, direzione th0)"""
     s = state(t)
     uc = [(i + 0.5) / NB for i in range(NB)]
     dsr = L0 / NB
     st, kap, pit, rol = [], [], [], []
     for u in uc:
-        fwd = smooth(U_VS + 0.05, U_VS - 0.03, u)            # 1 nell'avantcorpo, 0 dietro l'acetabolo
-        hind = 1 - fwd
-        x = 1.0 + (s['E'] - 1.0) * fwd
-        # corpo posteriore: respiro lento e appena percettibile (pochi punti percentuali)
-        x += hind * 0.02 * math.sin(2 * math.pi * (0.8 * u - t / 6.5))
+        fwd = smooth(U_VS + 0.05, U_VS - 0.03, u)            # 1 nell'avantcorpo
+        wb = smooth(0.1, 0.2, u) * smooth(1.0, 0.8, u)      # parte che si contrae (come nel filmato)
+        wf = smooth(0.22, 0.12, u)
+        x = 1.0 + (s['Eb'] - 1.0) * wb + (s['Ef'] - 1.0) * wf
+        x += (1 - fwd) * 0.012 * math.sin(2 * math.pi * (0.8 * u - t / 6.5))   # respiro appena percettibile
         st.append(x)
-        # piega laterale alla base dell'avantcorpo + sondaggio della punta
         k = s['yaw'] * fwd * bump(u, 0.15, 0.07) / (0.07 * math.sqrt(math.pi) * L0 * 0.84)
         k += s['probe'] * bump(u, 0.05, 0.045) / (0.045 * math.sqrt(math.pi) * L0 * 0.75)
-        k += 0.006 * math.sin(2 * math.pi * (1.1 * u - t / 9.0)) * hind     # corpo appena sinuoso
+        # ondeggiamento laterale del corpo che si contrae: una S lungo il corpo posteriore
+        k += s['sway'] * (1 - fwd) * math.sin(2 * math.pi * (u - U_VS) / (1 - U_VS)) * 2.2 / L0
         kap.append(k)
-        # sollevamento: l'avantcorpo si alza dalla base, la punta può fare un cenno in giù
         p = s['lift'] * smooth(U_VS + 0.06, U_VS - 0.06, u) + s['nod'] * smooth(0.12, 0.02, u)
         pit.append(p)
-        rol.append(0.04 * math.sin(2 * math.pi * t / 7.3) * fwd)
+        rol.append(0.03 * math.sin(2 * math.pi * t / 7.3) * fwd)
     P = [None] * (NB + 1)
     Tn = [None] * NB
     P[JA] = (0.0, 0.0, T * 0.95)
@@ -129,23 +149,71 @@ def body_frame(t):
         d = tdir(th, pit[i])
         Tn[i] = d
         P[i + 1] = tuple(P[i][c] - d[c] * ds for c in range(3))
-    return P, Tn, st, rol, s
+    c0, s0 = math.cos(s['th0']), math.sin(s['th0'])
+    rotz = lambda v: (c0 * v[0] - s0 * v[1], s0 * v[0] + c0 * v[1], v[2])
+    return [rotz(p) for p in P], [rotz(d) for d in Tn], st, rol, s
+
+
+def node_at(P, u):
+    f = u * NB
+    i = min(int(f), NB - 1)
+    a = f - i
+    return tuple(P[i][c] * (1 - a) + P[i + 1][c] * a for c in range(3))
+
+
+# spostamento nel piano: il punto che fa presa resta fermo (tabella deterministica)
+_DT = 1 / 240
+_tab = None
+
+
+def _grip(P, g):
+    a, b = node_at(P, U_RA), node_at(P, U_OS)
+    return [(1 - g) * a[c] + g * b[c] for c in range(2)]
+
+
+def _offset_table():
+    global _tab
+    if _tab is not None:
+        return _tab
+    X = [0.0, 0.0]
+    tab = [tuple(X)]
+    Pa, sa = body_frame(0.0)[0], state(0.0)
+    for k in range(int(math.ceil((DUR + 1.0) / _DT))):
+        tb = (k + 1) * _DT
+        Pb, sb = body_frame(tb)[0], state(tb)
+        g = 0.5 * (sa['g'] + sb['g'])
+        ga, gb = _grip(Pa, g), _grip(Pb, g)
+        X = [X[0] - (gb[0] - ga[0]), X[1] - (gb[1] - ga[1])]
+        tab.append(tuple(X))
+        Pa, sa = Pb, sb
+    _tab = tab
+    return tab
+
+
+def offset(t):
+    tab = _offset_table()
+    f = clamp(t / _DT, 0, len(tab) - 1.001)
+    k = int(f)
+    a = f - k
+    return (tab[k][0] * (1 - a) + tab[k + 1][0] * a, tab[k][1] * (1 - a) + tab[k + 1][1] * a, 0.0)
 
 
 def body(t):
     """posa del corpo: per ogni osso (0 = punta anteriore) testa, assi e scale"""
     P, Tn, st, rol, s = body_frame(t)
+    o = offset(t)
+    P = [(p[0] + o[0], p[1] + o[1], p[2]) for p in P]
     bones = []
     for i in range(NB):
         Tv = Tn[i]
         n0 = norm(cross(Tv, (0, 0, 1)))
         Xb = rotate(n0, Tv, rol[i])
         Zb = cross(Xb, Tv)
-        sx = st[i] ** (-0.55 if st[i] > 1 else -0.8)   # allungato si assottiglia, accorciato si allarga
-        sz = st[i] ** -0.35
+        sx = st[i] ** (-0.55 if st[i] > 1 else -0.6)   # allungato si assottiglia, accorciato si allarga
+        sz = st[i] ** (-0.35 if st[i] > 1 else -0.4)
         bones.append({'head': P[i + 1], 'X': Xb, 'Y': Tv, 'Z': Zb, 'sx': sx, 'sy': st[i], 'sz': sz})
-    # margini: increspature lente, più marcate quando l'avantcorpo si accorcia
-    s['ruf'] = 0.02 + 0.06 * clamp((1.0 - s['E']) / 0.12, 0.0, 1.0)
+    # margini: increspature lente, più marcate quando il corpo è contratto
+    s['ruf'] = 0.02 + 0.06 * clamp((1.0 - s['Eb']) / 0.25, 0.0, 1.0)
     s['rufph'] = 2 * math.pi * 0.08 * t
     return bones, s
 

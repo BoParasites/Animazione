@@ -2,8 +2,8 @@
 
 - `forma.py`: profilo a riposo (larghezza e spessore lungo il corpo, in mm).
 - `texture_organi.py`: disegna la mappa degli organi interni (`tex/`), dalle posizioni del preparato colorato.
-- `moto.py`: movimento ricalcato sui filmati di Fasciola hepatica adulta forniti come riferimento. Il verme resta ancorato con l'acetabolo e non avanza. Si muove l'avantcorpo: si piega lentamente di lato (circa ±18°, 5-10°/s come nei filmati), si allunga e si accorcia fino a circa un quarto, a tratti si solleva dal piano e sonda con la punta, poi si riabbassa. Le fasi di attività si alternano a fasi quasi immobili e i margini si increspano lentamente.
-  La sequenza dei movimenti e le ampiezze le ho scelte io entro i valori misurati sui filmati, presumendo che siano a velocità reale.
+- `moto.py`: locomozione ricalcata sui filmati di Fasciola hepatica adulta forniti come riferimento. Nella prima scena di "Movimento fasciola 2" (camera ferma) la parte anteriore resta attaccata e il corpo dietro di essa si contrae verso la testa: ogni punto avanza in proporzione alla distanza dalla testa (accorciamento del 25-29%), in circa 4 s, lento-veloce-lento. Il modello riproduce questa contrazione: contrazione del 25% in 4,2 s, con la testa ferma. La fase che i filmati non mostrano l'ho dedotta dalla letteratura: la parte posteriore tiene, il corpo si riallunga e la testa avanza sondando. Ci sono due passi completi e una pausa, e il verme avanza di circa 6 mm in 20 s.
+  Durata dell'allungamento, pausa e gesti di sondaggio sono stime; le velocità presumono che il filmato sia a velocità reale.
 - `build_scene.py`: crea `clonorchis.blend` (mesh, materiale con subsurface, armatura con un keyframe per fotogramma, festoni, luci, camera fissa).
 - `render.py`: rendering Cycles da riga di comando.
 
