@@ -20580,24 +20580,50 @@
   var trailData = tubeFromPoints(
     trailPts,
     (u) => 0.03 * (0.85 + 0.15 * Math.sin(u * 40)),
-    (u, k) => {
-      const d = axisLen * k / (M - 1);
-      const fade = 1 - 0.9 * smooth((d - aEnter + 0.2) / 0.9);
-      const b = 0.46 * clamp2(fade, 0.1, 1);
-      return [b * 1, b * 0.22, b * 0.14];
-    },
+    () => [0, 0, 0],
     RADtrail
   );
   var trailGeo = new BufferGeometry();
   trailGeo.setAttribute("position", new BufferAttribute(trailData.pos, 3));
   trailGeo.setAttribute("color", new BufferAttribute(trailData.col, 3));
   trailGeo.setIndex(trailData.indices);
-  var trailMesh = new Mesh(trailGeo, new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, side: DoubleSide }));
+  var trailMesh = new Mesh(trailGeo, new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, side: DoubleSide }));
   scene.add(trailMesh);
   var quadsPerRing = RADtrail * 6;
-  function revealTrail(t) {
-    const ring2 = clamp2(Math.round((M - 1) * axisDistAt(t) / axisLen), 1, M - 1);
-    trailGeo.setDrawRange(0, ring2 * quadsPerRing);
+  var ringTime = new Float32Array(M);
+  {
+    let i = 0;
+    for (let k = 0; k < M; k++) {
+      const dk = axisLen * k / (M - 1);
+      while (i < aTab.length - 2 && aTab[i + 1] < dk) i++;
+      const d0 = aTab[i], d1 = aTab[i + 1];
+      const frac = d1 > d0 ? clamp2((dk - d0) / (d1 - d0), 0, 1) : 0;
+      ringTime[k] = (i + frac) * dt;
+    }
+  }
+  var HOLD = 0.28;
+  var FADE = 1.6;
+  function ageBright(age) {
+    if (age <= HOLD) return 1;
+    return smooth(1 - (age - HOLD) / (FADE - HOLD));
+  }
+  function updateTrail(t) {
+    const aHead = axisDistAt(t);
+    const ringHead = clamp2(Math.round((M - 1) * aHead / axisLen), 1, M - 1);
+    let ringTail = ringHead;
+    while (ringTail > 0 && t - ringTime[ringTail - 1] <= FADE) ringTail--;
+    const col = trailGeo.getAttribute("color").array;
+    for (let k = ringTail; k <= ringHead; k++) {
+      const bb = 0.5 * ageBright(t - ringTime[k]);
+      for (let j = 0; j < RADtrail; j++) {
+        const idx = (k * RADtrail + j) * 3;
+        col[idx] = bb;
+        col[idx + 1] = bb * 0.22;
+        col[idx + 2] = bb * 0.14;
+      }
+    }
+    trailGeo.getAttribute("color").needsUpdate = true;
+    trailGeo.setDrawRange(ringTail * quadsPerRing, Math.max(0, ringHead - ringTail) * quadsPerRing);
   }
   var K = 30;
   var RAD = 14;
@@ -20720,7 +20746,7 @@
   function render(t) {
     updateVessel(t);
     buildBody(t);
-    revealTrail(t);
+    updateTrail(t);
     updateRing(t);
     composer.render();
   }
