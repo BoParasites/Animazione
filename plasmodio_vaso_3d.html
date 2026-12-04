@@ -20614,12 +20614,12 @@
     while (ringTail > 0 && t - ringTime[ringTail - 1] <= FADE) ringTail--;
     const col = trailGeo.getAttribute("color").array;
     for (let k = ringTail; k <= ringHead; k++) {
-      const bb = 0.5 * ageBright(t - ringTime[k]);
+      const bb = 0.55 * ageBright(t - ringTime[k]);
       for (let j = 0; j < RADtrail; j++) {
         const idx = (k * RADtrail + j) * 3;
-        col[idx] = bb;
-        col[idx + 1] = bb * 0.22;
-        col[idx + 2] = bb * 0.14;
+        col[idx] = bb * 0.2;
+        col[idx + 1] = bb * 0.58;
+        col[idx + 2] = bb * 0.85;
       }
     }
     trailGeo.getAttribute("color").needsUpdate = true;
