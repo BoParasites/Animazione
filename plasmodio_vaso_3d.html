@@ -20588,7 +20588,8 @@
   trailGeo.setAttribute("color", new BufferAttribute(trailData.col, 3));
   trailGeo.setIndex(trailData.indices);
   var trailMesh = new Mesh(trailGeo, new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, side: DoubleSide }));
-  scene.add(trailMesh);
+  var SHOW_TRAIL = false;
+  if (SHOW_TRAIL) scene.add(trailMesh);
   var quadsPerRing = RADtrail * 6;
   var ringTime = new Float32Array(M);
   {
@@ -20625,21 +20626,30 @@
     trailGeo.getAttribute("color").needsUpdate = true;
     trailGeo.setDrawRange(ringTail * quadsPerRing, Math.max(0, ringHead - ringTail) * quadsPerRing);
   }
-  var K = 30;
-  var RAD = 14;
+  var K = 34;
+  var RAD = 18;
   var BODY_LEN = 1.25;
   var RMAX = 0.12;
   function radiusAt(u) {
     const s = Math.sin(Math.PI * clamp2(u, 0.03, 0.97));
     return RMAX * Math.pow(s, 0.55) * (0.72 + 0.5 * (1 - u) * (1 - u));
   }
-  var colAt = (u, lit) => {
-    let bright = 0.7 + 0.34 * Math.exp(-Math.pow((u - 0.06) / 0.14, 2));
-    bright *= 1 - 0.34 * Math.exp(-Math.pow((u - 0.58) / 0.1, 2));
-    const shade = 0.58 + 0.42 * lit;
-    const g = clamp2(bright * shade, 0, 1.12);
-    const apex = 0.34 * Math.exp(-Math.pow((u - 0.03) / 0.07, 2));
-    return [g * 0.98 + apex, g * 0.27 + apex * 0.75, g * 0.17 + apex * 0.5];
+  function smon(x, y) {
+    return 0.5 + 0.5 * Math.sin(x) * Math.sin(y);
+  }
+  function mottle(u, ang) {
+    const a = ang * TAU;
+    const m = 0.6 * smon(u * 7.3, a * 2.1 + 0.6) + 0.4 * smon(u * 18 + 2, a * 3.7 - 1.1);
+    return 0.55 + 0.72 * m;
+  }
+  var colAt = (u, ang, face, t) => {
+    let I = 0.95 + 0.55 * Math.exp(-Math.pow((u - 0.06) / 0.14, 2));
+    I *= 1 - 0.28 * Math.exp(-Math.pow((u - 0.58) / 0.11, 2));
+    I *= mottle(u, ang);
+    I *= 0.64 + 0.36 * Math.pow(face, 0.9);
+    I *= 1 + 0.05 * Math.sin(t * 7.3) + 0.035 * Math.sin(t * 3.1 + 1);
+    const apex = 0.62 * Math.exp(-Math.pow((u - 0.035) / 0.06, 2)) * (0.5 + 0.5 * face);
+    return [clamp2(I * 1 + apex, 0, 1.5), clamp2(I * 0.24 + apex * 0.85, 0, 1.3), clamp2(I * 0.15 + apex * 0.7, 0, 1.2)];
   };
   var bodyMesh = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.97, side: DoubleSide }));
   scene.add(bodyMesh);
@@ -20664,7 +20674,7 @@
     let nrm = new Vector3(0, 1, 0);
     if (Math.abs(tang[0].dot(nrm)) > 0.9) nrm.set(1, 0, 0);
     nrm.crossVectors(tang[0], nrm).normalize();
-    const lightDir = new Vector3(0.3, 0.6, 1).normalize();
+    const camPos = camera.position;
     for (let k = 0; k <= K; k++) {
       if (k > 0) {
         const ax = new Vector3().crossVectors(tang[k - 1], tang[k]);
@@ -20685,8 +20695,9 @@
         posArr[idx] = p.x;
         posArr[idx + 1] = p.y;
         posArr[idx + 2] = p.z;
-        const lit = clamp2(0.5 + 0.5 * dirv.dot(lightDir), 0, 1);
-        const c = colAt(u, lit);
+        const viewDir = camPos.clone().sub(p).normalize();
+        const face = clamp2(dirv.dot(viewDir), 0, 1);
+        const c = colAt(u, j / RAD, face, t);
         colArr[idx] = c[0];
         colArr[idx + 1] = c[1];
         colArr[idx + 2] = c[2];
@@ -20734,11 +20745,29 @@
   }
   var composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new Vector2(innerWidth, innerHeight), 0.7, 0.6, 0.5));
+  composer.addPass(new UnrealBloomPass(new Vector2(innerWidth, innerHeight), 0.85, 0.8, 0.5));
   composer.addPass(new OutputPass());
+  var GrainShader = {
+    uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new Vector2(innerWidth, innerHeight) } },
+    vertexShader: "varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+    fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uTime; uniform vec2 uRes; varying vec2 vUv;
+    float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      float lum = dot(c.rgb, vec3(0.299,0.587,0.114));
+      float n = hash(vUv*uRes + vec2(uTime*53.0, uTime*29.0)) - 0.5;
+      float amt = 0.115*sqrt(lum) + 0.013;          // shot noise + fondo
+      c.rgb += n*amt;
+      gl_FragColor = c;
+    }`
+  };
+  var grainPass = new ShaderPass(GrainShader);
+  composer.addPass(grainPass);
   function resize() {
     renderer.setSize(innerWidth, innerHeight);
     composer.setSize(innerWidth, innerHeight);
+    grainPass.uniforms.uRes.value.set(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   }
@@ -20746,8 +20775,9 @@
   function render(t) {
     updateVessel(t);
     buildBody(t);
-    updateTrail(t);
+    if (SHOW_TRAIL) updateTrail(t);
     updateRing(t);
+    grainPass.uniforms.uTime.value = t;
     composer.render();
   }
   window.__T_END = T_END;
