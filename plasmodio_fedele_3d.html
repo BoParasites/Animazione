@@ -17721,155 +17721,6 @@
       return data;
     }
   };
-  var LineBasicMaterial = class extends Material {
-    constructor(parameters) {
-      super();
-      this.isLineBasicMaterial = true;
-      this.type = "LineBasicMaterial";
-      this.color = new Color(16777215);
-      this.map = null;
-      this.linewidth = 1;
-      this.linecap = "round";
-      this.linejoin = "round";
-      this.fog = true;
-      this.setValues(parameters);
-    }
-    copy(source) {
-      super.copy(source);
-      this.color.copy(source.color);
-      this.map = source.map;
-      this.linewidth = source.linewidth;
-      this.linecap = source.linecap;
-      this.linejoin = source.linejoin;
-      this.fog = source.fog;
-      return this;
-    }
-  };
-  var _start$1 = /* @__PURE__ */ new Vector3();
-  var _end$1 = /* @__PURE__ */ new Vector3();
-  var _inverseMatrix$1 = /* @__PURE__ */ new Matrix4();
-  var _ray$1 = /* @__PURE__ */ new Ray();
-  var _sphere$1 = /* @__PURE__ */ new Sphere();
-  var Line = class extends Object3D {
-    constructor(geometry = new BufferGeometry(), material = new LineBasicMaterial()) {
-      super();
-      this.isLine = true;
-      this.type = "Line";
-      this.geometry = geometry;
-      this.material = material;
-      this.updateMorphTargets();
-    }
-    copy(source, recursive) {
-      super.copy(source, recursive);
-      this.material = Array.isArray(source.material) ? source.material.slice() : source.material;
-      this.geometry = source.geometry;
-      return this;
-    }
-    computeLineDistances() {
-      const geometry = this.geometry;
-      if (geometry.index === null) {
-        const positionAttribute = geometry.attributes.position;
-        const lineDistances = [0];
-        for (let i = 1, l = positionAttribute.count; i < l; i++) {
-          _start$1.fromBufferAttribute(positionAttribute, i - 1);
-          _end$1.fromBufferAttribute(positionAttribute, i);
-          lineDistances[i] = lineDistances[i - 1];
-          lineDistances[i] += _start$1.distanceTo(_end$1);
-        }
-        geometry.setAttribute("lineDistance", new Float32BufferAttribute(lineDistances, 1));
-      } else {
-        console.warn("THREE.Line.computeLineDistances(): Computation only possible with non-indexed BufferGeometry.");
-      }
-      return this;
-    }
-    raycast(raycaster, intersects) {
-      const geometry = this.geometry;
-      const matrixWorld = this.matrixWorld;
-      const threshold = raycaster.params.Line.threshold;
-      const drawRange = geometry.drawRange;
-      if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
-      _sphere$1.copy(geometry.boundingSphere);
-      _sphere$1.applyMatrix4(matrixWorld);
-      _sphere$1.radius += threshold;
-      if (raycaster.ray.intersectsSphere(_sphere$1) === false) return;
-      _inverseMatrix$1.copy(matrixWorld).invert();
-      _ray$1.copy(raycaster.ray).applyMatrix4(_inverseMatrix$1);
-      const localThreshold = threshold / ((this.scale.x + this.scale.y + this.scale.z) / 3);
-      const localThresholdSq = localThreshold * localThreshold;
-      const vStart = new Vector3();
-      const vEnd = new Vector3();
-      const interSegment = new Vector3();
-      const interRay = new Vector3();
-      const step = this.isLineSegments ? 2 : 1;
-      const index = geometry.index;
-      const attributes = geometry.attributes;
-      const positionAttribute = attributes.position;
-      if (index !== null) {
-        const start = Math.max(0, drawRange.start);
-        const end = Math.min(index.count, drawRange.start + drawRange.count);
-        for (let i = start, l = end - 1; i < l; i += step) {
-          const a = index.getX(i);
-          const b = index.getX(i + 1);
-          vStart.fromBufferAttribute(positionAttribute, a);
-          vEnd.fromBufferAttribute(positionAttribute, b);
-          const distSq = _ray$1.distanceSqToSegment(vStart, vEnd, interRay, interSegment);
-          if (distSq > localThresholdSq) continue;
-          interRay.applyMatrix4(this.matrixWorld);
-          const distance = raycaster.ray.origin.distanceTo(interRay);
-          if (distance < raycaster.near || distance > raycaster.far) continue;
-          intersects.push({
-            distance,
-            // What do we want? intersection point on the ray or on the segment??
-            // point: raycaster.ray.at( distance ),
-            point: interSegment.clone().applyMatrix4(this.matrixWorld),
-            index: i,
-            face: null,
-            faceIndex: null,
-            object: this
-          });
-        }
-      } else {
-        const start = Math.max(0, drawRange.start);
-        const end = Math.min(positionAttribute.count, drawRange.start + drawRange.count);
-        for (let i = start, l = end - 1; i < l; i += step) {
-          vStart.fromBufferAttribute(positionAttribute, i);
-          vEnd.fromBufferAttribute(positionAttribute, i + 1);
-          const distSq = _ray$1.distanceSqToSegment(vStart, vEnd, interRay, interSegment);
-          if (distSq > localThresholdSq) continue;
-          interRay.applyMatrix4(this.matrixWorld);
-          const distance = raycaster.ray.origin.distanceTo(interRay);
-          if (distance < raycaster.near || distance > raycaster.far) continue;
-          intersects.push({
-            distance,
-            // What do we want? intersection point on the ray or on the segment??
-            // point: raycaster.ray.at( distance ),
-            point: interSegment.clone().applyMatrix4(this.matrixWorld),
-            index: i,
-            face: null,
-            faceIndex: null,
-            object: this
-          });
-        }
-      }
-    }
-    updateMorphTargets() {
-      const geometry = this.geometry;
-      const morphAttributes = geometry.morphAttributes;
-      const keys = Object.keys(morphAttributes);
-      if (keys.length > 0) {
-        const morphAttribute = morphAttributes[keys[0]];
-        if (morphAttribute !== void 0) {
-          this.morphTargetInfluences = [];
-          this.morphTargetDictionary = {};
-          for (let m = 0, ml = morphAttribute.length; m < ml; m++) {
-            const name = morphAttribute[m].name || String(m);
-            this.morphTargetInfluences.push(0);
-            this.morphTargetDictionary[name] = m;
-          }
-        }
-      }
-    }
-  };
   var Curve = class {
     constructor() {
       this.type = "Curve";
@@ -20032,14 +19883,14 @@
   var scene = new Scene();
   scene.background = new Color(0);
   var camera = new PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 100);
-  camera.position.set(0, 0, 12);
-  camera.lookAt(0, 0, 0);
+  camera.position.set(0, 2.2, 11.6);
+  camera.lookAt(0.6, -0.1, 0);
   var axisWps = [];
   {
-    const y0 = rr(-1.2, 1.2), z0 = rr(-1.2, 0.8);
+    const y0 = rr(-0.9, 0.9), z0 = rr(-1, 0.6);
     for (let i = 0; i <= 6; i++) {
       const f = i / 6;
-      axisWps.push(V3(-6.4 + f * 13.6, y0 + Math.sin(f * 3 + 1) * 1.6 + rr(-0.3, 0.3), z0 + Math.sin(f * 2.2) * 1.1 + rr(-0.25, 0.25)));
+      axisWps.push(V3(-6.4 + f * 13.6, y0 + Math.sin(f * 3 + 1) * 1.5 + rr(-0.28, 0.28), z0 + Math.sin(f * 2.2) * 1 + rr(-0.22, 0.22)));
     }
   }
   var axis = new CatmullRomCurve3(axisWps);
@@ -20052,8 +19903,8 @@
     const i = clamp2(Math.round(d / axisLen * ASEG), 0, ASEG);
     return { N: axisFrames.normals[i], B: axisFrames.binormals[i], T: axisFrames.tangents[i] };
   };
-  var R_HELIX = 0.82;
-  var PITCH = 1.7;
+  var R_HELIX = 0.8;
+  var PITCH = 1.72;
   var Lfac = Math.sqrt(1 + Math.pow(R_HELIX * TAU / PITCH, 2));
   var HAND = 1;
   function helixPoint(d) {
@@ -20065,7 +19916,7 @@
   var V_AXIS = 0.62;
   function axisSpeed(t) {
     const g = 0.95 + 0.55 * Math.sin(t * 1.9) * Math.sin(t * 0.6 + 0.5);
-    return V_AXIS * clamp2(g, 0.15, 1.6);
+    return V_AXIS * clamp2(g, 0.12, 1.6);
   }
   var aTab = [0];
   {
@@ -20082,23 +19933,97 @@
     if (i >= aTab.length - 1) return aTab[aTab.length - 1];
     return aTab[i] + (aTab[i + 1] - aTab[i]) * (f - i);
   };
-  var K = 34;
+  function tubeFromPoints(pts, radiusFn, colorFn, RADt) {
+    const n = pts.length;
+    const tang = [];
+    for (let k = 0; k < n; k++) {
+      const a = pts[Math.max(0, k - 1)], b = pts[Math.min(n - 1, k + 1)];
+      tang.push(b.clone().sub(a).normalize());
+    }
+    let nrm = new Vector3(0, 1, 0);
+    if (Math.abs(tang[0].dot(nrm)) > 0.9) nrm.set(1, 0, 0);
+    nrm.crossVectors(tang[0], nrm).normalize();
+    const pos = new Float32Array(n * RADt * 3), col = new Float32Array(n * RADt * 3);
+    for (let k = 0; k < n; k++) {
+      if (k > 0) {
+        const ax = new Vector3().crossVectors(tang[k - 1], tang[k]);
+        const sn = ax.length();
+        if (sn > 1e-5) {
+          ax.multiplyScalar(1 / sn);
+          nrm.applyAxisAngle(ax, Math.acos(clamp2(tang[k - 1].dot(tang[k]), -1, 1)));
+        }
+        nrm.addScaledVector(tang[k], -nrm.dot(tang[k])).normalize();
+      }
+      const bin = new Vector3().crossVectors(tang[k], nrm).normalize();
+      const u = k / (n - 1), r = radiusFn(u, k), c = colorFn(u, k);
+      for (let j = 0; j < RADt; j++) {
+        const a = j / RADt * TAU;
+        const dirv = nrm.clone().multiplyScalar(Math.cos(a)).add(bin.clone().multiplyScalar(Math.sin(a)));
+        const p = pts[k].clone().addScaledVector(dirv, r);
+        const idx = (k * RADt + j) * 3;
+        pos[idx] = p.x;
+        pos[idx + 1] = p.y;
+        pos[idx + 2] = p.z;
+        col[idx] = c[0];
+        col[idx + 1] = c[1];
+        col[idx + 2] = c[2];
+      }
+    }
+    const indices2 = [];
+    for (let k = 0; k < n - 1; k++) for (let j = 0; j < RADt; j++) {
+      const a = k * RADt + j, b = k * RADt + (j + 1) % RADt, cc = (k + 1) * RADt + j, d = (k + 1) * RADt + (j + 1) % RADt;
+      indices2.push(a, cc, b, b, cc, d);
+    }
+    return { pos, col, indices: indices2, rings: n, RADt };
+  }
+  var M = 900;
+  var RADtrail = 8;
+  var trailPts = [];
+  for (let k = 0; k < M; k++) {
+    const d = axisLen * k / (M - 1);
+    trailPts.push(helixPoint(d));
+  }
+  var trailData = tubeFromPoints(
+    trailPts,
+    (u) => 0.03 * (0.85 + 0.15 * Math.sin(u * 40)),
+    // filamento sottile
+    (u) => {
+      const b = 0.34;
+      return [b * 1, b * 0.2, b * 0.13];
+    },
+    // mCherry, costante (MIP non svanisce)
+    RADtrail
+  );
+  var trailGeo = new BufferGeometry();
+  trailGeo.setAttribute("position", new BufferAttribute(trailData.pos, 3));
+  trailGeo.setAttribute("color", new BufferAttribute(trailData.col, 3));
+  trailGeo.setIndex(trailData.indices);
+  var trailMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92, side: DoubleSide });
+  var trailMesh = new Mesh(trailGeo, trailMat);
+  scene.add(trailMesh);
+  var quadsPerRing = RADtrail * 6;
+  function revealTrail(t) {
+    const aHead = axisDistAt(t);
+    const ring = clamp2(Math.round((M - 1) * aHead / axisLen), 1, M - 1);
+    trailGeo.setDrawRange(0, ring * quadsPerRing);
+  }
+  var K = 30;
   var RAD = 14;
-  var BODY_LEN = 2.4;
-  var RMAX = 0.14;
+  var BODY_LEN = 1.25;
+  var RMAX = 0.12;
   function radiusAt(u) {
-    const s = Math.sin(Math.PI * clamp2(u, 0.02, 0.98));
-    return RMAX * Math.pow(s, 0.5) * (0.72 + 0.5 * (1 - u) * (1 - u));
+    const s = Math.sin(Math.PI * clamp2(u, 0.03, 0.97));
+    return RMAX * Math.pow(s, 0.55) * (0.72 + 0.5 * (1 - u) * (1 - u));
   }
   var colAt = (u, lit) => {
-    let bright = 0.62 + 0.3 * Math.exp(-Math.pow((u - 0.04) / 0.12, 2));
-    bright *= 1 - 0.38 * Math.exp(-Math.pow((u - 0.6) / 0.09, 2));
-    const shade = 0.55 + 0.45 * lit;
-    const g = clamp2(bright * shade, 0, 1.05);
-    const apex = 0.3 * Math.exp(-Math.pow((u - 0.02) / 0.06, 2));
-    return [g * 0.95 + apex, g * 0.26 + apex * 0.75, g * 0.16 + apex * 0.5];
+    let bright = 0.7 + 0.34 * Math.exp(-Math.pow((u - 0.06) / 0.14, 2));
+    bright *= 1 - 0.34 * Math.exp(-Math.pow((u - 0.58) / 0.1, 2));
+    const shade = 0.58 + 0.42 * lit;
+    const g = clamp2(bright * shade, 0, 1.12);
+    const apex = 0.34 * Math.exp(-Math.pow((u - 0.03) / 0.07, 2));
+    return [g * 0.98 + apex, g * 0.27 + apex * 0.75, g * 0.17 + apex * 0.5];
   };
-  var bodyMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.96, side: DoubleSide });
+  var bodyMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.97, side: DoubleSide });
   var bodyMesh = new Mesh(new BufferGeometry(), bodyMat);
   scene.add(bodyMesh);
   var indices = [];
@@ -20123,7 +20048,7 @@
     let nrm = new Vector3(0, 1, 0);
     if (Math.abs(tang[0].dot(nrm)) > 0.9) nrm.set(1, 0, 0);
     nrm.crossVectors(tang[0], nrm).normalize();
-    const lightDir = new Vector3(0.4, 0.5, 1).normalize();
+    const lightDir = new Vector3(0.3, 0.6, 1).normalize();
     for (let k = 0; k <= K; k++) {
       if (k > 0) {
         const ax = new Vector3().crossVectors(tang[k - 1], tang[k]);
@@ -20162,33 +20087,9 @@
     }
     g.computeBoundingSphere();
   }
-  var TN = 28;
-  var trailGeo = new BufferGeometry();
-  var trailPos = new Float32Array(TN * 3);
-  var trailCol = new Float32Array(TN * 3);
-  trailGeo.setAttribute("position", new BufferAttribute(trailPos, 3));
-  trailGeo.setAttribute("color", new BufferAttribute(trailCol, 3));
-  var trail = new Line(trailGeo, new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.4 }));
-  scene.add(trail);
-  function buildTrail(t) {
-    for (let i = 0; i < TN; i++) {
-      const tt = t - 1.1 * (i / (TN - 1));
-      const d = axisDistAt(Math.max(0, tt));
-      const p = helixPoint(d);
-      trailPos[i * 3] = p.x;
-      trailPos[i * 3 + 1] = p.y;
-      trailPos[i * 3 + 2] = p.z;
-      const a = (1 - i / (TN - 1)) * 0.5;
-      trailCol[i * 3] = 0.6 * a;
-      trailCol[i * 3 + 1] = 0.16 * a;
-      trailCol[i * 3 + 2] = 0.12 * a;
-    }
-    trailGeo.getAttribute("position").needsUpdate = true;
-    trailGeo.getAttribute("color").needsUpdate = true;
-  }
   var composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new Vector2(innerWidth, innerHeight), 0.55, 0.6, 0));
+  composer.addPass(new UnrealBloomPass(new Vector2(innerWidth, innerHeight), 0.6, 0.6, 0));
   composer.addPass(new OutputPass());
   function resize() {
     renderer.setSize(innerWidth, innerHeight);
@@ -20199,7 +20100,7 @@
   addEventListener("resize", resize);
   function render(t) {
     buildBody(t);
-    buildTrail(t);
+    revealTrail(t);
     composer.render();
   }
   window.__T_END = T_END;
