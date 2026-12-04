@@ -2,7 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sporozoita entra nel capillare</title>
+<title>Sporozoita: scivolamento ed ingresso nel capillare</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block}</style>
 </head>
 <body>
@@ -20431,7 +20431,7 @@
     rbcs.push(m);
   }
   function updateVessel(t) {
-    const op = smooth((t - 2) / 2.2);
+    const op = smooth((t - 4) / 3);
     wallMat.opacity = 0.34 * op;
     for (const m of rbcs) {
       const u = m.userData;
@@ -20476,16 +20476,28 @@
   }
   var T_END = 20;
   var dt = 1 / 60;
-  var V_AXIS = 0.74;
-  function axisSpeed(t) {
-    const g = 0.95 + 0.55 * Math.sin(t * 1.9) * Math.sin(t * 0.6 + 0.5);
-    return V_AXIS * clamp2(g, 0.12, 1.6);
+  var V_AXIS = 0.86;
+  var aSlowStart = axisLen * 0.8;
+  for (let a = 0; a <= axisLen; a += axisLen / 1400) {
+    if (axisPt(a).x >= xNear - 0.7) {
+      aSlowStart = a;
+      break;
+    }
+  }
+  function speedFactorPos(a) {
+    if (a <= aSlowStart) return 1;
+    const p = clamp2((a - aSlowStart) / (axisLen - aSlowStart), 0, 1);
+    return 1 - 0.64 * smooth(p);
+  }
+  function stick(t) {
+    return clamp2(0.95 + 0.55 * Math.sin(t * 1.9) * Math.sin(t * 0.6 + 0.5), 0.12, 1.6);
   }
   var aTab = [0];
   {
     let a = 0;
     for (let t = 0; t < T_END + 2; t += dt) {
-      a = Math.min(axisLen - 0.01, a + axisSpeed(t) * dt);
+      const v = V_AXIS * stick(t) * speedFactorPos(a);
+      a = Math.min(axisLen - 0.01, a + v * dt);
       aTab.push(a);
     }
   }
