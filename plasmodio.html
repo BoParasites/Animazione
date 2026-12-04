@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sporozoita di Plasmodium</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+'use strict';
+const params = new URLSearchParams(location.search);
+const CAPTURE = params.has('capture');
+const VW = 1600, VH = 900;
+const TAU = Math.PI * 2;
+const clamp = (x,a,b)=>Math.max(a,Math.min(b,x));
+const lerp = (a,b,t)=>a+(b-a)*t;
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let SC=1, OX=0, OY=0;
+function resize(){ const dpr = CAPTURE?1:(window.devicePixelRatio||1);
+  cv.width=Math.round(innerWidth*dpr); cv.height=Math.round(innerHeight*dpr);
+  SC=Math.min(cv.width/VW, cv.height/VH); OX=(cv.width-VW*SC)/2; OY=(cv.height-VH*SC)/2; }
+addEventListener('resize', resize); resize();
+
+// offscreen per il bagliore
+const gl = document.createElement('canvas'); gl.width=VW; gl.height=VH; const gx=gl.getContext('2d');
+
+const T_END = 20;
+// ---- cinematica del gliding circolare ----
+const R = 150;                 // raggio della circonferenza di scivolamento (µm-scala arbitraria)
+const PERIOD = 7.2;            // secondi per giro
+const omega = TAU / PERIOD;
+const C0 = { x: VW*0.5, y: VH*0.52 };
+function center(t){            // lenta migrazione del centro
+  return { x: C0.x + Math.sin(t*0.22)*40 + t*3, y: C0.y + Math.cos(t*0.17)*26 };
+}
+function radiusAt(t){ return R + Math.sin(t*0.6)*10; }
+// posizione del polo apicale (testa) sulla circonferenza al tempo t
+function head(t){
+  const c = center(t), r = radiusAt(t), th = omega*t;
+  return { x: c.x + Math.cos(th)*r, y: c.y + Math.sin(th)*r, th, c, r };
+}
+
+// ---- corpo dello sporozoita ----
+const BODY_ARC = 1.15;         // estensione angolare del corpo lungo la circonferenza (rad)
+const K = 40;
+function bodySpine(t){
+  const c = center(t), r = radiusAt(t), thHead = omega*t;
+  const pts = [];
+  for (let k=0;k<=K;k++){
+    const u = k/K;                                   // 0 = testa, 1 = coda
+    const th = thHead - BODY_ARC*u;                  // il corpo segue l'arco, dietro la testa
+    // flessione attiva: onda che percorre il corpo (gliding è aptato a micro-flessioni)
+    const flex = Math.sin(u*Math.PI*1.6 - t*5.0)*3.2*Math.sin(Math.PI*u);
+    const rr = r + flex;
+    pts.push({ x: c.x + Math.cos(th)*rr, y: c.y + Math.sin(th)*rr, u, th });
+  }
+  return pts;
+}
+function widthAt(u){
+  // affusolato alle due estremità, massimo poco dietro la testa
+  const s = Math.sin(Math.PI*clamp(u,0.02,0.98));
+  const front = Math.pow(s, 0.55);
+  return 1.6 + 7.2*front*(0.65 + 0.35*Math.sin(Math.PI*u*0.9));
+}
+
+function outline(pts){
+  const L=[], Rr=[];
+  for (let k=0;k<=K;k++){
+    const a=pts[Math.max(0,k-1)], b=pts[Math.min(K,k+1)];
+    const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1;
+    const nx=-dy/d, ny=dx/d, w=widthAt(pts[k].u);
+    L.push([pts[k].x+nx*w, pts[k].y+ny*w]);
+    Rr.push([pts[k].x-nx*w, pts[k].y-ny*w]);
+  }
+  return L.concat(Rr.reverse());
+}
+function pathFrom(g, poly){ g.beginPath(); g.moveTo(poly[0][0],poly[0][1]);
+  for(let i=1;i<poly.length;i++) g.lineTo(poly[i][0],poly[i][1]); g.closePath(); }
+
+function drawTrail(g, t){
+  // scia di proteina (CSP) depositata durante lo scivolamento: percorso recente della testa
+  const age = 5.5;
+  g.lineCap='round';
+  let prev=null;
+  for (let tt = Math.max(0, t-age); tt <= t; tt += 0.03){
+    const h = head(tt); const a = (1 - (t-tt)/age);
+    if (prev){ g.strokeStyle = `rgba(130,235,180,${0.16*a*a})`; g.lineWidth = 8*a+1.5;
+      g.beginPath(); g.moveTo(prev.x,prev.y); g.lineTo(h.x,h.y); g.stroke(); }
+    prev=h;
+  }
+}
+
+function drawBody(g, t){
+  const pts = bodySpine(t);
+  const poly = outline(pts);
+  // corpo: gradiente lungo l'asse + bordo rifrattivo
+  const head0=pts[0], tail0=pts[K];
+  const grad = g.createLinearGradient(head0.x, head0.y, tail0.x, tail0.y);
+  grad.addColorStop(0.0, '#eafff0');
+  grad.addColorStop(0.12,'#bff3cf');
+  grad.addColorStop(0.5, '#6fd79a');
+  grad.addColorStop(1.0, '#3f9e74');
+  pathFrom(g, poly); g.fillStyle=grad; g.fill();
+  // bordo chiaro (alone rifrattivo)
+  g.strokeStyle='rgba(235,255,240,0.85)'; g.lineWidth=1.4; g.stroke();
+  // nucleo (zona più densa ~60% verso la coda)
+  const n = pts[Math.round(K*0.62)];
+  const ng = g.createRadialGradient(n.x,n.y,0,n.x,n.y,9);
+  ng.addColorStop(0,'rgba(40,120,80,0.8)'); ng.addColorStop(1,'rgba(40,120,80,0)');
+  g.fillStyle=ng; g.beginPath(); g.arc(n.x,n.y,9,0,TAU); g.fill();
+  // polo apicale più luminoso
+  g.fillStyle='rgba(240,255,245,0.95)'; g.beginPath(); g.arc(head0.x,head0.y,2.4,0,TAU); g.fill();
+  return poly;
+}
+
+function render(t){
+  ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#000'; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.setTransform(SC,0,0,SC,OX,OY);
+  // --- layer bagliore ---
+  gx.setTransform(1,0,0,1,0,0); gx.clearRect(0,0,VW,VH);
+  drawTrail(gx, t);
+  drawBody(gx, t);
+  // componi il bagliore sfocato (bloom) + corpo nitido
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  ctx.filter='blur(14px)'; ctx.globalAlpha=0.9; ctx.drawImage(gl,0,0);
+  ctx.filter='blur(5px)';  ctx.globalAlpha=0.9; ctx.drawImage(gl,0,0);
+  ctx.filter='none'; ctx.globalAlpha=1; ctx.restore();
+  // corpo nitido sopra
+  ctx.drawImage(gl,0,0);
+}
+
+window.__T_END = T_END;
+window.__render = t => render(t);
+window.__ready = true;
+if (!CAPTURE){ const t0=performance.now();
+  const loop=()=>{ render(((performance.now()-t0)/1000)%T_END); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop); }
+})();
+</script>
+</body>
+</html>
