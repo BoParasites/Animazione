@@ -2,7 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sporozoita: scivolamento ed ingresso nel capillare</title>
+<title>Sporozoita: scivolamento, ingresso nel capillare e trasporto nel flusso</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block}</style>
 </head>
 <body>
@@ -20451,11 +20451,12 @@
       axisWps.push(V3(-6.2 + f * 10.9, y0 + Math.sin(f * 3.1 + 1) * 1.4 + rr(-0.25, 0.25), z0 + Math.sin(f * 2.2) * 0.95 + rr(-0.2, 0.2)));
     }
     axisWps.push(V3(xNear - 0.2, 0.25, 0.12));
-    axisWps.push(V3(X_VESSEL + 0.15, 0.05, 0));
+    axisWps.push(V3(X_VESSEL, 0.12, 0));
+    for (const s of [1.1, 2.3, 3.4]) axisWps.push(V3(X_VESSEL - s * Math.sin(TILT), 0.12 + s * Math.cos(TILT), 0));
   }
   var axis = new CatmullRomCurve3(axisWps);
   axis.curveType = "catmullrom";
-  var ASEG = 1400;
+  var ASEG = 1600;
   var axisFrames = axis.computeFrenetFrames(ASEG, false);
   var axisLen = axis.getLength();
   var axisPt = (d) => axis.getPointAt(clamp2(d / axisLen, 0, 1));
@@ -20463,6 +20464,13 @@
     const i = clamp2(Math.round(d / axisLen * ASEG), 0, ASEG);
     return { N: axisFrames.normals[i], B: axisFrames.binormals[i], T: axisFrames.tangents[i] };
   };
+  var aEnter = axisLen * 0.86;
+  for (let a = 0; a <= axisLen; a += axisLen / 1600) {
+    if (axisPt(a).x >= X_VESSEL - 0.08) {
+      aEnter = a;
+      break;
+    }
+  }
   var R_HELIX = 0.8;
   var PITCH = 1.72;
   var HAND = 1;
@@ -20476,9 +20484,9 @@
   }
   var T_END = 20;
   var dt = 1 / 60;
-  var V_AXIS = 0.86;
-  var aSlowStart = axisLen * 0.8;
-  for (let a = 0; a <= axisLen; a += axisLen / 1400) {
+  var V_AXIS = 0.95;
+  var aSlowStart = axisLen * 0.6;
+  for (let a = 0; a <= axisLen; a += axisLen / 1600) {
     if (axisPt(a).x >= xNear - 0.7) {
       aSlowStart = a;
       break;
@@ -20486,8 +20494,12 @@
   }
   function speedFactorPos(a) {
     if (a <= aSlowStart) return 1;
-    const p = clamp2((a - aSlowStart) / (axisLen - aSlowStart), 0, 1);
-    return 1 - 0.64 * smooth(p);
+    if (a <= aEnter) {
+      const p2 = smooth((a - aSlowStart) / Math.max(0.3, aEnter - aSlowStart));
+      return 1 - 0.62 * p2;
+    }
+    const p = smooth((a - aEnter) / Math.max(0.6, (axisLen - aEnter) * 0.4));
+    return 0.38 + 0.52 * p;
   }
   function stick(t) {
     return clamp2(0.95 + 0.55 * Math.sin(t * 1.9) * Math.sin(t * 0.6 + 0.5), 0.12, 1.6);
@@ -20568,8 +20580,10 @@
   var trailData = tubeFromPoints(
     trailPts,
     (u) => 0.03 * (0.85 + 0.15 * Math.sin(u * 40)),
-    () => {
-      const b = 0.46;
+    (u, k) => {
+      const d = axisLen * k / (M - 1);
+      const fade = 1 - 0.9 * smooth((d - aEnter + 0.2) / 0.9);
+      const b = 0.46 * clamp2(fade, 0.1, 1);
       return [b * 1, b * 0.22, b * 0.14];
     },
     RADtrail
