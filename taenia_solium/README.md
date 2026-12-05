@@ -12,8 +12,8 @@ Ci sono due versioni con la stessa regia:
 
 | tempo | inquadratura |
 |---|---|
-| 0–6,5 s | campo largo: lo strobilo (~3,5 m) raccolto in un groviglio, il tratto anteriore sottile che sale verso lo scolice |
-| 6,5–17,5 s | zoom continuo lungo il tratto anteriore fino allo scolice |
+| 0–6,5 s | campo largo: lo strobilo (~3,5 m) ammassato su se stesso; la testa spunta ai piedi del mucchio |
+| 6,5–17,5 s | zoom continuo dal mucchio fino allo scolice |
 | 17,5–30 s | primo piano: rotazione attorno allo scolice (4 ventose), poi vista apicale del rostello con la doppia corona di uncini |
 
 ---
@@ -38,9 +38,20 @@ Ci sono due versioni con la stessa regia:
   - diffusione sottosuperficiale (random walk) con il percorso medio in scala reale (decimi di millimetro);
   - velo umido lucido;
   - grana fine ancorata al tessuto (non "scivola" quando il verme si muove).
-- **Groviglio**: un cammino casuale nel piano con anse strette. I tratti posati dopo stanno sopra quelli
-  già a terra (rampe a pendenza limitata, nastro che si inclina sull'appoggio) e ci sono alcune mezze torsioni.
-- **Movimento**: lente ondulazioni del tratto anteriore e la testa sollevata che oscilla.
+- **Groviglio simulato** (`pila.py`): il nastro viene lasciato cadere e si ammassa da solo. È una
+  simulazione fisica: gravità, collisioni del nastro con se stesso con lo spessore reale delle
+  proglottidi, attrito da tessuto umido e flessione morbida (le gravide si piegano su luci di pochi
+  millimetri). Gli strati si adagiano su quelli sotto, pendono nei vuoti e si ripiegano. I tratti
+  partiti di taglio ricadono di lato. Si parte da un percorso casuale nell'aria con meandri, pieghe
+  di 180°, avvallamenti e qualche torsione. Pieghe e sovrapposizioni finali non sono disegnate a mano.
+  La simulazione gira una volta sola (~5 minuti su 4 core) e finisce in `blender/cache/`.
+  Il nastro simulato controlla i contatti solo fra particelle e triangoli, quindi due bordi che si
+  incrociano possono passarsi attraverso. Prima del rendering una passata di separazione
+  (`separa_strati` in `modello.py`, ~30 s) sistema la forma vera, con spessore e sezione. Per ogni
+  tratto di contatto decide chi sta sopra: nelle pieghe conta il risvolto. Poi allontana gli strati
+  lungo la normale, di frazioni di millimetro. Restano poche compenetrazioni sotto ~0,3 mm.
+- **Movimento**: il mucchio è fermo (come si è posato). Si muovono solo la testa e il collo, che si
+  sollevano da terra e oscillano piano.
 - **Camera**: profondità di campo da macrofotografia (più corta man mano che ci si avvicina)
   e sfocatura di movimento della camera.
 
@@ -81,11 +92,14 @@ Su una CPU a 4 core un fotogramma 1080p a 32 campioni ha richiesto 10–45 s: il
 - **Ventose**: non ho trovato un diametro di riferimento. Le dimensioni (~0,44 mm all'esterno,
   apertura ~0,26 mm) sono proporzionate a occhio.
 - **Collo**: 6 mm. Ho trovato solo una fonte non verificata (5–10 mm), quindi il valore è **indicativo**.
-- **Spessore delle proglottidi** (fino a ~1 mm nelle gravide): stima, non misura.
+- **Spessore delle proglottidi** (fino a ~0,75 mm nelle gravide): stima. Le fonti danno lunghezza e larghezza, non ho trovato misure dello spessore.
 - **Organi**: la disposizione è schematica. Serve a dare la giusta "grana" vista per trasparenza, non è una tavola anatomica.
 - **Larghezza e lunghezza delle proglottidi**: curve morbide fra pochi valori di letteratura.
-- **Regia**: il groviglio con la testa sollevata è una scelta di regia. Nell'intestino il verme non sta così.
-  I movimenti sono plausibili ma non derivati da misure.
+- **Groviglio**: la fisica è plausibile, ma i parametri sono stime (rigidezza ~10 kPa da tessuto molle,
+  densità ~ acqua, attrito alto). Sulla larghezza il nastro simulato ha solo 3 punti (bordi e asse), quindi
+  si adagia e si piega di traverso, ma le grinze fini dei margini non vengono simulate.
+- **Regia**: il verme ammassato su un piano, con la testa sollevata, è una scelta di regia. Nell'intestino
+  non sta così. Il movimento della testa è plausibile ma non derivato da misure.
 - **Colore**: quello di un esemplare fresco (bianco crema, traslucido), non di un preparato colorato.
 
 ---

@@ -69,7 +69,8 @@ def aspect_at(x):
 
 def thickness_at(w, x):
     # sezione appiattita; le gravide un po' più spesse (utero pieno di uova)
-    return 0.24 + 0.15 * w + 0.12 * smoothstep(0.8, 1.0, x)
+    # stima: non ho trovato misure dello spessore; ~0,75 mm nelle gravide
+    return 0.20 + 0.075 * w + 0.08 * smoothstep(0.8, 1.0, x)
 
 
 def tabella(rng):
@@ -134,8 +135,8 @@ def anelli(T):
     e = np.where(prog, 2.0 + 0.22 * smoothstep(0.05, 0.5, xm), 2.0)
     groove = np.where(prog, T['groove'][ip], 0.0)
     prof = np.interp(np.minimum(ru, 1.0), [p[0] for p in PROFILE], [p[1] for p in PROFILE])
-    pw = 1 - 0.11 * groove * (1 - prof)
-    pt = 1 - 0.15 * groove * (1 - prof)
+    pw = 1 - 0.06 * groove * (1 - prof)
+    pt = 1 - 0.10 * groove * (1 - prof)
     # collo: si allarga appena verso la prima proglottide
     neck = ~prog
     kk = neck_scale(ru)
@@ -202,208 +203,212 @@ def uv_atlante(T, A, v):
 
 # ------------------------------------------------------------------ disposizione
 
-S_FREE = 150.0       # tratto anteriore libero (si muove), dal collo fino a Q
 S_STRAIGHT = 1.4     # primo tratto rigido, allineato allo scolice
-DS = 0.5             # passo della linea mediana
+S_LIFT = 8.0         # tratto anteriore che si solleva (animato); il resto è come l'ha posato la simulazione
+
+
+def _rot(axis, ang):
+    """Matrici di rotazione (n,3,3) attorno ad assi unitari (n,3)."""
+    x, y, z = axis[:, 0], axis[:, 1], axis[:, 2]
+    c, s = np.cos(ang), np.sin(ang); C = 1 - c
+    return np.stack([np.stack([c + x * x * C, x * y * C - z * s, x * z * C + y * s], -1),
+                     np.stack([y * x * C + z * s, c + y * y * C, y * z * C - x * s], -1),
+                     np.stack([z * x * C - y * s, z * y * C + x * s, c + z * z * C], -1)], -2)
+
+
+def separa_strati(s_sim, X, s_q, ht_q, NV=9, ds_min=4.0, margine=0.03, iters=200, log=True):
+    """Toglie le compenetrazioni residue fra strati, sulla forma che va al rendering.
+
+    La simulazione controlla solo particelle contro triangoli: due bordi che si
+    incrociano possono passarsi attraverso senza che nessun vertice entri. Qui la
+    superficie mediana è campionata fitta (come la interpola il rendering: spline
+    lungo s, parabola sulla larghezza) con il semispessore ellittico, e gli strati
+    che si compenetrano vengono spinti via lungo la normale, metà ciascuno, finché
+    si toccano soltanto. Gli spostamenti sono piccoli (frazioni di mm) e lisciati
+    lungo s: non cambiano la forma del groviglio.
+    """
+    from scipy.interpolate import CubicSpline
+    from scipy.spatial import cKDTree
+    X = X.copy()
+    n = len(s_sim)
+    vv = np.linspace(-1, 1, NV)
+    lL, lC, lR = 0.5 * (vv ** 2 - vv), 1 - vv ** 2, 0.5 * (vv ** 2 + vv)
+    k = np.clip(np.searchsorted(s_sim, s_q) - 1, 0, n - 2)
+    f = (s_q - s_sim[k]) / (s_sim[k + 1] - s_sim[k])
+    htv = (ht_q[:, None] * np.sqrt(1 - vv[None] ** 2 + 1e-9)).ravel()
+    sf = np.repeat(s_q, NV)
+    ki = np.repeat(k, NV); fi = np.repeat(f, NV)
+    lw = np.tile(np.stack([lL, lC, lR], 1), (len(s_q), 1))          # (m, 3)
+    r_cerca = 2 * ht_q.max() + 2 * margine + 0.35
+    sopra = {}
+    for it in range(iters):
+        cs = CubicSpline(s_sim, X, axis=0)
+        P = cs(s_q); dP = cs(s_q, 1)
+        Lr, Cr, Rr = P[:, 0], P[:, 1], P[:, 2]
+        Tg = norm(dP[:, 1])
+        H1 = 0.5 * (Rr - Lr); H2 = 0.5 * (Lr + Rr) - Cr
+        Q = (Cr[:, None] + vv[None, :, None] * H1[:, None] + (vv ** 2)[None, :, None] * H2[:, None]).reshape(-1, 3)
+        dQ = H1[:, None] + 2 * vv[None, :, None] * H2[:, None]
+        Nn = norm(np.cross(Tg[:, None, :], dQ)).reshape(-1, 3)
+        pr = cKDTree(Q).query_pairs(r=r_cerca, output_type='ndarray')
+        a, b = pr[:, 0], pr[:, 1]
+        sw = sf[a] > sf[b]                                   # a = il pezzo più vicino alla testa
+        a, b = np.where(sw, b, a), np.where(sw, a, b)
+        m = sf[b] - sf[a] > ds_min
+        a, b = a[m], b[m]
+        off = Q[a] - Q[b]
+        nm = norm(Nn[a] * np.sign((Nn[a] * Nn[b]).sum(1, keepdims=True) + 1e-9) + Nn[b])
+        nm = nm * np.where(nm[:, 2] < 0, -1.0, 1.0)[:, None]  # orientata verso l'alto
+        dn = (off * nm).sum(1)
+        lat = np.linalg.norm(off - dn[:, None] * nm, axis=1)
+        pen = htv[a] + htv[b] + margine - np.abs(dn)
+        vic = lat < 0.3
+        # chi sta sopra lo decide tutto il tratto di contatto, non il singolo punto: dove
+        # i due pezzi si sono attraversati, i punti dicono cose opposte. Deciso una volta.
+        # In una piega (i due bracci vicini lungo s) l'ordine giusto è quello vicino al
+        # risvolto: lì i bracci non possono essersi attraversati. Voti pesati con 1/Δs².
+        dS = sf[b] - sf[a]
+        cl = np.where(dS < 40.0,
+                      -1 - np.floor(0.5 * (sf[a] + sf[b]) / 15.0).astype(np.int64),
+                      np.floor(sf[a] / 15.0).astype(np.int64) * 1000003 + np.floor(sf[b] / 15.0).astype(np.int64))
+        u, inv = np.unique(cl[vic], return_inverse=True)
+        voto = np.bincount(inv.ravel(), weights=(dn / dS ** 2)[vic], minlength=len(u))
+        for key, vt in zip(u.tolist(), voto.tolist()):
+            if key not in sopra:
+                sopra[key] = 1.0 if vt >= 0 else -1.0
+        m = (pen > 0) & vic
+        a, b, pen, nm = a[m], b[m], pen[m], nm[m]
+        sg = np.array([sopra[c] for c in cl[m].tolist()])[:, None]
+        D = np.zeros((len(Q), 3)); W = np.zeros(len(Q))
+        corr = 0.5 * pen[:, None] * sg * nm
+        np.add.at(D, a, corr); np.add.at(D, b, -corr)
+        np.add.at(W, a, 1.0); np.add.at(W, b, 1.0)
+        # pavimento: la faccia di sotto non scende sotto z = 0
+        zlow = Q[:, 2] - htv * np.abs(Nn[:, 2])
+        fl = zlow < 0
+        D[fl, 2] += -zlow[fl]; W[fl] += 1.0
+        hit = W > 0
+        if log and (it % 25 == 0 or not hit.any()):
+            print(f'  separazione strati {it:2d}: coppie {len(pen):6d}  max {pen.max() - margine if len(pen) else 0:.3f} mm', flush=True)
+        if not hit.any():
+            break
+        d = D[hit] / W[hit][:, None]
+        # dai campioni alle particelle (pesi di interpolazione in s e di Lagrange sulla larghezza)
+        num = np.zeros((n, 3, 3)); den = np.zeros((n, 3))
+        for kk, wk in ((ki[hit], 1 - fi[hit]), (ki[hit] + 1, fi[hit])):
+            for c in range(3):
+                w = np.abs(wk * lw[hit, c])
+                np.add.at(num[:, c], kk, w[:, None] * d)
+                np.add.at(den[:, c], kk, w)
+        dX = np.where(den[..., None] > 1e-9, num / np.maximum(den, 1e-9)[..., None], 0.0)
+        for _ in range(2):          # liscia lungo s, ma non attraverso una piega (spinte opposte)
+            mid = dX[1:-1]
+            prv = np.where(((dX[:-2] * mid).sum(-1) < 0)[..., None], mid, dX[:-2])
+            nxt = np.where(((dX[2:] * mid).sum(-1) < 0)[..., None], mid, dX[2:])
+            dX[1:-1] = 0.25 * prv + 0.5 * mid + 0.25 * nxt
+        X += 0.8 * dX
+    return X
 
 
 class Disposizione:
-    """Il verme giace su un piano: groviglio largo e sovrapposto (statico)
-    più il tratto anteriore che ne esce, con la testa sollevata (animato)."""
+    """Il verme come l'ha posato la simulazione fisica (pila.py): tre file di punti
+    (bordo, asse, bordo) su anelli lungo s. La testa e il collo si sollevano e
+    oscillano piano: è l'unica parte animata."""
 
-    def __init__(self, T, rng):
+    def __init__(self, T, sim):
+        from scipy.interpolate import CubicSpline
+        self._CS = CubicSpline
         self.T = T
-        self.rng = rng
-        self.S = T['S']
-        self._groviglio()
-        self._libero_riposo()
+        self.s = sim['s']
+        self.hw = sim['hw']
+        s_q = np.arange(0.3, self.s[-1], 0.4)
+        self.X0 = separa_strati(self.s, sim['X'].astype(float), s_q, np.interp(s_q, self.s, sim['ht']))
+        self.punti = self.X0[:, 1]
+        self.kL = int(np.searchsorted(self.s, S_LIFT))
+        self._telai_riposo()
 
-    # .............................................................. groviglio
-    def _semi(self, s):
-        """semilarghezza e semispessore alla posizione s."""
-        T = self.T
-        i = np.clip(np.searchsorted(T['s0'], s) - 1, 0, T['N'] - 1)
-        neck = s < NECK_LEN
-        hw = np.where(neck, NECK_HW, T['w'][i] * 0.5)
-        ht = np.where(neck, NECK_HT, T['th'][i] * 0.5)
-        return hw, ht
+    def _telai_riposo(self):
+        X = self.X0[: self.kL + 2]
+        C = X[:, 1]
+        Tg = norm(np.gradient(C, self.s[: self.kL + 2], axis=0))
+        B = X[:, 2] - X[:, 0]
+        B = norm(B - (B * Tg).sum(1, keepdims=True) * Tg)
+        N = np.cross(Tg, B)
+        self.F0 = np.stack([B, N, Tg], -1)        # colonne: B, N, T
+        # se in quel punto il nastro è rovesciato, "su" è -N
+        self.su = 1.0 if N[self.kL, 2] >= 0 else -1.0
+        self.C0 = C
+        self.dC = C[:-1] - C[1:]                  # segmenti verso la testa
 
-    def _groviglio(self):
-        rng = self.rng
-        S = self.S
-        s = np.arange(S_FREE, S + DS, DS)
-        n = len(s)
-        hw, ht = self._semi(s)
-        nz = Rumore1D(rng); nz2 = Rumore1D(rng)
-        # cammino 2D: curvatura casuale, raggio minimo crescente con la larghezza
-        AX, AY = 95.0, 70.0
-        Q = np.array([AX * 0.62, -AY * 0.78])
-        psi = math.atan2(-Q[1], -Q[0]) + 0.5        # entra nel groviglio
-        P = np.zeros((n, 2)); P[0] = Q
-        H = np.zeros(n); H[0] = psi
-        for k in range(1, n):
-            rmin = 2.2 * 2 * hw[k] + 4.0
-            kap = (0.9 * nz(s[k] / 26.0) + 0.45 * nz2(s[k] / 9.0)) / rmin
-            r = math.hypot(P[k - 1, 0] / AX, P[k - 1, 1] / AY)
-            if r > 0.6:
-                to_c = math.atan2(-P[k - 1, 1], -P[k - 1, 0])
-                d = (to_c - psi + math.pi) % (2 * math.pi) - math.pi
-                kap += np.sign(d) * 0.12 * min(1.0, (r - 0.6) / 0.25) ** 1.5
-            psi += kap * DS
-            H[k] = psi
-            P[k] = P[k - 1] + DS * np.array([math.cos(psi), math.sin(psi)])
-        self.Q2 = Q
-        self.psiQ = H[0]
+    def sollevamento(self, t):
+        """Angoli aggiunti (beccheggio verso l'alto, imbardata) lungo il tratto anteriore."""
+        s = self.s[: self.kL]
+        # distribuzione: la piega è nella parte posteriore del tratto, la testa resta diritta
+        wgt = smoothstep(0.25 * S_LIFT, 0.55 * S_LIFT, s) * (1 - smoothstep(0.75 * S_LIFT, S_LIFT, s))
+        wgt = wgt / wgt.sum()
+        pitch = self.su * (0.62 + 0.10 * math.sin(2 * math.pi * t / 7.3 + 1.9)
+                           + 0.05 * math.sin(2 * math.pi * t / 4.1 + 0.3)) * wgt
+        yaw = (0.20 * math.sin(2 * math.pi * t / 6.4 + 0.5) + 0.06 * math.sin(2 * math.pi * t / 3.3)) * wgt
+        # la testa cerca: piccolo movimento in più vicino allo scolice
+        near = np.exp(-s / 2.5); near = near / near.sum()
+        pitch = pitch + self.su * 0.08 * math.sin(2 * math.pi * t / 5.1) * near
+        yaw = yaw + 0.10 * math.sin(2 * math.pi * t / 4.4 + 1.1) * near
+        return pitch, yaw
 
-        # mezze torsioni occasionali: il nastro si gira sul bordo e ricade
-        twist = np.zeros(n)
-        for c in rng.uniform(S_FREE + 300, S - 200, 5):
-            length = rng.uniform(14, 24)
-            twist += np.pi * smoothstep(c - length / 2, c + length / 2, s) * rng.choice([-1, 1])
-        self.twist = twist
+    def righe(self, t):
+        """Le tre file (n,3,3) al tempo t."""
+        X = self.X0.copy()
+        k0 = self.kL
+        pitch, yaw = self.sollevamento(t)
+        F = self.F0[k0].copy(); Cn = self.C0[k0].copy()
+        for k in range(k0 - 1, -1, -1):
+            Fk1 = self.F0[k + 1]
+            loc_seg = Fk1.T @ self.dC[k]          # segmento nel telaio dell'anello successivo
+            loc_F = Fk1.T @ self.F0[k]
+            Q = _rot(np.array([[1.0, 0, 0]]), np.array([pitch[k]]))[0] @ \
+                _rot(np.array([[0, 1.0, 0]]), np.array([yaw[k]]))[0]
+            Cn = Cn + F @ (Q @ loc_seg)
+            F = F @ Q @ loc_F
+            B = F[:, 0]
+            X[k, 1] = Cn
+            X[k, 0] = Cn - B * self.hw[k]
+            X[k, 2] = Cn + B * self.hw[k]
+        return X
 
-        # appoggio: i tratti già posati (da Q verso la coda) stanno sotto.
-        # Vicini calcolati una volta sola (le posizioni 2D non cambiano).
-        cell = 8.0
-        from collections import defaultdict
-        grid = defaultdict(list)
-        Bv = np.stack([-np.sin(H), np.cos(H)], -1)          # normale 2D (larghezza)
-        offs = np.array([-0.8, 0.0, 0.8])
-        cand = [[None] * 3 for _ in range(n)]
-        for k in range(n):
-            for q in range(3):
-                pq = P[k] + Bv[k] * offs[q] * hw[k]
-                gx, gy = int(math.floor(pq[0] / cell)), int(math.floor(pq[1] / cell))
-                lst = []
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        lst += grid.get((gx + dx, gy + dy), [])
-                if lst:
-                    idx = np.array(lst)
-                    idx = idx[np.abs(s[idx] - s[k]) > 3 * (hw[k] + hw[idx]) + 2]
-                    if len(idx):
-                        d = np.hypot(P[idx, 0] - pq[0], P[idx, 1] - pq[1])
-                        idx = idx[d < hw[idx] * 1.02]
-                        if len(idx):
-                            cand[k][q] = idx
-            grid[(int(math.floor(P[k, 0] / cell)), int(math.floor(P[k, 1] / cell)))].append(k)
-        edge = hw * np.abs(np.sin(twist))                 # sul bordo durante la torsione
-        z = ht.copy()
-        sup = np.zeros((n, 3))
-        for it in range(4):
-            for k in range(n):
-                for q in range(3):
-                    idx = cand[k][q]
-                    sup[k, q] = float((z[idx] + ht[idx]).max()) if idx is not None else 0.0
-            zc = np.maximum(sup.max(1) - 0.35 * np.abs(sup[:, 2] - sup[:, 0]), 0) + np.maximum(ht, edge)
-            # rampe: il nastro sale e scende con pendenza limitata
-            slope = 0.32 * DS
-            for k in range(1, n):
-                zc[k] = max(zc[k], zc[k - 1] - slope)
-            for k in range(n - 2, -1, -1):
-                zc[k] = max(zc[k], zc[k + 1] - slope)
-            z = zc
-        roll = 0.6 * np.arctan2(sup[:, 2] - sup[:, 0], 1.6 * hw)
-        # lisciatura leggera
-        def smooth(a, sig):
-            r = int(3 * sig / DS)
-            kern = np.exp(-0.5 * (np.arange(-r, r + 1) * DS / sig) ** 2); kern /= kern.sum()
-            ap = np.concatenate([np.full(r, a[0]), a, np.full(r, a[-1])])
-            return np.convolve(ap, kern, 'valid')
-        z = np.maximum(smooth(z, 1.5), z)
-        z = smooth(z, 1.0)
-        roll = smooth(roll, 2.0)
-        self.pile_s = s
-        self.pile_P = np.column_stack([P, z])
-        self.pile_roll = roll + twist
-        self.center = np.array([P[:, 0].mean(), P[:, 1].mean(), 0.0])
-
-    # .............................................................. tratto libero (riposo)
-    def _libero_riposo(self):
-        """Forma a riposo del tratto anteriore: esce dal groviglio in linea morbida."""
-        rng = self.rng
-        n = int(round(S_FREE / DS)) + 1
-        s = np.linspace(S_FREE, 0, n)            # da Q verso la testa
-        # direzione verso la testa: opposta alla tangente del groviglio in Q
-        psi0 = self.psiQ + np.pi
-        a1, a2 = rng.uniform(0.6, 0.9), rng.uniform(0.3, 0.5)
-        # curvatura dolce, nulla in Q
-        u = (S_FREE - s) / S_FREE
-        kap = (a1 * np.sin(2 * np.pi * u * 0.9 + 0.3) + a2 * np.sin(2 * np.pi * u * 2.1 + 1.7)) / 85.0
-        kap *= smoothstep(0, 0.1, u)
-        psi = psi0 + np.concatenate([[0], np.cumsum(kap[1:] * DS)])
-        self.free_s = s
-        self.free_psi = psi
-
-    # .............................................................. animazione
-    def libero(self, t):
-        """Linea mediana e assi del tratto libero al tempo t (s, da Q alla testa)."""
-        s = self.free_s
-        n = len(s)
-        S = S_FREE
-        # piccole onde che percorrono il tratto; ampiezza crescente verso la testa
-        amp = 0.10 * np.clip(1 - s / S, 0, 1) ** 1.3 * smoothstep(0, 30, S - s)
-        dpsi = amp * (0.6 * np.sin(2 * np.pi * (s / 70 - t / 11.0) + 0.4)
-                      + 0.4 * np.sin(2 * np.pi * (s / 33 + t / 8.0) + 2.1))
-        hz = np.exp(-np.maximum(s, 0) / 4.0)
-        dpsi += hz * 0.22 * np.sin(2 * np.pi * t / 6.4 + 0.5)
-        psi = self.free_psi + dpsi
-        # testa sollevata: beccheggio nell'ultimo tratto
-        lift = 1 - smoothstep(0, 16, s)
-        phi = lift * (0.36 + 0.07 * np.sin(2 * np.pi * t / 7.3 + 1.9)) + hz * 0.10 * np.sin(2 * np.pi * t / 5.1)
-        D = np.stack([np.cos(phi) * np.cos(psi), np.cos(phi) * np.sin(psi), np.sin(phi)], -1)
-        P = np.zeros((n, 3))
-        P[0] = [self.Q2[0], self.Q2[1], 0.0]
-        P[1:] = P[0] + np.cumsum(DS * 0.5 * (D[:-1] + D[1:]), axis=0)
-        # a terra il centro sta a metà spessore; davanti si solleva
-        hw, ht = self._semi(s)
-        P[:, 2] = ht + np.maximum(P[:, 2], 0)
-        # raccordo con la quota del groviglio in Q
-        P[:, 2] += (self.pile_P[0, 2] - ht[0]) * (1 - smoothstep(0, 8, S - s))
-        Tg = -norm(np.gradient(P, axis=0))          # tangente nel verso di s crescente
-        roll = hz * 0.25 * np.sin(2 * np.pi * t / 4.7 + 0.8)
-        return s, P, Tg, roll
-
-    # .............................................................. tutto lo strobilo
-    def linea(self, t):
-        """Linea mediana completa ordinata per s crescente: (s, P, T, rollio)."""
-        fs, fP, fT, froll = self.libero(t)
-        fs, fP, fT, froll = fs[::-1], fP[::-1], fT[::-1], froll[::-1]
-        ps = self.pile_s[1:]; pP = self.pile_P[1:]
-        pT = np.gradient(self.pile_P, DS, axis=0)[1:]
-        proll = self.pile_roll[1:]
-        s = np.concatenate([fs, ps]); P = np.concatenate([fP, pP])
-        Tg = norm(np.concatenate([fT, pT])); roll = np.concatenate([np.broadcast_to(froll, fs.shape), proll])
-        return s, P, Tg, roll
-
-
-def assi(Tg, roll):
-    """Assi del nastro: B (larghezza) orizzontale, N (spessore) verso l'alto, poi rollio."""
-    up = np.array([0.0, 0.0, 1.0])
-    N0 = norm(up - (Tg @ up)[:, None] * Tg)
-    B0 = np.cross(N0, Tg)
-    c, s = np.cos(roll)[:, None], np.sin(roll)[:, None]
-    B = c * B0 + s * N0
-    N = -s * B0 + c * N0
-    return B, N
+    def campiona(self, s, t):
+        """File L, C, R, tangente e semilarghezza del modello fisico alle ascisse s."""
+        X = self.righe(t)
+        out = []
+        for a in range(3):
+            cs = self._CS(self.s, X[:, a], axis=0)
+            out.append(cs(s))
+            if a == 1:
+                Tg = norm(cs(s, 1))
+        return out[0], out[1], out[2], Tg, np.interp(s, self.s, self.hw)
 
 
 def strobilo_vertici(D, A, X, Y, t):
-    """Posizioni dei vertici di tutto lo strobilo al tempo t, e posa della testa."""
-    s, P, Tg, roll = D.linea(t)
-    B, N = assi(Tg, roll)
+    """Posizioni dei vertici di tutto lo strobilo al tempo t, e posa della testa.
+
+    La sezione segue le tre file del modello fisico: una parabola fra bordo,
+    asse e bordo (così il nastro si adagia anche di traverso sugli strati sotto),
+    con lo spessore lungo la normale locale.
+    """
     rs = np.maximum(A['s'], S_STRAIGHT)
-    def interp(arr):
-        return np.stack([np.interp(rs, s, arr[:, c]) for c in range(3)], -1)
-    C = interp(P); Tr = norm(interp(Tg)); Br = interp(B); Nr = interp(N)
+    L, C, R, Tr, hwp = D.campiona(rs, t)
+    H1 = 0.5 * (R - L)
+    H2 = 0.5 * (L + R) - C
+    v = X * (A['hw'] / hwp)[:, None]
+    Q = C[:, None] + v[..., None] * H1[:, None] + (v ** 2)[..., None] * H2[:, None]
+    dQ = H1[:, None] + 2 * v[..., None] * H2[:, None]
+    Nn = norm(np.cross(Tr[:, None, :], dQ))
+    V = Q + Nn * (Y * A['ht'][:, None])[..., None]
     # primo tratto rigido: prosegue in linea retta dalla testa
     head = A['s'] < S_STRAIGHT
-    C[head] = C[head] + (A['s'][head] - S_STRAIGHT)[:, None] * Tr[head]
-    # riortogonalizza
-    Br = norm(Br - (Br * Tr).sum(1, keepdims=True) * Tr)
-    Nr = np.cross(Tr, Br)
-    V = (C[:, None, :] + Br[:, None, :] * (X * A['hw'][:, None])[..., None]
-         + Nr[:, None, :] * (Y * A['ht'][:, None])[..., None])
+    V[head] = V[head] + ((A['s'][head] - S_STRAIGHT)[:, None] * Tr[head])[:, None, :]
+    B0 = norm(H1[0] - (H1[0] @ Tr[0]) * Tr[0])
+    N0 = np.cross(Tr[0], B0)
+    C0 = C[0] + (A['s'][0] - S_STRAIGHT) * Tr[0]
     # posa della testa: origine in s = 0 sul tratto rigido, z = asse anteriore = -T
-    pose = dict(pos=C[0] - A['s'][0] * Tr[0], x=Br[0], y=-Nr[0], z=-Tr[0])
+    pose = dict(pos=C0 - A['s'][0] * Tr[0], x=B0, y=-N0, z=-Tr[0])
     return V.reshape(-1, 3), pose

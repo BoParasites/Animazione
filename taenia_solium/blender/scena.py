@@ -25,6 +25,7 @@ import bpy  # noqa: E402
 import addon_utils  # noqa: E402
 
 import modello as M  # noqa: E402
+import pila as PL  # noqa: E402
 import scolice as SC  # noqa: E402
 import atlante as AT  # noqa: E402
 
@@ -116,6 +117,20 @@ def cached(name, src_files, fn):
     out = fn()
     np.savez_compressed(path, **out)
     return out
+
+
+def pila(T):
+    """Groviglio simulato (pila.py), in cache: dipende solo dal simulatore e dalle proglottidi."""
+    h = hashlib.sha1(open(os.path.join(HERE, 'pila.py'), 'rb').read())
+    for k in ('w', 'th', 'l'):
+        h.update(np.ascontiguousarray(T[k]).tobytes())
+    path = os.path.join(CACHE, f'pila_{h.hexdigest()[:10]}.npz')
+    if not os.path.exists(path):
+        os.makedirs(CACHE, exist_ok=True)
+        print('simulazione del groviglio (una volta sola, ~20 minuti)...', flush=True)
+        np.savez_compressed(path, **PL.simula_pila(T))
+    d = np.load(path)
+    return {k: d[k] for k in d.files}
 
 
 # ------------------------------------------------------------------ materiali
@@ -320,7 +335,7 @@ class Scena:
         T['flip'] = T['poreSide'] < 0
         A = M.anelli(T)
         X, Y, Vv = M.sezione(A)
-        D = M.Disposizione(T, rng)
+        D = M.Disposizione(T, pila(T))
         self.T, self.A, self.X, self.Y, self.D = T, A, X, Y, D
 
         # ---- atlante
@@ -447,7 +462,7 @@ class Scena:
         deg = math.pi / 180
         self.az_w0 = self.psi_h - 92 * deg - 14 * deg
         self.el_w = 34 * deg
-        pts = np.concatenate([D.pile_P[::8], D.libero(0.0)[1][::8]])
+        pts = D.punti[::3]
         self.pile_target, self.d_wide = self._inquadra(pts, self.az_w0 + 4.5 * deg, self.el_w)
 
         n = sc.frame_end + 1
