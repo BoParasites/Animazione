@@ -687,8 +687,8 @@ def main():
         if a.video:
             subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(FPS),
                             '-i', os.path.join(fdir, '%04d.png'),
-                            '-vf', 'noise=alls=3:allf=t,format=yuv420p',
-                            '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-tune', 'film',
+                            '-vf', 'noise=alls=2:allf=t,format=yuv420p',
+                            '-c:v', 'libx264', '-preset', 'slow', '-crf', '21', '-tune', 'film',
                             '-movflags', '+faststart', os.path.abspath(a.video)], check=True)
 
 
