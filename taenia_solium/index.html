@@ -8,11 +8,14 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; }
   #hud {
-    position: fixed; left: 28px; bottom: 24px; color: rgba(255, 250, 240, 0.78);
+    position: fixed; left: 18px; bottom: 16px; color: rgba(255, 250, 240, 0.82);
+    padding: 9px 10px 7px; border-radius: 6px; background: rgba(0, 0, 0, .5);
     font: 15px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     letter-spacing: .02em; pointer-events: none; user-select: none;
+    text-shadow: 0 0 2px #000, 0 0 6px rgba(0, 0, 0, .8);
   }
-  #bar { height: 2px; background: currentColor; margin-bottom: 6px; }
+  #bar { height: 2px; background: currentColor; margin-bottom: 6px;
+    box-shadow: 0 0 3px rgba(0, 0, 0, .9), 0 0 8px rgba(0, 0, 0, .6); }
   #time { position: fixed; right: 16px; bottom: 12px; color: rgba(255,255,255,.35);
     font: 12px ui-monospace, monospace; pointer-events: none; }
   #status { position: fixed; inset: 0; display: grid; place-items: center; color: #999;

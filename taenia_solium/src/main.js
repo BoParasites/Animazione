@@ -153,10 +153,15 @@ const bar = document.getElementById('bar');
 const barLabel = document.getElementById('barlabel');
 const hud = document.getElementById('hud');
 if (params.has('nohud')) hud.classList.add('hidden');
+// lunghezza "tonda" (1, 2, 5 × 10^n) più vicina, in scala logaritmica, a quella voluta
 function niceLength(mm) {
   const p = Math.pow(10, Math.floor(Math.log10(mm)));
-  for (const m of [1, 2, 5, 10]) if (m * p >= mm) return m * p;
-  return 10 * p;
+  let best = p, bestErr = Infinity;
+  for (const m of [1, 2, 5, 10]) {
+    const err = Math.abs(Math.log(m * p / mm));
+    if (err < bestErr) { bestErr = err; best = m * p; }
+  }
+  return best;
 }
 function fmtLen(mm) {
   if (mm >= 10) return `${+(mm / 10).toPrecision(3)} cm`;
@@ -165,7 +170,7 @@ function fmtLen(mm) {
 }
 function updateHUD(dist, viewH) {
   const pxPerMm = (viewH / 2) / (dist * Math.tan(camera.fov * deg / 2));
-  const want = 130 / pxPerMm;
+  const want = 150 / pxPerMm;
   const len = niceLength(want);
   bar.style.width = `${(len * pxPerMm).toFixed(1)}px`;
   barLabel.textContent = fmtLen(len);
@@ -235,6 +240,9 @@ const T_START = parseFloat(params.get('t') || '0');
 
 if (CAPTURE) {
   window.__duration = DURATION;
+  // sfocatura di movimento solo dove lo zoom è veloce (il resto è quasi fermo):
+  // capture.mjs media `samples` sotto-fotogrammi su `shutter` frazioni di fotogramma
+  window.__motionBlur = { from: 6.8, to: 12.2, samples: 4, shutter: 0.5 };
   window.__render = (t) => { renderAt(t); return true; };
   window.__debug = (t) => { const h = strob.update(t); const c = cameraAt(t, h); return { head: h.pos.toArray(), z: h.z.toArray(), x: h.x.toArray(), cam: c.pos.toArray(), target: c.target.toArray(), d: c.dist }; };
   window.__stats = {

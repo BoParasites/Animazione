@@ -11,10 +11,10 @@ con zoom continuo dal verme intero allo scolice.
 | tempo | inquadratura |
 |---|---|
 | 0–6,5 s | campo largo: lo strobilo (~3,5 m) raccolto in un groviglio, il tratto anteriore sottile che sale verso lo scolice |
-| 6,5–17,5 s | zoom continuo lungo il tratto anteriore fino allo scolice (la barra di scala passa da 10 cm a 500 µm) |
+| 6,5–17,5 s | zoom continuo lungo il tratto anteriore fino allo scolice (la barra di scala scende dai centimetri ai micrometri) |
 | 17,5–30 s | primo piano: rotazione attorno allo scolice (4 ventose), poi vista apicale del rostello con la doppia corona di uncini |
 
-La barra in basso a sinistra indica la scala sul piano messo a fuoco (è esatta solo lì).
+La barra in basso a sinistra indica la scala sul piano inquadrato (in prospettiva è esatta solo lì).
 
 ## Comandi (versione interattiva)
 
@@ -26,11 +26,13 @@ La barra in basso a sinistra indica la scala sul piano messo a fuoco (è esatta 
 ```bash
 npm install
 npm run build          # src/ -> taenia.js (bundle unico, niente server necessario)
-npm run video          # esporta taenia_solium.mp4 (Playwright + Chromium + ffmpeg)
+npm run video          # esporta taenia_solium.mp4 (serve Playwright con Chromium, e ffmpeg)
 ```
 
 `capture.mjs` accetta `--fps`, `--width`, `--height`, `--crf`, `--from`, `--to`, `--nohud`, `--out`.
-In software (SwiftShader) servono ~0,6 s a fotogramma a 1080p.
+Nel tratto di zoom veloce (6,8–12,2 s) ogni fotogramma è la media di 4 sotto-fotogrammi
+(sfocatura di movimento, otturatore a 180°); `--nomb` la disattiva, `--mb da:a:campioni` cambia la finestra.
+In software (SwiftShader) l'esportazione a 1080p richiede circa 15 minuti.
 
 ## Cosa c'è nel modello
 
