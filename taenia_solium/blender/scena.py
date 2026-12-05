@@ -1,0 +1,681 @@
+"""Scena Blender/Cycles di Taenia solium e rendering fotogramma per fotogramma.
+
+Uso (con il modulo bpy: pip install bpy numpy scikit-image):
+  python scena.py --anteprima 0,9,16,22,29.5 --res 960x540 --campioni 48
+  python scena.py --video ../taenia_solium_cycles.mp4            # tutto, riprende se interrotto
+  python scena.py --blend taenia.blend                            # salva la scena (fotogramma 0)
+
+Unità: 1 unità Blender = 1 mm (scale_length 0.001), quindi profondità di campo e
+diffusione sottosuperficiale sono in scala reale.
+"""
+import argparse
+import hashlib
+import math
+import os
+import subprocess
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import bpy  # noqa: E402
+import addon_utils  # noqa: E402
+
+import modello as M  # noqa: E402
+import scolice as SC  # noqa: E402
+import atlante as AT  # noqa: E402
+
+FPS = 24
+DURATION = 30.0
+TZ0, TZ1, TEND = 6.5, 17.5, 30.0
+FOV_V = math.radians(30)
+D_CLOSE = 3.6
+CACHE = os.path.join(HERE, 'cache')
+
+
+def smoother(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * x * (x * (6 * x - 15) + 10)
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def dir_from(az, el):
+    return np.array([math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)])
+
+
+# ------------------------------------------------------------------ mesh
+
+def make_mesh(name, V, faces, smooth=True):
+    """faces: array (n, k) oppure lista di array con k diversi (quad e triangoli)."""
+    if not isinstance(faces, (list, tuple)):
+        faces = [faces]
+    me = bpy.data.meshes.new(name)
+    me.vertices.add(len(V))
+    me.vertices.foreach_set('co', np.asarray(V, np.float32).ravel())
+    loops = np.concatenate([np.asarray(f, np.int32).ravel() for f in faces])
+    sizes = np.concatenate([np.full(len(f), f.shape[1], np.int32) for f in faces])
+    me.loops.add(len(loops))
+    me.loops.foreach_set('vertex_index', loops)
+    me.polygons.add(len(sizes))
+    me.polygons.foreach_set('loop_start', np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int32))
+    me.update(calc_edges=True)
+    if smooth:
+        me.shade_smooth()
+    return me
+
+
+def zipper(ia, pa, ib, pb):
+    """Triangoli fra due anelli chiusi (indici, angoli), per cucire scolice e nastro."""
+    oa = np.argsort(pa); ia, pa = ia[oa], pa[oa]
+    ob = np.argsort(pb); ib, pb = ib[ob], pb[ob]
+    na, nb = len(ia), len(ib)
+    ta = np.append(pa, pa[0] + 2 * np.pi); tb = np.append(pb, pb[0] + 2 * np.pi)
+    # allinea l'inizio: il secondo anello parte dal vertice più vicino in angolo
+    j0 = int(np.argmin(np.abs(((pb - pa[0]) + np.pi) % (2 * np.pi) - np.pi)))
+    ib = np.roll(ib, -j0); pb = np.roll(pb, -j0)
+    pb = np.where(pb < pb[0], pb + 2 * np.pi, pb)
+    if pb[0] > pa[0] + np.pi:
+        pb = pb - 2 * np.pi
+    tb = np.append(pb, pb[0] + 2 * np.pi)
+    tris = []
+    i = j = 0
+    while i < na or j < nb:
+        if j >= nb or (i < na and ta[i + 1] <= tb[j + 1]):
+            tris.append((ia[i % na], ia[(i + 1) % na], ib[j % nb])); i += 1
+        else:
+            tris.append((ia[i % na], ib[(j + 1) % nb], ib[j % nb])); j += 1
+    return np.array(tris)
+
+
+def add_point_attr(me, name, values):
+    values = np.asarray(values, np.float32)
+    if values.ndim == 2:
+        a = me.attributes.new(name, 'FLOAT_VECTOR', 'POINT')
+        a.data.foreach_set('vector', values.ravel())
+    else:
+        a = me.attributes.new(name, 'FLOAT', 'POINT')
+        a.data.foreach_set('value', values)
+
+
+def cached(name, src_files, fn):
+    """Calcola fn() una volta e la conserva in cache/, legata al sorgente."""
+    os.makedirs(CACHE, exist_ok=True)
+    h = hashlib.sha1()
+    for f in src_files:
+        h.update(open(os.path.join(HERE, f), 'rb').read())
+    path = os.path.join(CACHE, f'{name}_{h.hexdigest()[:10]}.npz')
+    if os.path.exists(path):
+        d = np.load(path)
+        return {k: d[k] for k in d.files}
+    out = fn()
+    np.savez_compressed(path, **out)
+    return out
+
+
+# ------------------------------------------------------------------ materiali
+
+def node(nt, kind, loc, **props):
+    n = nt.nodes.new(kind)
+    n.location = loc
+    for k, v in props.items():
+        setattr(n, k, v)
+    return n
+
+
+def mix_rgb(nt, loc, fac, a, b):
+    m = node(nt, 'ShaderNodeMix', loc, data_type='RGBA')
+    nt.links.new(fac, m.inputs[0])
+    if isinstance(a, tuple):
+        m.inputs[6].default_value = a
+    else:
+        nt.links.new(a, m.inputs[6])
+    if isinstance(b, tuple):
+        m.inputs[7].default_value = b
+    else:
+        nt.links.new(b, m.inputs[7])
+    return m.outputs[2]
+
+
+def math_node(nt, loc, op, a, b=None):
+    m = node(nt, 'ShaderNodeMath', loc, operation=op)
+    for i, x in enumerate([a, b]):
+        if x is None:
+            continue
+        if isinstance(x, (int, float)):
+            m.inputs[i].default_value = x
+        else:
+            nt.links.new(x, m.inputs[i])
+    return m.outputs[0]
+
+
+def map_range(nt, loc, x, a, b, interp='SMOOTHSTEP'):
+    m = node(nt, 'ShaderNodeMapRange', loc, interpolation_type=interp)
+    nt.links.new(x, m.inputs['Value'])
+    m.inputs['From Min'].default_value = a
+    m.inputs['From Max'].default_value = b
+    return m.outputs['Result']
+
+
+P = {   # parametri del tessuto (colori lineari)
+    'paren': (0.70, 0.64, 0.52, 1),      # parenchima traslucido, crema
+    'uterus': (0.90, 0.88, 0.82, 1),     # utero pieno di uova: bianco latte, opaco
+    'organs': (0.80, 0.70, 0.50, 1),     # organi delle mature: appena più gialli
+    'sss_radius': (1.0, 0.62, 0.38),
+    'sss_scale_paren': 0.15,             # mm
+    'sss_scale_uterus': 0.07,
+    'rough': 0.42,
+    'coat': 0.32, 'coat_rough': 0.10,
+    'sheen': 0.15, 'sheen_rough': 0.45,
+    'bump': 0.008,                       # mm
+}
+
+
+def tissue_material(atlas_img):
+    mat = bpy.data.materials.new('tegumento')
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = node(nt, 'ShaderNodeOutputMaterial', (1400, 0))
+    bsdf = node(nt, 'ShaderNodeBsdfPrincipled', (1100, 0), subsurface_method='RANDOM_WALK')
+    nt.links.new(bsdf.outputs[0], out.inputs[0])
+
+    attr_m = node(nt, 'ShaderNodeAttribute', (-900, 300), attribute_name='maturita')
+    attr_g = node(nt, 'ShaderNodeAttribute', (-900, 100), attribute_name='giunz')
+    uv = node(nt, 'ShaderNodeUVMap', (-900, -100), uv_map='atlante')
+    tex = node(nt, 'ShaderNodeTexImage', (-700, -100), image=atlas_img, interpolation='Linear')
+    nt.links.new(uv.outputs[0], tex.inputs[0])
+    sep = node(nt, 'ShaderNodeSeparateColor', (-450, -100))
+    nt.links.new(tex.outputs['Color'], sep.inputs[0])
+
+    m = attr_m.outputs['Fac']
+    grav = map_range(nt, (-450, 400), m, 0.74, 0.86)
+    matr = math_node(nt, (-250, 300), 'MULTIPLY', map_range(nt, (-450, 250), m, 0.30, 0.48),
+                     math_node(nt, (-450, 150), 'SUBTRACT', 1.0, grav))
+    ut = math_node(nt, (-200, 0), 'MULTIPLY', sep.outputs[0], grav)
+    org = math_node(nt, (-200, -150), 'MULTIPLY', sep.outputs[1], matr)
+
+    # variazioni lente di colore
+    tc = node(nt, 'ShaderNodeAttribute', (-900, -400), attribute_name='riposo')
+    nz = node(nt, 'ShaderNodeTexNoise', (-700, -400))
+    nz.inputs['Scale'].default_value = 0.35
+    nz.inputs['Detail'].default_value = 3.0
+    nt.links.new(tc.outputs['Vector'], nz.inputs['Vector'])
+    vari = map_range(nt, (-450, -400), nz.outputs['Fac'], 0.3, 0.7, 'LINEAR')
+
+    col = mix_rgb(nt, (100, 200), ut, P['paren'], P['uterus'])
+    col = mix_rgb(nt, (300, 200), math_node(nt, (100, 0), 'MULTIPLY', org, 0.45), col, P['organs'])
+    # solco fra proglottidi un poco più scuro, macchie lente
+    dark = math_node(nt, (300, 0), 'SUBTRACT', 1.0, math_node(nt, (100, -100), 'MULTIPLY', attr_g.outputs['Fac'], 0.30))
+    shade = math_node(nt, (500, 0), 'MULTIPLY', dark, math_node(nt, (300, -200), 'ADD', 0.92, math_node(nt, (100, -250), 'MULTIPLY', vari, 0.16)))
+    cm = node(nt, 'ShaderNodeMix', (850, 200), data_type='RGBA', blend_type='MULTIPLY')
+    cm.inputs[0].default_value = 1.0
+    nt.links.new(col, cm.inputs[6])
+    comb = node(nt, 'ShaderNodeCombineColor', (700, 0))
+    for i in range(3):
+        nt.links.new(shade, comb.inputs[i])
+    nt.links.new(comb.outputs[0], cm.inputs[7])
+    nt.links.new(cm.outputs[2], bsdf.inputs['Base Color'])
+
+    bsdf.inputs['Subsurface Weight'].default_value = 1.0
+    bsdf.inputs['Subsurface Radius'].default_value = P['sss_radius']
+    sc_scale = math_node(nt, (700, -300), 'ADD', P['sss_scale_paren'],
+                         math_node(nt, (500, -300), 'MULTIPLY', ut, P['sss_scale_uterus'] - P['sss_scale_paren']))
+    nt.links.new(sc_scale, bsdf.inputs['Subsurface Scale'])
+    bsdf.inputs['Roughness'].default_value = P['rough']
+    bsdf.inputs['Coat Weight'].default_value = P['coat']
+    bsdf.inputs['Coat Roughness'].default_value = P['coat_rough']
+    bsdf.inputs['Coat IOR'].default_value = 1.33
+    bsdf.inputs['Sheen Weight'].default_value = P['sheen']
+    bsdf.inputs['Sheen Roughness'].default_value = P['sheen_rough']
+    bsdf.inputs['IOR'].default_value = 1.40
+
+    # grana fine: rughe e irregolarità del tegumento
+    nz2 = node(nt, 'ShaderNodeTexNoise', (500, -600))
+    nz2.inputs['Scale'].default_value = 28.0
+    nz2.inputs['Detail'].default_value = 6.0
+    nz2.inputs['Roughness'].default_value = 0.55
+    nt.links.new(tc.outputs['Vector'], nz2.inputs['Vector'])
+    bump = node(nt, 'ShaderNodeBump', (850, -500))
+    bump.inputs['Strength'].default_value = 1.0
+    bump.inputs['Distance'].default_value = P['bump']
+    nt.links.new(nz2.outputs['Fac'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Coat Normal'])   # il velo umido segue la grana
+    return mat
+
+
+def hook_material():
+    mat = bpy.data.materials.new('uncini')
+    mat.use_nodes = True
+    nt = mat.node_tree
+    b = nt.nodes.get('Principled BSDF')
+    b.inputs['Base Color'].default_value = (0.46, 0.31, 0.12, 1)
+    b.inputs['Roughness'].default_value = 0.28
+    b.inputs['Subsurface Weight'].default_value = 0.45
+    b.inputs['Subsurface Radius'].default_value = (1.0, 0.55, 0.25)
+    b.inputs['Subsurface Scale'].default_value = 0.012
+    b.inputs['Coat Weight'].default_value = 0.35
+    b.inputs['Coat Roughness'].default_value = 0.08
+    b.inputs['IOR'].default_value = 1.55
+    return mat
+
+
+def world():
+    w = bpy.data.worlds.new('nero')
+    bpy.context.scene.world = w
+    w.use_nodes = True
+    nt = w.node_tree
+    nt.nodes.clear()
+    out = node(nt, 'ShaderNodeOutputWorld', (600, 0))
+    lp = node(nt, 'ShaderNodeLightPath', (0, 200))
+    bg_cam = node(nt, 'ShaderNodeBackground', (200, 100))
+    bg_cam.inputs['Color'].default_value = (0, 0, 0, 1)
+    # per riflessi e luce indiretta: ambiente tenue, più chiaro dall'alto
+    tc = node(nt, 'ShaderNodeTexCoord', (-400, -100))
+    sep = node(nt, 'ShaderNodeSeparateXYZ', (-200, -100))
+    nt.links.new(tc.outputs['Generated'], sep.inputs[0])
+    ramp = map_range(nt, (0, -100), sep.outputs['Z'], -0.2, 1.0, 'LINEAR')
+    bg = node(nt, 'ShaderNodeBackground', (200, -100))
+    bg.inputs['Color'].default_value = (0.55, 0.60, 0.68, 1)
+    s = math_node(nt, (100, -250), 'MULTIPLY', ramp, 0.05)
+    nt.links.new(s, bg.inputs['Strength'])
+    mix = node(nt, 'ShaderNodeMixShader', (400, 0))
+    nt.links.new(lp.outputs['Is Camera Ray'], mix.inputs[0])
+    nt.links.new(bg.outputs[0], mix.inputs[1])
+    nt.links.new(bg_cam.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs[0])
+
+
+# ------------------------------------------------------------------ scena
+
+LIGHTS = {   # direzioni nello spazio camera (x destra, y su, z verso la camera)
+    'chiave': dict(d=(-0.55, 0.62, 0.56), col=(1.0, 0.95, 0.88), p=30.0, size=0.9),
+    'contro': dict(d=(0.62, 0.42, -0.66), col=(0.88, 0.93, 1.0), p=26.0, size=0.6),
+    'contro2': dict(d=(-0.78, -0.22, -0.58), col=(1.0, 0.90, 0.80), p=10.0, size=0.6),
+    'riemp': dict(d=(0.75, -0.25, 0.60), col=(0.85, 0.90, 1.0), p=4.0, size=1.2),
+}
+
+
+class Scena:
+    def __init__(self, seed=7, campioni=64, res=(1920, 1080), mb=True):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        addon_utils.enable('cycles', default_set=True)
+        sc = bpy.context.scene
+        self.sc = sc
+        sc.unit_settings.system = 'METRIC'
+        sc.unit_settings.scale_length = 0.001
+        sc.unit_settings.length_unit = 'MILLIMETERS'
+        sc.render.fps = FPS
+        sc.frame_start = 0
+        sc.frame_end = int(DURATION * FPS) - 1
+
+        rng = np.random.default_rng(seed)
+        T = M.tabella(rng)
+        T['flip'] = T['poreSide'] < 0
+        A = M.anelli(T)
+        X, Y, Vv = M.sezione(A)
+        D = M.Disposizione(T, rng)
+        self.T, self.A, self.X, self.Y, self.D = T, A, X, Y, D
+
+        # ---- atlante
+        hsh = hashlib.sha1(open(os.path.join(HERE, 'atlante.py'), 'rb').read()).hexdigest()[:10]
+        atlas_path = os.path.join(CACHE, f'atlante_{hsh}.png')
+        if not os.path.exists(atlas_path):
+            os.makedirs(CACHE, exist_ok=True)
+            px = AT.genera()
+            img = bpy.data.images.new('atlante', px.shape[1], px.shape[0], float_buffer=False)
+            img.pixels.foreach_set(px.ravel())
+            img.filepath_raw = atlas_path
+            img.file_format = 'PNG'
+            img.save()
+            bpy.data.images.remove(img)
+        atlas = bpy.data.images.load(atlas_path)
+        atlas.colorspace_settings.name = 'Non-Color'
+
+        tissue = tissue_material(atlas)
+        hooks_m = hook_material()
+
+        # ---- strobilo + scolice: un'unica mesh (un solo volume per la diffusione
+        #      sottosuperficiale, nessuna intersezione alla giunzione)
+        geo = cached('scolice', ['scolice.py', 'modello.py'], self._scolice_geo)
+        self.sV = geo['V']
+        nS = A['R'] * M.K
+        V0, pose0 = M.strobilo_vertici(D, A, X, Y, 0.0)
+        Fq = M.facce_anelli(A['R'])
+        Ft = geo['F'] + nS
+        # cucitura: primo anello del nastro (coordinate della testa) e bordo dello scolice
+        ring_local = np.column_stack([X[0] * A['hw'][0], -Y[0] * A['ht'][0]])
+        pa = np.arctan2(ring_local[:, 1] / M.NECK_HT, ring_local[:, 0] / M.NECK_HW) % (2 * np.pi)
+        loop = geo['loop']
+        lb = self.sV[loop]
+        pb = np.arctan2(lb[:, 1] / M.NECK_HT, lb[:, 0] / M.NECK_HW) % (2 * np.pi)
+        Fb = zipper(np.arange(M.K), pa, loop + nS, pb)
+        Vall = np.concatenate([V0, self._scolice_mondo(pose0)])
+        # orientamento: normali verso l'esterno rispetto all'asse della testa
+        tri = Vall[Fb]
+        nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        rad = tri.mean(1) - pose0['pos']
+        rad -= (rad @ pose0['z'])[:, None] * pose0['z']
+        if (nrm * rad).sum(1).mean() < 0:
+            Fb = Fb[:, ::-1]
+        me = make_mesh('verme', Vall, [Fq, Ft, Fb])
+        uvl = me.uv_layers.new(name='atlante')
+        uv = np.zeros((len(Fq) * 4 + len(Ft) * 3 + len(Fb) * 3, 2), np.float32)
+        uv[:len(Fq) * 4] = M.uv_atlante(T, A, Vv)
+        uvl.data.foreach_set('uv', uv.ravel())
+        add_point_attr(me, 'maturita', np.concatenate([np.repeat(A['xm'], M.K), np.full(len(self.sV), -0.02)]))
+        add_point_attr(me, 'giunz', np.concatenate([np.repeat(A['giunz'], M.K), np.zeros(len(self.sV))]))
+        # coordinate di riposo (sistema della testa): la grana della superficie resta
+        # attaccata al tessuto anche quando il verme si muove
+        rest_s = np.stack([X * A['hw'][:, None], -Y * A['ht'][:, None],
+                           np.broadcast_to(-A['s'][:, None], X.shape)], -1).reshape(-1, 3)
+        add_point_attr(me, 'riposo', np.concatenate([rest_s, self.sV]))
+        me.materials.append(tissue)
+        self.strob = bpy.data.objects.new('verme', me)
+        sc.collection.objects.link(self.strob)
+
+        # ---- uncini, figli di un empty che segue la testa
+        self.testa = bpy.data.objects.new('testa', None)
+        sc.collection.objects.link(self.testa)
+        hV, hF = SC.corona()
+        hme = make_mesh('uncini', hV, hF)
+        hme.materials.append(hooks_m)
+        ho = bpy.data.objects.new('uncini', hme)
+        ho.parent = self.testa
+        sc.collection.objects.link(ho)
+        sub = ho.modifiers.new('suddivisione', 'SUBSURF')
+        sub.levels = 1; sub.render_levels = 1
+
+        world()
+        self._luci()
+        self._camera()
+        self._render(campioni, res, mb)
+
+    # .................................................................
+    @staticmethod
+    def _scolice_geo():
+        t = time.time()
+        V, F = SC.poligonizza()
+        V = SC.proietta(V)
+        loop = SC.bordo(F)
+        print(f'  scolice: {len(V)} vertici, {len(F)} triangoli, bordo {len(loop)} in {time.time() - t:.1f} s', flush=True)
+        return dict(V=V, F=F, loop=loop)
+
+    def _scolice_mondo(self, pose):
+        V = self.sV
+        return (pose['pos'][None] + V[:, 0:1] * pose['x'][None] + V[:, 1:2] * pose['y'][None]
+                + V[:, 2:3] * pose['z'][None])
+
+    def _luci(self):
+        self.lights = {}
+        for name, L in LIGHTS.items():
+            ld = bpy.data.lights.new(name, 'AREA')
+            ld.shape = 'DISK'
+            ld.color = L['col']
+            ob = bpy.data.objects.new(name, ld)
+            self.sc.collection.objects.link(ob)
+            self.lights[name] = (ob, L)
+
+    def head_pose(self, t):
+        _, pose = M.strobilo_vertici(self.D, self.A, self.X, self.Y, t)
+        return pose
+
+    # ..................................................... regia della camera
+    def _camera(self):
+        sc = self.sc
+        cd = bpy.data.cameras.new('camera')
+        cd.sensor_fit = 'VERTICAL'
+        cd.sensor_height = 24.0
+        cd.lens = 12.0 / math.tan(FOV_V / 2)
+        cd.dof.use_dof = True
+        cam = bpy.data.objects.new('camera', cd)
+        cam.rotation_mode = 'QUATERNION'
+        sc.collection.objects.link(cam)
+        sc.camera = cam
+        self.cam = cam
+
+        # inquadratura d'insieme: tutto il verme
+        D = self.D
+        pose_c = self.head_pose(TZ1)
+        self.psi_h = math.atan2(pose_c['z'][1], pose_c['z'][0])
+        deg = math.pi / 180
+        self.az_w0 = self.psi_h - 92 * deg - 14 * deg
+        self.el_w = 34 * deg
+        pts = np.concatenate([D.pile_P[::8], D.libero(0.0)[1][::8]])
+        self.pile_target, self.d_wide = self._inquadra(pts, self.az_w0 + 4.5 * deg, self.el_w)
+
+        n = sc.frame_end + 1
+        self.cam_track = []
+        qprev = None
+        for f in range(n):
+            t = f / FPS
+            pos, target, d = self.regia(t)
+            fwd = target - pos; fwd /= np.linalg.norm(fwd)
+            right = np.cross(fwd, [0, 0, 1.0]); right /= np.linalg.norm(right)
+            up = np.cross(right, fwd)
+            from mathutils import Matrix
+            R = Matrix(((right[0], up[0], -fwd[0]), (right[1], up[1], -fwd[1]), (right[2], up[2], -fwd[2])))
+            q = R.to_quaternion()
+            if qprev is not None and q.dot(qprev) < 0:
+                q.negate()
+            qprev = q
+            cam.location = pos
+            cam.rotation_quaternion = q
+            cam.keyframe_insert('location', frame=f)
+            cam.keyframe_insert('rotation_quaternion', frame=f)
+            cd.dof.focus_distance = float(d)
+            # apertura: diaframma che si chiude meno alle piccole scale (look da macro)
+            k = (math.log(self.d_wide) - math.log(d)) / (math.log(self.d_wide) - math.log(D_CLOSE))
+            alpha = math.exp(lerp(math.log(0.004), math.log(0.030), min(1, max(0, k))))
+            # Cycles calcola il diaframma in metri (ignora scale_length): apertura in mm -> lens·1e-3/A
+            cd.dof.aperture_fstop = cd.lens * 1e-3 / (alpha * d * float(os.environ.get('DOF_K', '1')))
+            cd.dof.keyframe_insert('focus_distance', frame=f)
+            cd.dof.keyframe_insert('aperture_fstop', frame=f)
+            cd.clip_start = max(0.002, d * 0.01)
+            cd.clip_end = d * 4 + 1000
+            cd.keyframe_insert('clip_start', frame=f)
+            cd.keyframe_insert('clip_end', frame=f)
+            self.cam_track.append((pos, target, d))
+        for ad in (cam.animation_data, cd.animation_data):
+            if ad and ad.action:
+                for fc in _fcurves(ad):
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = 'LINEAR'
+
+    @staticmethod
+    def _inquadra(pts, az, el, mx=0.86, my=0.80):
+        """Bersaglio e distanza perché tutti i punti stiano nel fotogramma."""
+        dv = dir_from(az, el); fwd = -dv
+        right = np.cross(fwd, [0, 0, 1.0]); right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        c0 = pts.mean(0)
+        target = c0.copy()
+        tv = math.tan(FOV_V / 2); th = tv * 16 / 9
+        for _ in range(4):
+            lo, hi = 1.0, 1e5
+            for _ in range(60):
+                d = math.sqrt(lo * hi)
+                v = pts - (target + dv * d)
+                z = v @ fwd
+                ok = (z > 0).all() and (np.abs(v @ right) / z).max() < th * mx and (np.abs(v @ up) / z).max() < tv * my
+                hi, lo = (d, lo) if ok else (hi, d)
+            v = pts - (target + dv * hi)
+            z = v @ fwd
+            xr = (v @ right) / z; yu = (v @ up) / z
+            # ricentra sul fotogramma
+            target = target + right * (xr.max() + xr.min()) / 2 * hi + up * (yu.max() + yu.min()) / 2 * hi
+        return target, hi
+
+    def regia(self, t):
+        pose = self.head_pose(t)
+        headC = pose['pos'] + pose['z'] * 0.45
+        rostC = pose['pos'] + pose['z'] * 0.82
+        deg = math.pi / 180
+        azc0 = self.psi_h - 92 * deg
+        azc1 = self.psi_h + 28 * deg
+        az_w0 = self.az_w0
+        el_w = self.el_w
+        if t < TZ0:
+            az = az_w0 + 9 * deg * (t / TZ0); el = el_w; d = self.d_wide
+            target = self.pile_target.copy()
+        elif t < TZ1:
+            u = (t - TZ0) / (TZ1 - TZ0)
+            e = smoother(u)
+            d = math.exp(lerp(math.log(self.d_wide), math.log(D_CLOSE), e))
+            ea = smoother((u - 0.05) / 0.9)
+            az = lerp(az_w0 + 9 * deg, azc0, ea)
+            el = lerp(el_w, 8 * deg, ea)
+            g = min(1.0, max(0.0, (d - D_CLOSE) / (self.d_wide - D_CLOSE))) ** 2.0
+            target = headC + g * (self.pile_target - headC)
+        else:
+            u = (t - TZ1) / (TEND - TZ1)
+            orbit = smoother(u / 0.85)
+            az = lerp(azc0, azc1, orbit)
+            el = 8 * deg + 32 * deg * smoother((u - 0.35) / 0.6)
+            push = smoother((u - 0.55) / 0.45)
+            d = lerp(D_CLOSE, 2.0, push)
+            target = headC + (rostC - headC) * push
+        pos = target + dir_from(az, el) * d
+        return pos, target, d
+
+    # ..................................................... impostazioni di rendering
+    def _render(self, campioni, res, mb):
+        sc = self.sc
+        sc.render.engine = 'CYCLES'
+        cy = sc.cycles
+        cy.device = 'CPU'
+        cy.samples = campioni
+        cy.use_adaptive_sampling = True
+        cy.adaptive_threshold = 0.025
+        cy.use_denoising = True
+        cy.denoiser = 'OPENIMAGEDENOISE'
+        cy.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+        cy.denoising_prefilter = 'ACCURATE'
+        cy.max_bounces = 8
+        cy.diffuse_bounces = 3
+        cy.glossy_bounces = 3
+        cy.transmission_bounces = 6
+        cy.transparent_max_bounces = 8
+        cy.volume_bounces = 0
+        cy.caustics_reflective = False
+        cy.caustics_refractive = False
+        cy.sample_clamp_indirect = 4.0
+        sc.render.resolution_x, sc.render.resolution_y = res
+        sc.render.resolution_percentage = 100
+        sc.render.use_persistent_data = True
+        sc.render.use_motion_blur = mb
+        sc.render.motion_blur_shutter = 0.5
+        sc.render.image_settings.file_format = 'PNG'
+        sc.render.image_settings.color_depth = '16'
+        sc.view_settings.view_transform = 'AgX'
+        sc.view_settings.exposure = 0.0
+
+    # ..................................................... aggiornamento per fotogramma
+    def aggiorna(self, f):
+        t = f / FPS
+        self.sc.frame_set(f)
+        V, pose = M.strobilo_vertici(self.D, self.A, self.X, self.Y, t)
+        V = np.concatenate([V, self._scolice_mondo(pose)])
+        me = self.strob.data
+        me.vertices.foreach_set('co', V.astype(np.float32).ravel())
+        me.update()
+        from mathutils import Matrix
+        x, y, z, p = pose['x'], pose['y'], pose['z'], pose['pos']
+        self.testa.matrix_world = Matrix(((x[0], y[0], z[0], p[0]), (x[1], y[1], z[1], p[1]),
+                                          (x[2], y[2], z[2], p[2]), (0, 0, 0, 1)))
+        # luci solidali con la camera, scalate con l'inquadratura
+        pos, target, d = self.cam_track[f]
+        cam = self.cam
+        R = cam.rotation_quaternion.to_matrix()
+        right = np.array(R.col[0]); upv = np.array(R.col[1]); back = np.array(R.col[2])
+        view = 2 * d * math.tan(FOV_V / 2) * 16 / 9
+        for ob, L in self.lights.values():
+            dv = L['d'][0] * right + L['d'][1] * upv + L['d'][2] * back
+            dv /= np.linalg.norm(dv)
+            ob.location = target + dv * view * 2.0
+            ob.rotation_mode = 'QUATERNION'
+            from mathutils import Vector
+            ob.rotation_quaternion = Vector(-dv).to_track_quat('-Z', 'Y')
+            ob.data.size = view * L['size']
+            ob.data.energy = L['p'] * view * view
+        return t
+
+
+def _fcurves(ad):
+    act = ad.action
+    if hasattr(act, 'fcurves'):
+        try:
+            return list(act.fcurves)
+        except Exception:
+            pass
+    out = []
+    for layer in getattr(act, 'layers', []):
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                out += list(bag.fcurves)
+    return out
+
+
+# ------------------------------------------------------------------ comandi
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--anteprima', help='tempi in secondi, separati da virgole')
+    ap.add_argument('--fotogrammi', help='intervallo a:b (fotogrammi)')
+    ap.add_argument('--video', help='file mp4 da comporre alla fine')
+    ap.add_argument('--res', default='1920x1080')
+    ap.add_argument('--campioni', type=int, default=64)
+    ap.add_argument('--out', default=os.path.join(HERE, 'out'))
+    ap.add_argument('--blend')
+    ap.add_argument('--nomb', action='store_true')
+    a = ap.parse_args()
+    res = tuple(int(v) for v in a.res.split('x'))
+    t0 = time.time()
+    S = Scena(campioni=a.campioni, res=res, mb=not a.nomb)
+    print(f'scena pronta in {time.time() - t0:.1f} s', flush=True)
+    sc = S.sc
+    if a.blend:
+        S.aggiorna(0)
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(a.blend))
+    if a.anteprima:
+        os.makedirs(a.out, exist_ok=True)
+        for tt in [float(x) for x in a.anteprima.split(',')]:
+            f = int(round(tt * FPS))
+            S.aggiorna(f)
+            sc.render.filepath = os.path.join(a.out, f'anteprima_{tt:05.1f}.png')
+            t1 = time.time()
+            bpy.ops.render.render(write_still=True)
+            print(f't={tt}: {time.time() - t1:.1f} s', flush=True)
+    if a.fotogrammi or a.video:
+        fdir = os.path.join(a.out, 'fotogrammi')
+        os.makedirs(fdir, exist_ok=True)
+        f0, f1 = (int(x) for x in (a.fotogrammi or f'0:{sc.frame_end + 1}').split(':'))
+        done = 0
+        t1 = time.time()
+        for f in range(f0, f1):
+            path = os.path.join(fdir, f'{f:04d}.png')
+            if os.path.exists(path):
+                continue
+            S.aggiorna(f)
+            sc.render.filepath = path + '.tmp.png'
+            bpy.ops.render.render(write_still=True)
+            os.replace(path + '.tmp.png', path)
+            done += 1
+            el = time.time() - t1
+            print(f'fotogramma {f}  ({el / done:.1f} s/fotogramma)', flush=True)
+        if a.video:
+            subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(FPS),
+                            '-i', os.path.join(fdir, '%04d.png'),
+                            '-vf', 'noise=alls=3:allf=t,format=yuv420p',
+                            '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-tune', 'film',
+                            '-movflags', '+faststart', os.path.abspath(a.video)], check=True)
+
+
+if __name__ == '__main__':
+    main()
