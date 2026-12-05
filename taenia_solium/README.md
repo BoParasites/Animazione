@@ -1,66 +1,140 @@
 # Taenia solium adulta — animazione 3D
 
-Animazione in tempo reale (three.js) di una *Taenia solium* adulta su sfondo nero,
-con zoom continuo dal verme intero allo scolice.
+*Taenia solium* adulta su sfondo nero, con zoom continuo dal verme intero allo scolice.
+Ci sono due versioni con la stessa regia:
 
-- `taenia_solium.mp4` — video esportato, 1920×1080, 30 fps, 30 s
-- `index.html` — versione interattiva (apribile direttamente da file, serve WebGL2)
+- `taenia_solium_cycles.mp4` — **versione realistica** (Blender, path tracing Cycles), 1920×1080, 24 fps, 30 s.
+  Sorgenti in `blender/`.
+- `taenia_solium.mp4` — prima versione in tempo reale (three.js), 1920×1080, 30 fps, 30 s.
+  È più schematica. `index.html` è la sua versione interattiva.
 
 ## Sequenza (30 s)
 
 | tempo | inquadratura |
 |---|---|
 | 0–6,5 s | campo largo: lo strobilo (~3,5 m) raccolto in un groviglio, il tratto anteriore sottile che sale verso lo scolice |
-| 6,5–17,5 s | zoom continuo lungo il tratto anteriore fino allo scolice (la barra di scala scende dai centimetri ai micrometri) |
+| 6,5–17,5 s | zoom continuo lungo il tratto anteriore fino allo scolice |
 | 17,5–30 s | primo piano: rotazione attorno allo scolice (4 ventose), poi vista apicale del rostello con la doppia corona di uncini |
+
+---
+
+## Versione realistica (Blender / Cycles)
+
+### Cosa c'è nel modello
+
+- **Strobilo**: 900 proglottidi, ~3,5 m. Una sola superficie (strobilo, collo e scolice cuciti insieme),
+  così la luce si diffonde nel tessuto senza giunzioni. Le immature sono più larghe che lunghe,
+  le mature circa quadrate e le gravide più lunghe che larghe (~12 × 5,5 mm). Il margine posteriore
+  di ogni proglottide sporge su quella successiva. I pori genitali sono laterali e alternano lato in modo irregolare.
+- **Organi visti per trasparenza**: un atlante di tessere disegnato proceduralmente (`atlante.py`).
+  Nelle gravide c'è l'utero con un tronco mediano e 7–13 rami laterali per lato. Nelle mature ci sono
+  testicoli, ovaio trilobato, ghiandola vitellina, vagina e dotto deferente.
+- **Scolice** largo ~0,8 mm, con superficie implicita (SDF) poligonizzata a 5 µm (`scolice.py`):
+  - 4 ventose a coppa, con parete spessa e cavità profonda;
+  - rostello a cupola;
+  - 13 uncini grandi (0,16 mm) e 13 piccoli (0,12 mm) in due corone alternate. Il manico resta
+    sotto il tegumento, mentre lama e guardia escono dal bordo del rostello e piegano all'indietro.
+- **Tessuto**:
+  - diffusione sottosuperficiale (random walk) con il percorso medio in scala reale (decimi di millimetro);
+  - velo umido lucido;
+  - grana fine ancorata al tessuto (non "scivola" quando il verme si muove).
+- **Groviglio**: un cammino casuale nel piano con anse strette. I tratti posati dopo stanno sopra quelli
+  già a terra (rampe a pendenza limitata, nastro che si inclina sull'appoggio) e ci sono alcune mezze torsioni.
+- **Movimento**: lente ondulazioni del tratto anteriore e la testa sollevata che oscilla.
+- **Camera**: profondità di campo da macrofotografia (più corta man mano che ci si avvicina)
+  e sfocatura di movimento della camera.
+
+### Ricostruire
+
+Serve Python 3.13 (il modulo `bpy` 5.3 è distribuito per quella versione) e ffmpeg.
+
+```bash
+python3.13 -m venv bl
+```
+
+```bash
+./bl/bin/pip install bpy==5.3.0 numpy scikit-image
+```
+
+Fotogrammi di prova in `blender/out/` (tempi in secondi):
+
+```bash
+./bl/bin/python blender/scena.py --anteprima 0,16,29.5 --res 1280x720 --campioni 32
+```
+
+Render completo e video. Se si interrompe, rilanciandolo riparte dai fotogrammi mancanti:
+
+```bash
+./bl/bin/python blender/scena.py --video taenia_solium_cycles.mp4 --campioni 32
+```
+
+Altre opzioni: `--fotogrammi a:b` (solo un intervallo), `--res LxA`, `--nomb` (senza sfocatura di movimento),
+`--blend file.blend` (salva la scena per aprirla in Blender). La geometria dello scolice e l'atlante vengono
+calcolati una volta e messi in `blender/cache/`.
+Su una CPU a 4 core un fotogramma 1080p a 32 campioni richiede 15–40 s, quindi il video intero richiede qualche ora.
+
+### Limiti (da sapere prima di usarlo a scopo didattico)
+
+- **Uncini**: numero, disposizione e lunghezze rientrano nei valori misurati. Lo **spessore** invece è
+  circa 1,5 volte quello reale (~20 µm per i grandi, ~14 µm per i piccoli), per renderli leggibili a questa
+  distanza. Il profilo (manico, guardia, lama) è approssimato.
+- **Ventose**: non ho trovato un diametro di riferimento. Le dimensioni (~0,44 mm all'esterno,
+  apertura ~0,26 mm) sono proporzionate a occhio.
+- **Collo**: 6 mm. Ho trovato solo una fonte non verificata (5–10 mm), quindi il valore è **indicativo**.
+- **Spessore delle proglottidi** (fino a ~1 mm nelle gravide): stima, non misura.
+- **Organi**: la disposizione è schematica. Serve a dare la giusta "grana" vista per trasparenza, non è una tavola anatomica.
+- **Larghezza e lunghezza delle proglottidi**: curve morbide fra pochi valori di letteratura.
+- **Regia**: il groviglio con la testa sollevata è una scelta di regia. Nell'intestino il verme non sta così.
+  I movimenti sono plausibili ma non derivati da misure.
+- **Colore**: quello di un esemplare fresco (bianco crema, traslucido), non di un preparato colorato.
+
+---
+
+## Versione in tempo reale (three.js)
+
+### Comandi (versione interattiva)
+
+- `Spazio` pausa · `←` / `→` indietro/avanti di 1 s · `H` mostra/nasconde la barra di scala · `F` camera libera (mouse)
+- parametri URL: `?t=18` parte da 18 s, `?nohud` senza barra
 
 La barra in basso a sinistra indica la scala sul piano inquadrato (in prospettiva è esatta solo lì).
 
-## Comandi (versione interattiva)
-
-- `Spazio` pausa · `←` / `→` indietro/avanti di 1 s · `H` mostra/nasconde la barra · `F` camera libera (mouse)
-- parametri URL: `?t=18` parte da 18 s, `?nohud` senza barra
-
-## Ricostruire
+### Ricostruire
 
 ```bash
 npm install
+```
+
+```bash
 npm run build          # src/ -> taenia.js (bundle unico, niente server necessario)
+```
+
+```bash
 npm run video          # esporta taenia_solium.mp4 (serve Playwright con Chromium, e ffmpeg)
 ```
 
 `capture.mjs` accetta `--fps`, `--width`, `--height`, `--crf`, `--from`, `--to`, `--nohud`, `--out`.
 Nel tratto di zoom veloce (6,8–12,2 s) ogni fotogramma è la media di 4 sotto-fotogrammi
-(sfocatura di movimento, otturatore a 180°); `--nomb` la disattiva, `--mb da:a:campioni` cambia la finestra.
+(sfocatura di movimento, otturatore a 180°). `--nomb` la disattiva, `--mb da:a:campioni` cambia la finestra.
 In software (SwiftShader) l'esportazione a 1080p richiede circa 15 minuti.
 
-## Cosa c'è nel modello
+In questa versione il collo è lungo 3,5 mm (valore indicativo) e gli uncini sono più schematici.
 
-- **Strobilo**: 900 proglottidi, un'unica superficie aggiornata a ogni fotogramma.
-  Immature più larghe che lunghe, mature circa quadrate, gravide più lunghe che larghe
-  (~12 × 5,5 mm). Pori genitali laterali che alternano lato in modo irregolare. Nelle gravide,
-  utero con tronco mediano e 7–13 rami laterali per lato (visibile per trasparenza, volutamente tenue).
-- **Collo** non segmentato, poi segmentazione che compare gradualmente.
-- **Scolice** ~1 mm: 4 ventose, rostello con due corone di uncini (13 grandi + 13 piccoli),
-  costruito come superficie implicita (SDF) poligonizzata.
-- **Movimento**: onde di contrazione lungo lo strobilo e lente oscillazioni del tratto anteriore e dello scolice;
-  le ventose pulsano.
+---
 
 ## Fonti per le dimensioni
 
-Lunghezza totale 2–7 m e scolice con 4 ventose e rostello armato: CDC DPDx. Numero di proglottidi
-(fino a ~1000), forma delle gravide, 7–13 rami uterini laterali, due corone di uncini (in genere 13 + 13,
-22–32 in tutto), scolice ~1 mm: incrociati fra le altre fonti qui sotto.
+- Lunghezza totale 2–7 m, scolice con 4 ventose e rostello armato, due file di uncini grandi e piccoli
+  (in genere 13 + 13): CDC DPDx.
+- Numero di proglottidi (fino a ~1000), forma delle gravide, 7–13 rami uterini laterali, 22–32 uncini,
+  scolice ~1 mm: incrociati fra le altre fonti qui sotto.
+- Uncini: in media 142 (100–175) × 20 µm i grandi e 111 (55–135) × 14 µm i piccoli (studio su cisticerci
+  di suino, 2001, PDF sul sito della Mahidol University). Wikipedia dà ~180 e ~130 µm.
+
+Link:
 
 - CDC DPDx, *Taeniasis*: https://www.cdc.gov/dpdx/taeniasis
 - University of Nebraska, *Taenia genus*: https://pressbooks.nebraska.edu/ciap/chapter/taenia-genus/
 - *Stages of Taenia solium* (manuale US Army MD0842): https://armymedical.tpub.com/MD0842/Stages-of-Taenia-solium-Parasitology-II-145.htm
+- Misure degli uncini (2001): https://www.tm.mahidol.ac.th/seameo/2001_32_2/12-2631.pdf
 - Wikipedia, *Taenia solium*: https://en.wikipedia.org/wiki/Taenia_solium
-
-## Limiti (da sapere prima di usarlo a scopo didattico)
-
-- Le curve di larghezza/lunghezza delle proglottidi sono interpolazioni morbide fra pochi valori di letteratura, non misure.
-- La lunghezza del collo (3,5 mm) è **indicativa**: non ho trovato un valore di riferimento affidabile.
-- La forma degli uncini è approssimata; numero e disposizione in due corone sono quelli tipici, i profili no.
-- Il groviglio sospeso nel vuoto con la testa sollevata è una scelta di regia: nell'intestino il verme non sta così.
-- Le onde di contrazione e i movimenti sono plausibili ma non derivati da misure di cinematica.
