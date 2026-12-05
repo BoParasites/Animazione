@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taenia solium</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; left: 28px; bottom: 24px; color: rgba(255, 250, 240, 0.78);
+    font: 15px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    letter-spacing: .02em; pointer-events: none; user-select: none;
+  }
+  #bar { height: 2px; background: currentColor; margin-bottom: 6px; }
+  #time { position: fixed; right: 16px; bottom: 12px; color: rgba(255,255,255,.35);
+    font: 12px ui-monospace, monospace; pointer-events: none; }
+  #status { position: fixed; inset: 0; display: grid; place-items: center; color: #999;
+    font: 14px ui-sans-serif, system-ui, sans-serif; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="bar"></div><span id="barlabel"></span></div>
+<div id="time"></div>
+<div id="status">costruzione del modello…</div>
+<script src="taenia.js"></script>
+</body>
+</html>

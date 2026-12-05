@@ -1,0 +1,16 @@
+{
+  "name": "taenia-solium-animazione",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Animazione 3D di Taenia solium adulta su sfondo nero, con zoom sullo scolice",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=iife --minify --target=es2020 --outfile=taenia.js",
+    "watch": "esbuild src/main.js --bundle --format=iife --target=es2020 --outfile=taenia.js --watch",
+    "video": "node capture.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "three": "0.187.0"
+  }
+}
