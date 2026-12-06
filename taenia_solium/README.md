@@ -82,7 +82,8 @@ Render completo e video. Se si interrompe, rilanciandolo riparte dai fotogrammi 
 Altre opzioni: `--fotogrammi a:b` (solo un intervallo), `--res LxA`, `--nomb` (senza sfocatura di movimento),
 `--blend file.blend` (salva la scena per aprirla in Blender). La geometria dello scolice e l'atlante vengono
 calcolati una volta e messi in `blender/cache/`.
-Su una CPU a 4 core un fotogramma 1080p a 32 campioni ha richiesto 10–45 s: il video intero circa 7 ore.
+Su una CPU a 4 core un fotogramma 1080p a 32 campioni ha richiesto 40–240 s (mediana ~100 s; i più lenti
+sono i primi piani sullo scolice, con il groviglio sfocato dietro): il video intero circa 21 ore e mezza.
 
 ### Limiti (da sapere prima di usarlo a scopo didattico)
 
