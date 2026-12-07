@@ -110,8 +110,8 @@ def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
         m = (s >= a) & (s < a + L)
         u = (s[m] - a) / L
         kn[m] += 2 * np.pi * th / L * np.cos(2 * np.pi * u)    # angolo -th·sin(2πu): rotazione netta nulla
-    tw = 0.35 * np.gradient(nzr(s / 45.0), ds)                # torsione: piccole rotazioni
-    for a, L in _eventi(rng, S, 14, 12.0, 26.0, occ, gap=10.0):  # mezzi giri
+    tw = 0.5 * np.gradient(nzr(s / 45.0), ds)                 # torsione: piccole rotazioni
+    for a, L in _eventi(rng, S, 24, 10.0, 22.0, occ, gap=10.0):  # mezzi giri
         m = (s >= a) & (s < a + L)
         prof = np.sin(np.pi * (s[m] - a) / L) ** 2
         tw[m] += rng.choice([-1, 1]) * math.pi * prof / (prof.sum() * ds)

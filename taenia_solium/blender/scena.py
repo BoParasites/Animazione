@@ -169,6 +169,18 @@ def math_node(nt, loc, op, a, b=None):
     return m.outputs[0]
 
 
+def lerp_node(nt, loc, fac, a, b):
+    """a·(1−fac) + b·fac, con a e b costanti o prese."""
+    m = node(nt, 'ShaderNodeMix', loc, data_type='FLOAT')
+    nt.links.new(fac, m.inputs[0])
+    for i, x in ((2, a), (3, b)):
+        if isinstance(x, (int, float)):
+            m.inputs[i].default_value = x
+        else:
+            nt.links.new(x, m.inputs[i])
+    return m.outputs[0]
+
+
 def map_range(nt, loc, x, a, b, interp='SMOOTHSTEP'):
     m = node(nt, 'ShaderNodeMapRange', loc, interpolation_type=interp)
     nt.links.new(x, m.inputs['Value'])
@@ -178,9 +190,9 @@ def map_range(nt, loc, x, a, b, interp='SMOOTHSTEP'):
 
 
 P = {   # parametri del tessuto (colori lineari)
-    'paren': (0.70, 0.64, 0.52, 1),      # parenchima traslucido, crema
-    'uterus': (0.90, 0.88, 0.82, 1),     # utero pieno di uova: bianco latte, opaco
-    'organs': (0.80, 0.70, 0.50, 1),     # organi delle mature: appena più gialli
+    'paren': (0.74, 0.72, 0.65, 1),      # parenchima traslucido, bianco latte appena crema
+    'uterus': (0.90, 0.89, 0.86, 1),     # utero pieno di uova: bianco latte, opaco
+    'organs': (0.80, 0.74, 0.58, 1),     # organi delle mature: appena più gialli
     'sss_radius': (1.0, 0.62, 0.38),
     'sss_scale_paren': 0.35,             # mm: il tessuto sottile lascia passare la luce
     'sss_scale_uterus': 0.12,
@@ -188,6 +200,13 @@ P = {   # parametri del tessuto (colori lineari)
     'coat': 0.65, 'coat_rough': 0.04,    # velo di muco: riflessi netti, da tessuto bagnato
     'sheen': 0.05, 'sheen_rough': 0.45,
     'bump': 0.008,                       # mm
+    # testa (scolice e collo): meno traslucida, meno lucida, vellutata
+    'sss_scale_testa': 0.11, 'sss_scale_ventosa': 0.06,
+    # velo di muco più spesso sulla testa: riflessi netti che rompono l'aspetto di cera
+    'rough_testa': 0.36, 'coat_testa': 1.0, 'coat_ior_testa': 1.5, 'sheen_testa': 0.06,
+    'tinta_testa': (0.66, 0.63, 0.56, 1), # testa appena più scura e grigia del nastro: i riflessi si leggono
+    'muscolo': (0.66, 0.61, 0.52, 1),     # parete delle ventose: muscolo, più denso e giallo
+    'cavita': (0.55, 0.53, 0.50, 1),      # fondo della cavità (in ombra, moltiplica)
 }
 
 
@@ -241,18 +260,33 @@ def tissue_material(atlas_img):
     for i in range(3):
         nt.links.new(shade, comb.inputs[i])
     nt.links.new(comb.outputs[0], cm.inputs[7])
-    nt.links.new(cm.outputs[2], bsdf.inputs['Base Color'])
+    # testa: la parete delle ventose è muscolo compatto (appena più giallo e opaco),
+    # il fondo della cavità resta in ombra
+    testa = node(nt, 'ShaderNodeAttribute', (-900, -700), attribute_name='testa').outputs['Fac']
+    ven = node(nt, 'ShaderNodeAttribute', (-900, -850), attribute_name='ventosa').outputs['Fac']
+    cav = node(nt, 'ShaderNodeAttribute', (-900, -1000), attribute_name='cavita').outputs['Fac']
+    c_tst = mix_rgb(nt, (900, 300), math_node(nt, (800, 400), 'MULTIPLY', testa, 0.5), cm.outputs[2], P['tinta_testa'])
+    c_ven = mix_rgb(nt, (1000, 300), math_node(nt, (900, 400), 'MULTIPLY', ven, 0.7), c_tst, P['muscolo'])
+    c_cav = node(nt, 'ShaderNodeMix', (1100, 300), data_type='RGBA', blend_type='MULTIPLY')
+    nt.links.new(math_node(nt, (1000, 450), 'MULTIPLY', cav, 0.75), c_cav.inputs[0])
+    nt.links.new(c_ven, c_cav.inputs[6])
+    c_cav.inputs[7].default_value = P['cavita']
+    nt.links.new(c_cav.outputs[2], bsdf.inputs['Base Color'])
 
     bsdf.inputs['Subsurface Weight'].default_value = 1.0
     bsdf.inputs['Subsurface Radius'].default_value = P['sss_radius']
     sc_scale = math_node(nt, (700, -300), 'ADD', P['sss_scale_paren'],
                          math_node(nt, (500, -300), 'MULTIPLY', ut, P['sss_scale_uterus'] - P['sss_scale_paren']))
+    # testa e collo: tessuto denso, la luce entra poco (non deve sembrare cera);
+    # la parete delle ventose ancora meno
+    sc_scale = lerp_node(nt, (850, -300), testa, sc_scale, P['sss_scale_testa'])
+    sc_scale = lerp_node(nt, (950, -300), ven, sc_scale, P['sss_scale_ventosa'])
     nt.links.new(sc_scale, bsdf.inputs['Subsurface Scale'])
-    bsdf.inputs['Roughness'].default_value = P['rough']
-    bsdf.inputs['Coat Weight'].default_value = P['coat']
+    nt.links.new(lerp_node(nt, (950, -400), testa, P['rough'], P['rough_testa']), bsdf.inputs['Roughness'])
+    nt.links.new(lerp_node(nt, (950, -450), testa, P['coat'], P['coat_testa']), bsdf.inputs['Coat Weight'])
     bsdf.inputs['Coat Roughness'].default_value = P['coat_rough']
-    bsdf.inputs['Coat IOR'].default_value = 1.33
-    bsdf.inputs['Sheen Weight'].default_value = P['sheen']
+    nt.links.new(lerp_node(nt, (950, -550), testa, 1.33, P['coat_ior_testa']), bsdf.inputs['Coat IOR'])
+    nt.links.new(lerp_node(nt, (950, -500), testa, P['sheen'], P['sheen_testa']), bsdf.inputs['Sheen Weight'])
     bsdf.inputs['Sheen Roughness'].default_value = P['sheen_rough']
     bsdf.inputs['IOR'].default_value = 1.40
 
@@ -265,7 +299,13 @@ def tissue_material(atlas_img):
     bump = node(nt, 'ShaderNodeBump', (850, -500))
     bump.inputs['Strength'].default_value = 1.0
     bump.inputs['Distance'].default_value = P['bump']
-    nt.links.new(nz2.outputs['Fac'], bump.inputs['Height'])
+    nz3 = node(nt, 'ShaderNodeTexNoise', (500, -800))
+    nz3.inputs['Scale'].default_value = 140.0
+    nz3.inputs['Detail'].default_value = 4.0
+    nt.links.new(tc.outputs['Vector'], nz3.inputs['Vector'])
+    alt = math_node(nt, (700, -650), 'ADD', nz2.outputs['Fac'],
+                    math_node(nt, (650, -800), 'MULTIPLY', nz3.outputs['Fac'], math_node(nt, (550, -900), 'MULTIPLY', testa, 0.35)))
+    nt.links.new(alt, bump.inputs['Height'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Coat Normal'])   # il velo umido segue la grana
     return mat
@@ -393,6 +433,11 @@ class Scena:
         add_point_attr(me, 'maturita', np.concatenate([np.repeat(A['xm'], M.K), np.full(len(self.sV), -0.02)]))
         add_point_attr(me, 'giunz', np.concatenate([np.repeat(A['giunz'], M.K), np.zeros(len(self.sV))]))
         add_point_attr(me, 'tono', np.concatenate([np.repeat(A['tono'], M.K), np.full(len(self.sV), 0.5)]))
+        ven, cav = SC.pesi_ventose(self.sV)
+        testa_r = 1 - M.smoothstep(2.0, 8.0, A['s'])
+        add_point_attr(me, 'testa', np.concatenate([np.repeat(testa_r, M.K), np.ones(len(self.sV))]))
+        add_point_attr(me, 'ventosa', np.concatenate([np.zeros(nS), ven]))
+        add_point_attr(me, 'cavita', np.concatenate([np.zeros(nS), cav]))
         # coordinate di riposo (sistema della testa): la grana della superficie resta
         # attaccata al tessuto anche quando il verme si muove
         rest_s = np.stack([X * A['hw'][:, None], -Y * A['ht'][:, None],

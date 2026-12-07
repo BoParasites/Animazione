@@ -68,9 +68,9 @@ def aspect_at(x):
 
 
 def thickness_at(w, x):
-    # sezione appiattita; le gravide un po' più spesse (utero pieno di uova)
-    # stima: non ho trovato misure dello spessore; ~0,75 mm nelle gravide
-    return 0.20 + 0.075 * w + 0.08 * smoothstep(0.8, 1.0, x)
+    # proglottidi carnose: nelle foto di esemplari freschi lo spessore sembra 1/4–1/5 della
+    # larghezza (stima a occhio dalle foto, non una misura); le gravide un po' più spesse
+    return 0.25 + 0.17 * w + 0.10 * smoothstep(0.8, 1.0, x)
 
 
 def tabella(rng):
@@ -80,6 +80,14 @@ def tabella(rng):
     w = w0 * (1 + 0.04 * (rng.random(N) - 0.5))
     l = aspect_at(x) * w0 * (1 + 0.12 * (rng.random(N) - 0.5))
     th = thickness_at(w, x)
+    # onde di contrazione (il verme non è mai disteso in modo uniforme): dove si accorcia le
+    # proglottidi diventano corte, larghe e grosse; dove si stringe, lunghe, strette e grosse
+    c = np.clip(1.6 * Rumore1D(np.random.default_rng(99))(np.arange(N) / 35.0), -1, 1)
+    c = c * smoothstep(0.03, 0.2, x)                     # il collo e le prime restano come sono
+    cp, cn = np.maximum(c, 0), np.maximum(-c, 0)
+    w = w * (1 + 0.06 * cp - 0.32 * cn)
+    l = l * (1 - 0.30 * cp + 0.25 * cn)
+    th = th * (1 + 0.25 * cp + 0.30 * cn)
     s0 = NECK_LEN + np.concatenate([[0], np.cumsum(l)])
     side = np.empty(N, int); sd = 1
     for i in range(N):
@@ -143,9 +151,10 @@ def anelli(T):
     crasp = rv.uniform(0.55, 1.5, N)[ip]
     tono = rv.random(N)[ip]
     uu = np.minimum(ru, 1.0)
-    # fianchi un po' convessi e angoli posteriori arrotondati: cuscinetti, non piastrelle
-    pw = 1 - groove * crasp * (0.09 * (1 - smoothstep(0.0, 0.7, uu)) + 0.05 * smoothstep(0.85, 1.0, uu))
-    pt = 1 - groove * crasp * (0.25 * (1 - smoothstep(0.0, 0.5, uu)) + 0.14 * smoothstep(0.88, 1.0, uu))
+    # cuscinetti gonfi con strozzature fra l'una e l'altra (come nelle foto di esemplari
+    # freschi); il margine anteriore resta un po' più stretto del posteriore
+    pw = 1 - groove * crasp * (0.11 * (1 - smoothstep(0.0, 0.5, uu)) + 0.06 * smoothstep(0.78, 1.0, uu))
+    pt = 1 - groove * crasp * (0.34 * (1 - smoothstep(0.0, 0.42, uu)) + 0.28 * smoothstep(0.72, 1.0, uu))
     pw = np.maximum(pw, 0.8); pt = np.maximum(pt, 0.45)
     # collo: si allarga appena verso la prima proglottide
     neck = ~prog
