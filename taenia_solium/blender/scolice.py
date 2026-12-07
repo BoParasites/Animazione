@@ -145,6 +145,15 @@ def sdf(x, y, z):
     rq = ((r / ROST_RR) ** 2.6 + (np.abs(z - ROST_ZC) / ROST_RZ) ** 2.6) ** (1 / 2.6)
     rost = (rq - 1) * ROST_RZ
     d = smin(d, rost, 0.07)
+    # sotto il tegumento sottile del rostello si indovinano i manici degli uncini:
+    # costole radiali (13 lunghe per i grandi, 13 corte sfalsate per i piccoli)
+    phi = np.arctan2(y, x) * (13 / (2 * np.pi))
+    tg = np.abs(phi - np.round(phi)) * (2 * np.pi / 13) * r
+    tp = np.abs(phi - 0.5 - np.round(phi - 0.5)) * (2 * np.pi / 13) * r
+    on_r = smoothstep_np(0.86, 0.91, z)
+    cost = (np.exp(-(tg / 0.012) ** 2) * smoothstep_np(0.02, 0.05, r) * (1 - smoothstep_np(0.11, 0.13, r))
+            + 0.8 * np.exp(-(tp / 0.011) ** 2) * smoothstep_np(0.07, 0.095, r) * (1 - smoothstep_np(0.125, 0.14, r)))
+    d = d - on_r * 0.006 * cost + on_r * 0.0015 * NOISE(x * 31 + 5.5, y * 31 + 2.2, z * 31 + 9.9)
     # superficie rugosa: rete di grinze sottili (solchi lungo le linee di zero di un rumore)
     # e pieghe trasversali sul collo; spente vicino alla cucitura e sul rostello
     fade = smoothstep_np(-0.75, -0.5, z) * (1 - smoothstep_np(0.70, 0.80, z))

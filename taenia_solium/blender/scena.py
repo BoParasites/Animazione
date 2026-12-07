@@ -273,7 +273,27 @@ def tissue_material(atlas_img):
     c_cav.inputs[7].default_value = P['cavita']
     nt.links.new(c_cav.outputs[2], bsdf.inputs['Base Color'])
 
-    bsdf.inputs['Subsurface Weight'].default_value = 1.0
+    # diffusione sotto la superficie (random walk, costosa nel tessuto spesso) solo dove
+    # l'immagine è a fuoco: dove il cerchio di confusione supera ~10 px resta il diffuso
+    # semplice, indistinguibile sotto quella sfocatura. 'fuoco' e 'coc_k' sono aggiornati
+    # a ogni fotogramma (aggiorna): raggio di sfocatura in px = coc_k · |1 − fuoco/z|
+    fuoco = node(nt, 'ShaderNodeValue', (-300, -1300)); fuoco.name = 'fuoco'
+    fuoco.outputs[0].default_value = 100.0
+    coc_k = node(nt, 'ShaderNodeValue', (-300, -1400)); coc_k.name = 'coc_k'
+    coc_k.outputs[0].default_value = 0.0
+    camd = node(nt, 'ShaderNodeCameraData', (-300, -1500))
+    rel = math_node(nt, (-100, -1400), 'ABSOLUTE',
+                    math_node(nt, (-150, -1450), 'SUBTRACT', 1.0,
+                              math_node(nt, (-200, -1450), 'DIVIDE', fuoco.outputs[0], camd.outputs['View Z Depth'])))
+    coc = math_node(nt, (0, -1400), 'MULTIPLY', rel, coc_k.outputs[0])
+    no_sss = map_range(nt, (100, -1400), coc, 4.0, 10.0)
+    nt.links.new(math_node(nt, (200, -1400), 'SUBTRACT', 1.0, no_sss), bsdf.inputs['Subsurface Weight'])
+    # il diffuso semplice viene un po' più caldo della diffusione: compensa (misurato sui fotogrammi)
+    comp = node(nt, 'ShaderNodeMix', (1200, 300), data_type='RGBA', blend_type='MULTIPLY')
+    nt.links.new(no_sss, comp.inputs[0])
+    nt.links.new(c_cav.outputs[2], comp.inputs[6])
+    comp.inputs[7].default_value = (0.85, 0.93, 0.98, 1)
+    nt.links.new(comp.outputs[2], bsdf.inputs['Base Color'])
     bsdf.inputs['Subsurface Radius'].default_value = P['sss_radius']
     sc_scale = math_node(nt, (700, -300), 'ADD', P['sss_scale_paren'],
                          math_node(nt, (500, -300), 'MULTIPLY', ut, P['sss_scale_uterus'] - P['sss_scale_paren']))
@@ -316,12 +336,13 @@ def hook_material():
     mat.use_nodes = True
     nt = mat.node_tree
     b = nt.nodes.get('Principled BSDF')
-    b.inputs['Base Color'].default_value = (0.46, 0.31, 0.12, 1)
-    b.inputs['Roughness'].default_value = 0.28
-    b.inputs['Subsurface Weight'].default_value = 0.45
-    b.inputs['Subsurface Radius'].default_value = (1.0, 0.55, 0.25)
-    b.inputs['Subsurface Scale'].default_value = 0.012
-    b.inputs['Coat Weight'].default_value = 0.35
+    # uncini freschi: giallo-bruno pallido, rifrangenti, un po' traslucidi (non oro)
+    b.inputs['Base Color'].default_value = (0.55, 0.40, 0.20, 1)
+    b.inputs['Roughness'].default_value = 0.22
+    b.inputs['Subsurface Weight'].default_value = 0.65
+    b.inputs['Subsurface Radius'].default_value = (1.0, 0.70, 0.40)
+    b.inputs['Subsurface Scale'].default_value = 0.02
+    b.inputs['Coat Weight'].default_value = 0.5
     b.inputs['Coat Roughness'].default_value = 0.08
     b.inputs['IOR'].default_value = 1.55
     return mat
@@ -400,6 +421,7 @@ class Scena:
         atlas.colorspace_settings.name = 'Non-Color'
 
         tissue = tissue_material(atlas)
+        self.tessuto = tissue
         hooks_m = hook_material()
 
         # ---- strobilo + scolice: un'unica mesh (un solo volume per la diffusione
@@ -558,6 +580,7 @@ class Scena:
 
         n = sc.frame_end + 1
         self.cam_track = []
+        self.alpha_track = []
         qprev = None
         for f in range(n):
             t = f / FPS
@@ -588,6 +611,7 @@ class Scena:
             cd.keyframe_insert('clip_start', frame=f)
             cd.keyframe_insert('clip_end', frame=f)
             self.cam_track.append((pos, target, d))
+            self.alpha_track.append(alpha)
         for ad in (cam.animation_data, cd.animation_data):
             if ad and ad.action:
                 for fc in _fcurves(ad):
@@ -664,8 +688,8 @@ class Scena:
         cy.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
         cy.denoising_prefilter = 'ACCURATE'
         cy.max_bounces = 8
-        cy.diffuse_bounces = 3
-        cy.glossy_bounces = 3
+        cy.diffuse_bounces = 1          # 3 → 1: nessuna differenza visibile, ~20% più veloce
+        cy.glossy_bounces = 2
         cy.transmission_bounces = 6
         cy.transparent_max_bounces = 8
         cy.volume_bounces = 0
@@ -676,7 +700,7 @@ class Scena:
         sc.render.resolution_percentage = 100
         sc.render.use_persistent_data = True
         sc.render.use_motion_blur = mb
-        sc.render.motion_blur_shutter = 0.5
+        sc.render.motion_blur_shutter = 0.3     # 0.5 sfocava troppo lo scolice nella rotazione finale
         sc.render.image_settings.file_format = 'PNG'
         sc.render.image_settings.color_depth = '16'
         sc.view_settings.view_transform = 'AgX'
@@ -701,6 +725,11 @@ class Scena:
         R = cam.rotation_quaternion.to_matrix()
         right = np.array(R.col[0]); upv = np.array(R.col[1]); back = np.array(R.col[2])
         view = 2 * d * math.tan(FOV_V / 2) * 16 / 9
+        # sfocatura per lo shader: raggio del diaframma alpha·d/2, piano a fuoco a distanza d
+        nn = self.tessuto.node_tree.nodes
+        nn['fuoco'].outputs[0].default_value = d
+        nn['coc_k'].outputs[0].default_value = (self.alpha_track[f] / 2 * self.sc.render.resolution_y
+                                                / (2 * math.tan(FOV_V / 2)) * float(os.environ.get('DOF_K', '1')))
         for ob, L in self.lights.values():
             dv = L['d'][0] * right + L['d'][1] * upv + L['d'][2] * back
             dv /= np.linalg.norm(dv)
