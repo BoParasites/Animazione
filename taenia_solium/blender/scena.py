@@ -287,10 +287,17 @@ def tissue_material(atlas_img):
                               math_node(nt, (-200, -1450), 'DIVIDE', fuoco.outputs[0], camd.outputs['View Z Depth'])))
     coc = math_node(nt, (0, -1400), 'MULTIPLY', rel, coc_k.outputs[0])
     no_sss = map_range(nt, (100, -1400), coc, 4.0, 10.0)
+    sfocato = no_sss
+    # anche la luce rimbalzata da un tratto all'altro del verme (raggi non di camera)
+    # usa il diffuso semplice: è luce morbida, la differenza non si vede
+    lp = node(nt, 'ShaderNodeLightPath', (-100, -1600))
+    no_sss = math_node(nt, (150, -1500), 'MAXIMUM', no_sss,
+                       math_node(nt, (50, -1600), 'SUBTRACT', 1.0, lp.outputs['Is Camera Ray']))
     nt.links.new(math_node(nt, (200, -1400), 'SUBTRACT', 1.0, no_sss), bsdf.inputs['Subsurface Weight'])
-    # il diffuso semplice viene un po' più caldo della diffusione: compensa (misurato sui fotogrammi)
+    # visto direttamente, il diffuso semplice viene un po' più caldo della diffusione:
+    # compensa (misurato sui fotogrammi); per la luce rimbalzata non serve
     comp = node(nt, 'ShaderNodeMix', (1200, 300), data_type='RGBA', blend_type='MULTIPLY')
-    nt.links.new(no_sss, comp.inputs[0])
+    nt.links.new(sfocato, comp.inputs[0])
     nt.links.new(c_cav.outputs[2], comp.inputs[6])
     comp.inputs[7].default_value = (0.85, 0.93, 0.98, 1)
     nt.links.new(comp.outputs[2], bsdf.inputs['Base Color'])
@@ -385,7 +392,7 @@ LIGHTS = {   # direzioni nello spazio camera (x destra, y su, z verso la camera)
 
 
 class Scena:
-    def __init__(self, seed=7, campioni=64, res=(1920, 1080), mb=True):
+    def __init__(self, seed=7, campioni=64, res=(1920, 1080), mb=False):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         addon_utils.enable('cycles', default_set=True)
         sc = bpy.context.scene
@@ -765,14 +772,18 @@ def main():
     ap.add_argument('--fotogrammi', help='intervallo a:b (fotogrammi)')
     ap.add_argument('--video', help='file mp4 da comporre alla fine')
     ap.add_argument('--res', default='1920x1080')
-    ap.add_argument('--campioni', type=int, default=64)
+    ap.add_argument('--campioni', type=int, default=48)   # 64 → 48: a 1080p con OIDN nessuna differenza visibile
     ap.add_argument('--out', default=os.path.join(HERE, 'out'))
     ap.add_argument('--blend')
-    ap.add_argument('--nomb', action='store_true')
+    # sfocatura di movimento spenta di default: la mesh del verme è riscritta a ogni
+    # fotogramma e Cycles non ne vede il moto, mentre la camera che segue la testa sì;
+    # col mosso acceso la testa (ferma rispetto alla camera) veniva sfocata a torto
+    ap.add_argument('--mb', action='store_true')
+    ap.add_argument('--nomb', action='store_true', help='(ora è il default; resta per compatibilità)')
     a = ap.parse_args()
     res = tuple(int(v) for v in a.res.split('x'))
     t0 = time.time()
-    S = Scena(campioni=a.campioni, res=res, mb=not a.nomb)
+    S = Scena(campioni=a.campioni, res=res, mb=a.mb)
     print(f'scena pronta in {time.time() - t0:.1f} s', flush=True)
     sc = S.sc
     if a.blend:
