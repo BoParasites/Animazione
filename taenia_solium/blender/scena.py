@@ -191,7 +191,7 @@ def map_range(nt, loc, x, a, b, interp='SMOOTHSTEP'):
 
 P = {   # parametri del tessuto (colori lineari)
     # parenchima più grigio e traslucido, utero bianco opaco: i rami si leggono per trasparenza
-    'paren': (0.64, 0.64, 0.59, 1),
+    'paren': (0.68, 0.66, 0.60, 1),
     'uterus': (0.93, 0.92, 0.89, 1),     # utero pieno di uova: bianco latte, opaco
     'organs': (0.80, 0.74, 0.58, 1),     # organi delle mature: appena più gialli
     'sss_radius': (1.0, 0.62, 0.38),
@@ -235,7 +235,7 @@ def tissue_material(atlas_img):
     # utero delle gravide: bianco latte diffuso, i rami appena più chiari (visti per trasparenza)
     rami = map_range(nt, (-500, -50), sep.outputs[0], 0.08, 0.75)
     ut = math_node(nt, (-200, 0), 'MULTIPLY', grav,
-                   math_node(nt, (-300, -50), 'ADD', math_node(nt, (-400, -50), 'MULTIPLY', rami, 0.85), 0.08))
+                   math_node(nt, (-300, -50), 'ADD', math_node(nt, (-400, -50), 'MULTIPLY', rami, 0.55), 0.15))
     org = math_node(nt, (-200, -150), 'MULTIPLY', sep.outputs[1], matr)
 
     # variazioni lente di colore
