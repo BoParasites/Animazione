@@ -201,6 +201,7 @@ P = {   # parametri del tessuto (colori lineari)
     'coat': 0.65, 'coat_rough': 0.04,    # velo di muco: riflessi netti, da tessuto bagnato
     'sheen': 0.05, 'sheen_rough': 0.45,
     'bump': 0.012,                       # mm
+    'micro': 0.03,                       # mm: profondità della micro-rugosità
     # testa (scolice e collo): meno traslucida, meno lucida, vellutata
     'sss_scale_testa': 0.11, 'sss_scale_ventosa': 0.06,
     # velo di muco più spesso sulla testa: riflessi netti che rompono l'aspetto di cera
@@ -338,7 +339,7 @@ def tissue_material(atlas_img):
     # grana fine: rughe e irregolarità del tegumento
     nz2 = node(nt, 'ShaderNodeTexNoise', (500, -600))
     nz2.inputs['Scale'].default_value = 28.0
-    nz2.inputs['Detail'].default_value = 6.0
+    nz2.inputs['Detail'].default_value = 2.0     # più fine di un pixel quasi sempre: basta poco
     nz2.inputs['Roughness'].default_value = 0.55
     nt.links.new(tc.outputs['Vector'], nz2.inputs['Vector'])
     bump = node(nt, 'ShaderNodeBump', (850, -500))
@@ -352,7 +353,7 @@ def tissue_material(atlas_img):
     wv = node(nt, 'ShaderNodeTexWave', (500, -1200), wave_type='BANDS', bands_direction='Z')
     wv.inputs['Scale'].default_value = 1.1
     wv.inputs['Distortion'].default_value = 14.0
-    wv.inputs['Detail'].default_value = 3.0
+    wv.inputs['Detail'].default_value = 2.0
     nt.links.new(tc.outputs['Vector'], wv.inputs['Vector'])
     nastro = math_node(nt, (550, -1300), 'SUBTRACT', 1.0, testa)
     alt = math_node(nt, (700, -650), 'ADD', math_node(nt, (600, -650), 'MULTIPLY', nz2.outputs['Fac'], 0.5),
@@ -362,7 +363,45 @@ def tissue_material(atlas_img):
     # i rami dell'utero pieni di uova sollevano appena il tegumento
     alt = math_node(nt, (800, -1300), 'ADD', alt, math_node(nt, (700, -1350), 'MULTIPLY', ut, 0.5))
     nt.links.new(alt, bump.inputs['Height'])
-    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+
+    # micro-rugosità del tegumento (solo sul nastro; la testa ha le sue grinze):
+    # rete di solchi sottili allungati di traverso (celle ~0.15 × 0.35 mm) e granulosità
+    # (~0.08 mm), visibile nei primi piani; da lontano diventa una ruvidità diffusa
+    sxyz = node(nt, 'ShaderNodeSeparateXYZ', (100, -1600))
+    nt.links.new(tc.outputs['Vector'], sxyz.inputs[0])
+    cxz = node(nt, 'ShaderNodeCombineXYZ', (200, -1600))        # (larghezza, lunghezza, 0)
+    nt.links.new(sxyz.outputs['X'], cxz.inputs['X'])
+    nt.links.new(sxyz.outputs['Z'], cxz.inputs['Y'])
+    vsc = node(nt, 'ShaderNodeVectorMath', (300, -1600), operation='MULTIPLY')
+    nt.links.new(cxz.outputs[0], vsc.inputs[0])
+    vsc.inputs[1].default_value = (0.45, 1.4, 0.0)
+    nzd = node(nt, 'ShaderNodeTexNoise', (300, -1750))
+    nzd.inputs['Scale'].default_value = 3.0
+    nzd.inputs['Detail'].default_value = 2.0
+    nt.links.new(tc.outputs['Vector'], nzd.inputs['Vector'])
+    vdist = node(nt, 'ShaderNodeVectorMath', (450, -1650), operation='MULTIPLY_ADD')
+    nt.links.new(nzd.outputs['Color'], vdist.inputs[0])
+    vdist.inputs[1].default_value = (0.12, 0.12, 0.0)
+    nt.links.new(vsc.outputs[0], vdist.inputs[2])
+    # 2D sul piano (larghezza, lunghezza) del sistema di riposo: costa un terzo del 3D
+    # e le due facce non si vedono mai insieme
+    vor = node(nt, 'ShaderNodeTexVoronoi', (600, -1600), feature='DISTANCE_TO_EDGE', voronoi_dimensions='2D')
+    vor.inputs['Scale'].default_value = 6.0
+    vor.inputs['Randomness'].default_value = 1.0
+    nt.links.new(vdist.outputs[0], vor.inputs['Vector'])
+    solchi = map_range(nt, (750, -1600), vor.outputs['Distance'], 0.0, 0.22)       # 0 nel solco
+    grana = node(nt, 'ShaderNodeTexNoise', (600, -1800))
+    grana.inputs['Scale'].default_value = 12.0
+    grana.inputs['Detail'].default_value = 3.0
+    grana.inputs['Roughness'].default_value = 0.6
+    nt.links.new(tc.outputs['Vector'], grana.inputs['Vector'])
+    micro = math_node(nt, (900, -1650), 'ADD', math_node(nt, (850, -1600), 'MULTIPLY', solchi, 0.65),
+                      math_node(nt, (850, -1750), 'MULTIPLY', grana.outputs['Fac'], 0.45))
+    bump_m = node(nt, 'ShaderNodeBump', (1000, -1600))
+    bump_m.inputs['Distance'].default_value = P['micro']
+    nt.links.new(math_node(nt, (950, -1700), 'MULTIPLY', micro, nastro), bump_m.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], bump_m.inputs['Normal'])
+    nt.links.new(bump_m.outputs['Normal'], bsdf.inputs['Normal'])
     # il velo umido segue la grana e in più ha un suo rilievo minuto (~0.2 mm): i riflessi
     # si spezzano in tanti punti invece di stendersi in grandi bande lisce come sulla gomma
     nzw = node(nt, 'ShaderNodeTexNoise', (850, -800))
@@ -373,7 +412,7 @@ def tissue_material(atlas_img):
     bump2 = node(nt, 'ShaderNodeBump', (1000, -700))
     bump2.inputs['Distance'].default_value = 0.02
     nt.links.new(math_node(nt, (950, -850), 'MULTIPLY', nzw.outputs['Fac'], nastro), bump2.inputs['Height'])
-    nt.links.new(bump.outputs['Normal'], bump2.inputs['Normal'])
+    nt.links.new(bump_m.outputs['Normal'], bump2.inputs['Normal'])
     nt.links.new(bump2.outputs['Normal'], bsdf.inputs['Coat Normal'])
     return mat
 
