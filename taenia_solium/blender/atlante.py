@@ -84,8 +84,8 @@ def utero(rng, L=12.0, W=5.6):
     # uova: grana fine dentro l'utero
     grain = _noise2(rng, (n, n), 3)
     m = m * (0.82 + 0.18 * grain)
-    # visto attraverso il tegumento: contorni sfumati
-    return _sfoca(m, 5.0)
+    # visto attraverso il tegumento spesso: contorni molto sfumati
+    return _sfoca(m, 9.0)
 
 
 def _sfoca(a, sig):

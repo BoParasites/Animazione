@@ -190,16 +190,17 @@ def map_range(nt, loc, x, a, b, interp='SMOOTHSTEP'):
 
 
 P = {   # parametri del tessuto (colori lineari)
-    'paren': (0.74, 0.72, 0.65, 1),      # parenchima traslucido, bianco latte appena crema
-    'uterus': (0.90, 0.89, 0.86, 1),     # utero pieno di uova: bianco latte, opaco
+    # parenchima più grigio e traslucido, utero bianco opaco: i rami si leggono per trasparenza
+    'paren': (0.64, 0.64, 0.59, 1),
+    'uterus': (0.93, 0.92, 0.89, 1),     # utero pieno di uova: bianco latte, opaco
     'organs': (0.80, 0.74, 0.58, 1),     # organi delle mature: appena più gialli
     'sss_radius': (1.0, 0.62, 0.38),
-    'sss_scale_paren': 0.35,             # mm: il tessuto sottile lascia passare la luce
+    'sss_scale_paren': 0.5,              # mm: il tessuto sottile lascia passare la luce
     'sss_scale_uterus': 0.12,
-    'rough': 0.30,
+    'rough': 0.48,                       # base quasi opaca: il lucido lo dà solo il velo umido
     'coat': 0.65, 'coat_rough': 0.04,    # velo di muco: riflessi netti, da tessuto bagnato
     'sheen': 0.05, 'sheen_rough': 0.45,
-    'bump': 0.008,                       # mm
+    'bump': 0.012,                       # mm
     # testa (scolice e collo): meno traslucida, meno lucida, vellutata
     'sss_scale_testa': 0.11, 'sss_scale_ventosa': 0.06,
     # velo di muco più spesso sulla testa: riflessi netti che rompono l'aspetto di cera
@@ -232,8 +233,9 @@ def tissue_material(atlas_img):
     matr = math_node(nt, (-250, 300), 'MULTIPLY', map_range(nt, (-450, 250), m, 0.30, 0.48),
                      math_node(nt, (-450, 150), 'SUBTRACT', 1.0, grav))
     # utero delle gravide: bianco latte diffuso, i rami appena più chiari (visti per trasparenza)
+    rami = map_range(nt, (-500, -50), sep.outputs[0], 0.08, 0.75)
     ut = math_node(nt, (-200, 0), 'MULTIPLY', grav,
-                   math_node(nt, (-300, -50), 'ADD', math_node(nt, (-400, -50), 'MULTIPLY', sep.outputs[0], 0.40), 0.40))
+                   math_node(nt, (-300, -50), 'ADD', math_node(nt, (-400, -50), 'MULTIPLY', rami, 0.85), 0.08))
     org = math_node(nt, (-200, -150), 'MULTIPLY', sep.outputs[1], matr)
 
     # variazioni lente di colore
@@ -250,6 +252,13 @@ def tissue_material(atlas_img):
     dark = math_node(nt, (300, 0), 'SUBTRACT', 1.0, math_node(nt, (100, -100), 'MULTIPLY', attr_g.outputs['Fac'], 0.08))
     tono = node(nt, 'ShaderNodeAttribute', (-900, -250), attribute_name='tono')
     tvar = math_node(nt, (100, -350), 'MULTIPLY', tono.outputs['Fac'], 0.12)
+    nzm = node(nt, 'ShaderNodeTexNoise', (-700, -600))
+    nzm.inputs['Scale'].default_value = 1.4
+    nzm.inputs['Detail'].default_value = 4.0
+    nt.links.new(tc.outputs['Vector'], nzm.inputs['Vector'])
+    # marezzatura: il tessuto vero non ha mai un bianco uniforme
+    dark = math_node(nt, (400, 50), 'MULTIPLY', dark,
+                     math_node(nt, (300, 100), 'ADD', 0.88, math_node(nt, (200, 100), 'MULTIPLY', nzm.outputs['Fac'], 0.22)))
     shade = math_node(nt, (500, 0), 'MULTIPLY', dark,
                       math_node(nt, (300, -200), 'ADD', math_node(nt, (200, -300), 'ADD', 0.86, tvar),
                                 math_node(nt, (100, -250), 'MULTIPLY', vari, 0.16)))
@@ -310,8 +319,17 @@ def tissue_material(atlas_img):
     sc_scale = lerp_node(nt, (950, -300), ven, sc_scale, P['sss_scale_ventosa'])
     nt.links.new(sc_scale, bsdf.inputs['Subsurface Scale'])
     nt.links.new(lerp_node(nt, (950, -400), testa, P['rough'], P['rough_testa']), bsdf.inputs['Roughness'])
-    nt.links.new(lerp_node(nt, (950, -450), testa, P['coat'], P['coat_testa']), bsdf.inputs['Coat Weight'])
-    bsdf.inputs['Coat Roughness'].default_value = P['coat_rough']
+    # velo di muco a chiazze: dove è più spesso è anche più liscio (riflessi netti),
+    # altrove il tegumento è appena opaco; niente lucido uniforme da lattice
+    nzc = node(nt, 'ShaderNodeTexNoise', (500, -1000))
+    nzc.inputs['Scale'].default_value = 1.2
+    nzc.inputs['Detail'].default_value = 3.0
+    nt.links.new(tc.outputs['Vector'], nzc.inputs['Vector'])
+    umido = map_range(nt, (650, -1000), nzc.outputs['Fac'], 0.38, 0.62)
+    coat_b = math_node(nt, (800, -1000), 'ADD', 0.30, math_node(nt, (700, -1050), 'MULTIPLY', umido, 0.6))
+    nt.links.new(lerp_node(nt, (950, -450), testa, coat_b, P['coat_testa']), bsdf.inputs['Coat Weight'])
+    nt.links.new(math_node(nt, (800, -1100), 'SUBTRACT', 0.22, math_node(nt, (700, -1100), 'MULTIPLY', umido, 0.19)),
+                 bsdf.inputs['Coat Roughness'])
     nt.links.new(lerp_node(nt, (950, -550), testa, 1.33, P['coat_ior_testa']), bsdf.inputs['Coat IOR'])
     nt.links.new(lerp_node(nt, (950, -500), testa, P['sheen'], P['sheen_testa']), bsdf.inputs['Sheen Weight'])
     bsdf.inputs['Sheen Roughness'].default_value = P['sheen_rough']
@@ -330,11 +348,33 @@ def tissue_material(atlas_img):
     nz3.inputs['Scale'].default_value = 140.0
     nz3.inputs['Detail'].default_value = 4.0
     nt.links.new(tc.outputs['Vector'], nz3.inputs['Vector'])
-    alt = math_node(nt, (700, -650), 'ADD', nz2.outputs['Fac'],
+    # rughe trasversali sottili e irregolari (passo ~0.2 mm) sul nastro
+    wv = node(nt, 'ShaderNodeTexWave', (500, -1200), wave_type='BANDS', bands_direction='Z')
+    wv.inputs['Scale'].default_value = 1.1
+    wv.inputs['Distortion'].default_value = 14.0
+    wv.inputs['Detail'].default_value = 3.0
+    nt.links.new(tc.outputs['Vector'], wv.inputs['Vector'])
+    nastro = math_node(nt, (550, -1300), 'SUBTRACT', 1.0, testa)
+    alt = math_node(nt, (700, -650), 'ADD', math_node(nt, (600, -650), 'MULTIPLY', nz2.outputs['Fac'], 0.5),
                     math_node(nt, (650, -800), 'MULTIPLY', nz3.outputs['Fac'], math_node(nt, (550, -900), 'MULTIPLY', testa, 0.35)))
+    alt = math_node(nt, (750, -1200), 'ADD', alt,
+                    math_node(nt, (650, -1200), 'MULTIPLY', wv.outputs['Fac'], math_node(nt, (600, -1300), 'MULTIPLY', nastro, 0.15)))
+    # i rami dell'utero pieni di uova sollevano appena il tegumento
+    alt = math_node(nt, (800, -1300), 'ADD', alt, math_node(nt, (700, -1350), 'MULTIPLY', ut, 0.5))
     nt.links.new(alt, bump.inputs['Height'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
-    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Coat Normal'])   # il velo umido segue la grana
+    # il velo umido segue la grana e in più ha un suo rilievo minuto (~0.2 mm): i riflessi
+    # si spezzano in tanti punti invece di stendersi in grandi bande lisce come sulla gomma
+    nzw = node(nt, 'ShaderNodeTexNoise', (850, -800))
+    nzw.inputs['Scale'].default_value = 5.0
+    nzw.inputs['Detail'].default_value = 4.0
+    nzw.inputs['Roughness'].default_value = 0.6
+    nt.links.new(tc.outputs['Vector'], nzw.inputs['Vector'])
+    bump2 = node(nt, 'ShaderNodeBump', (1000, -700))
+    bump2.inputs['Distance'].default_value = 0.02
+    nt.links.new(math_node(nt, (950, -850), 'MULTIPLY', nzw.outputs['Fac'], nastro), bump2.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], bump2.inputs['Normal'])
+    nt.links.new(bump2.outputs['Normal'], bsdf.inputs['Coat Normal'])
     return mat
 
 

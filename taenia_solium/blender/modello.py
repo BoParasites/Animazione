@@ -108,7 +108,7 @@ def tabella(rng):
 # ------------------------------------------------------------------ anelli di sezione
 
 K = 32  # vertici per anello
-E_SEZ = 0.5   # esponente in più della superellisse di sezione (2 = ellisse)
+E_SEZ = -0.4  # esponente in più della superellisse di sezione (2 = ellisse; < 0: margini sottili, a lente)
 U_RINGS = np.array([0, 0.02, 0.06, 0.13, 0.24, 0.36, 0.45, 0.51, 0.57, 0.65, 0.76, 0.86, 0.925, 0.965, 0.988])
 S_NECK0 = 1.0        # il nastro comincia qui; prima c'è la mesh dello scolice, cucita
 N_NECK = 60
@@ -182,7 +182,32 @@ def sezione(A):
     bump = A['pore'][:, None] * np.abs(c) ** 6 * (np.sign(c) == A['poreSide'][:, None])
     x = x + np.sign(c) * bump
     v = np.sign(c) * np.abs(c) ** (2 / e)          # -1..1 sulla larghezza (per l'atlante)
+    x, y = irregolarita(A, x, y, v, c, s)
     return x, y, np.broadcast_to(v, x.shape).copy()
+
+
+def irregolarita(A, x, y, v, c, s):
+    """Il tessuto molle non è mai una superficie di rivoluzione perfetta: margini appena
+    ondulati e avvallamenti morbidi (passo di qualche mm) diversi sulle due facce.
+    Solo verso l'interno, così non nascono compenetrazioni nuove con gli strati vicini."""
+    rng = np.random.default_rng(4321)
+    sa = A['s'][:, None]
+    on = (A['prog'] >= 0)[:, None] * smoothstep(0.02, 0.10, A['xm'])[:, None]
+    # margini: onda lenta e irregolare, indipendente sui due lati
+    mp, mn = Rumore1D(rng), Rumore1D(rng)
+    m = np.where(c > 0, mp(sa / 3.5 + 0 * c), mn(sa / 3.5 + 0 * c))
+    x = x * (1 - on * 0.07 * np.abs(c) ** 3 * (0.5 + 0.5 * m))
+    # facce: avvallamenti (somme di onde oblique con fasi a caso), diversi sopra e sotto
+    def campo(seed):
+        r = np.random.default_rng(seed)
+        f = np.zeros(np.broadcast(sa, v).shape)
+        for _ in range(5):
+            lam = r.uniform(1.8, 4.5); kv = r.uniform(-2.5, 2.5); ph = r.uniform(0, 2 * np.pi)
+            f = f + np.sin(2 * np.pi * sa / lam + kv * v + ph)
+        return f / 5 ** 0.5
+    d = np.where(s > 0, campo(11), campo(12))
+    y = y * (1 - on * 0.13 * np.clip(0.5 + 0.5 * d, 0, 1) * (1 - np.abs(v) ** 4))
+    return x, y
 
 
 def facce_anelli(R):
