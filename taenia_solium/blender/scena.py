@@ -182,11 +182,11 @@ P = {   # parametri del tessuto (colori lineari)
     'uterus': (0.90, 0.88, 0.82, 1),     # utero pieno di uova: bianco latte, opaco
     'organs': (0.80, 0.70, 0.50, 1),     # organi delle mature: appena più gialli
     'sss_radius': (1.0, 0.62, 0.38),
-    'sss_scale_paren': 0.15,             # mm
-    'sss_scale_uterus': 0.07,
-    'rough': 0.42,
-    'coat': 0.32, 'coat_rough': 0.10,
-    'sheen': 0.15, 'sheen_rough': 0.45,
+    'sss_scale_paren': 0.35,             # mm: il tessuto sottile lascia passare la luce
+    'sss_scale_uterus': 0.12,
+    'rough': 0.30,
+    'coat': 0.65, 'coat_rough': 0.04,    # velo di muco: riflessi netti, da tessuto bagnato
+    'sheen': 0.05, 'sheen_rough': 0.45,
     'bump': 0.008,                       # mm
 }
 
@@ -212,7 +212,9 @@ def tissue_material(atlas_img):
     grav = map_range(nt, (-450, 400), m, 0.74, 0.86)
     matr = math_node(nt, (-250, 300), 'MULTIPLY', map_range(nt, (-450, 250), m, 0.30, 0.48),
                      math_node(nt, (-450, 150), 'SUBTRACT', 1.0, grav))
-    ut = math_node(nt, (-200, 0), 'MULTIPLY', sep.outputs[0], grav)
+    # utero delle gravide: bianco latte diffuso, i rami appena più chiari (visti per trasparenza)
+    ut = math_node(nt, (-200, 0), 'MULTIPLY', grav,
+                   math_node(nt, (-300, -50), 'ADD', math_node(nt, (-400, -50), 'MULTIPLY', sep.outputs[0], 0.40), 0.40))
     org = math_node(nt, (-200, -150), 'MULTIPLY', sep.outputs[1], matr)
 
     # variazioni lente di colore
@@ -226,8 +228,12 @@ def tissue_material(atlas_img):
     col = mix_rgb(nt, (100, 200), ut, P['paren'], P['uterus'])
     col = mix_rgb(nt, (300, 200), math_node(nt, (100, 0), 'MULTIPLY', org, 0.45), col, P['organs'])
     # solco fra proglottidi un poco più scuro, macchie lente
-    dark = math_node(nt, (300, 0), 'SUBTRACT', 1.0, math_node(nt, (100, -100), 'MULTIPLY', attr_g.outputs['Fac'], 0.30))
-    shade = math_node(nt, (500, 0), 'MULTIPLY', dark, math_node(nt, (300, -200), 'ADD', 0.92, math_node(nt, (100, -250), 'MULTIPLY', vari, 0.16)))
+    dark = math_node(nt, (300, 0), 'SUBTRACT', 1.0, math_node(nt, (100, -100), 'MULTIPLY', attr_g.outputs['Fac'], 0.08))
+    tono = node(nt, 'ShaderNodeAttribute', (-900, -250), attribute_name='tono')
+    tvar = math_node(nt, (100, -350), 'MULTIPLY', tono.outputs['Fac'], 0.12)
+    shade = math_node(nt, (500, 0), 'MULTIPLY', dark,
+                      math_node(nt, (300, -200), 'ADD', math_node(nt, (200, -300), 'ADD', 0.86, tvar),
+                                math_node(nt, (100, -250), 'MULTIPLY', vari, 0.16)))
     cm = node(nt, 'ShaderNodeMix', (850, 200), data_type='RGBA', blend_type='MULTIPLY')
     cm.inputs[0].default_value = 1.0
     nt.links.new(col, cm.inputs[6])
@@ -310,7 +316,7 @@ def world():
 # ------------------------------------------------------------------ scena
 
 LIGHTS = {   # direzioni nello spazio camera (x destra, y su, z verso la camera)
-    'chiave': dict(d=(-0.55, 0.62, 0.56), col=(1.0, 0.95, 0.88), p=30.0, size=0.9),
+    'chiave': dict(d=(-0.55, 0.62, 0.56), col=(1.0, 0.95, 0.88), p=30.0, size=0.35),
     'contro': dict(d=(0.62, 0.42, -0.66), col=(0.88, 0.93, 1.0), p=26.0, size=0.6),
     'contro2': dict(d=(-0.78, -0.22, -0.58), col=(1.0, 0.90, 0.80), p=10.0, size=0.6),
     'riemp': dict(d=(0.75, -0.25, 0.60), col=(0.85, 0.90, 1.0), p=4.0, size=1.2),
@@ -386,6 +392,7 @@ class Scena:
         uvl.data.foreach_set('uv', uv.ravel())
         add_point_attr(me, 'maturita', np.concatenate([np.repeat(A['xm'], M.K), np.full(len(self.sV), -0.02)]))
         add_point_attr(me, 'giunz', np.concatenate([np.repeat(A['giunz'], M.K), np.zeros(len(self.sV))]))
+        add_point_attr(me, 'tono', np.concatenate([np.repeat(A['tono'], M.K), np.full(len(self.sV), 0.5)]))
         # coordinate di riposo (sistema della testa): la grana della superficie resta
         # attaccata al tessuto anche quando il verme si muove
         rest_s = np.stack([X * A['hw'][:, None], -Y * A['ht'][:, None],
@@ -402,11 +409,13 @@ class Scena:
         hme = make_mesh('uncini', hV, hF)
         hme.materials.append(hooks_m)
         ho = bpy.data.objects.new('uncini', hme)
+        self.uncini = ho
         ho.parent = self.testa
         sc.collection.objects.link(ho)
         sub = ho.modifiers.new('suddivisione', 'SUBSURF')
         sub.levels = 1; sub.render_levels = 1
 
+        self._fondo()
         world()
         self._luci()
         self._camera()
@@ -427,14 +436,51 @@ class Scena:
         return (pose['pos'][None] + V[:, 0:1] * pose['x'][None] + V[:, 1:2] * pose['y'][None]
                 + V[:, 2:3] * pose['z'][None])
 
+    def _fondo(self):
+        """Piano nero e bagnato sotto il mucchio: riflette appena il verme e le luci vicino
+        al groviglio, più in là sfuma nel nero (lo sfondo resta nero)."""
+        cx, cy = self.D.punti[:, 0].mean(), self.D.punti[:, 1].mean()
+        R = 2000.0
+        z0 = -0.03          # appena sotto: le facce che poggiano non coincidono col piano
+        V = np.array([[cx - R, cy - R, z0], [cx + R, cy - R, z0], [cx + R, cy + R, z0], [cx - R, cy + R, z0]], float)
+        me = make_mesh('fondo', V, [np.array([[0, 1, 2, 3]])], smooth=False)
+        mat = bpy.data.materials.new('fondo')
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = node(nt, 'ShaderNodeOutputMaterial', (800, 0))
+        b = node(nt, 'ShaderNodeBsdfPrincipled', (500, 0))
+        b.inputs['Base Color'].default_value = (0.004, 0.004, 0.004, 1)
+        b.inputs['Roughness'].default_value = 0.22
+        b.inputs['IOR'].default_value = 1.33
+        tc = node(nt, 'ShaderNodeTexCoord', (-600, 0))
+        sub = node(nt, 'ShaderNodeVectorMath', (-400, 0), operation='SUBTRACT')
+        nt.links.new(tc.outputs['Object'], sub.inputs[0])
+        sub.inputs[1].default_value = (cx, cy, 0.0)
+        ln = node(nt, 'ShaderNodeVectorMath', (-200, 0), operation='LENGTH')
+        nt.links.new(sub.outputs[0], ln.inputs[0])
+        mask = map_range(nt, (0, 0), ln.outputs['Value'], 120.0, 50.0)
+        mask.node.inputs['To Max'].default_value = 0.5
+        nt.links.new(mask, b.inputs['Specular IOR Level'])
+        nt.links.new(b.outputs[0], out.inputs[0])
+        me.materials.append(mat)
+        ob = bpy.data.objects.new('fondo', me)
+        self.sc.collection.objects.link(ob)
+
     def _luci(self):
         self.lights = {}
+        # le luci illuminano solo il verme e gli uncini: sul fondo nero non compaiono
+        # macchie di luce, resta solo il riflesso del verme
+        ill = bpy.data.collections.new('illuminati')
+        for ob in (self.strob, self.uncini):
+            ill.objects.link(ob)
         for name, L in LIGHTS.items():
             ld = bpy.data.lights.new(name, 'AREA')
             ld.shape = 'DISK'
             ld.color = L['col']
             ob = bpy.data.objects.new(name, ld)
             self.sc.collection.objects.link(ob)
+            ob.light_linking.receiver_collection = ill
             self.lights[name] = (ob, L)
 
     def head_pose(self, t):

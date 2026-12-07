@@ -101,7 +101,7 @@ def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
     nz, nz2, nzr = M.Rumore1D(rng), M.Rumore1D(rng), M.Rumore1D(rng)
     kn = np.zeros(n)                     # curvatura fuori piano ("in giù" relativo al nastro)
     occ = []
-    for a, L in _eventi(rng, S, 18, 6.0, 11.0, occ):          # pieghe di 180°
+    for a, L in _eventi(rng, S, 30, 6.0, 11.0, occ):          # pieghe di 180°
         m = (s >= a) & (s < a + L)
         prof = np.sin(np.pi * (s[m] - a) / L) ** 2
         kn[m] += math.pi * prof / (prof.sum() * ds)
@@ -111,7 +111,7 @@ def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
         u = (s[m] - a) / L
         kn[m] += 2 * np.pi * th / L * np.cos(2 * np.pi * u)    # angolo -th·sin(2πu): rotazione netta nulla
     tw = 0.35 * np.gradient(nzr(s / 45.0), ds)                # torsione: piccole rotazioni
-    for a, L in _eventi(rng, S, 7, 12.0, 26.0, occ, gap=10.0):  # mezzi giri
+    for a, L in _eventi(rng, S, 14, 12.0, 26.0, occ, gap=10.0):  # mezzi giri
         m = (s >= a) & (s < a + L)
         prof = np.sin(np.pi * (s[m] - a) / L) ** 2
         tw[m] += rng.choice([-1, 1]) * math.pi * prof / (prof.sum() * ds)
@@ -127,7 +127,7 @@ def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
     sgn_ev = 1.0
     for k in range(n):
         P[k] = p; Bs[k] = Bv; Ts[k] = Tv
-        rmin = 2.6 * w[k] + 4.0
+        rmin = 2.0 * w[k] + 3.5
         calma = 0.3 + 0.7 * M.smoothstep(20, 70, s[k])
         kap = (0.8 * nz(s[k] / 30.0) + 0.4 * nz2(s[k] / 10.0)) / rmin * calma
         r = math.hypot(p[0] / AX, p[1] / AY)
@@ -179,7 +179,7 @@ def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
 # ------------------------------------------------------------------ simulatore
 
 class Nastro:
-    def __init__(self, T, seed=3, AX=60.0, AY=46.0, slope=0.055):
+    def __init__(self, T, seed=3, AX=46.0, AY=36.0, slope=0.055):
         rng = np.random.default_rng(seed)
         self.T = T
         hwf, htf = profilo(T)

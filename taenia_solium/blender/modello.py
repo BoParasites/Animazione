@@ -100,9 +100,8 @@ def tabella(rng):
 # ------------------------------------------------------------------ anelli di sezione
 
 K = 32  # vertici per anello
+E_SEZ = 0.5   # esponente in più della superellisse di sezione (2 = ellisse)
 U_RINGS = np.array([0, 0.02, 0.06, 0.13, 0.24, 0.36, 0.45, 0.51, 0.57, 0.65, 0.76, 0.86, 0.925, 0.965, 0.988])
-PROFILE = [[0, 0], [0.02, 0.2], [0.06, 0.4], [0.13, 0.56], [0.24, 0.69], [0.36, 0.77], [0.5, 0.84],
-           [0.65, 0.9], [0.8, 0.945], [0.9, 0.978], [0.95, 0.993], [0.975, 0.99], [0.99, 0.95], [1.0, 0.0]]
 S_NECK0 = 1.0        # il nastro comincia qui; prima c'è la mesh dello scolice, cucita
 N_NECK = 60
 
@@ -132,11 +131,22 @@ def anelli(T):
     xm = np.where(prog, T['x'][ip], -0.02)
     hw = np.where(prog, T['w'][ip] * 0.5, NECK_HW)
     ht = np.where(prog, T['th'][ip] * 0.5, NECK_HT)
-    e = np.where(prog, 2.0 + 0.22 * smoothstep(0.05, 0.5, xm), 2.0)
+    # sezione: ellisse nel collo, bordi via via più smussati e carnosi nelle mature e gravide
+    e = np.where(prog, 2.0 + E_SEZ * smoothstep(0.05, 0.6, xm), 2.0)
     groove = np.where(prog, T['groove'][ip], 0.0)
-    prof = np.interp(np.minimum(ru, 1.0), [p[0] for p in PROFILE], [p[1] for p in PROFILE])
-    pw = 1 - 0.06 * groove * (1 - prof)
-    pt = 1 - 0.10 * groove * (1 - prof)
+    # proglottide craspedota: la parte anteriore è più stretta e sottile (sta sotto il
+    # margine della precedente), si gonfia verso il centro e si allarga fino al margine
+    # posteriore, che sporge sulla successiva. Così il bordo del verme viene dentellato.
+    # Ogni proglottide ha il suo grado di contrazione e il suo tono (generatore a parte,
+    # così il resto della scena non cambia).
+    rv = np.random.default_rng(1234)
+    crasp = rv.uniform(0.55, 1.5, N)[ip]
+    tono = rv.random(N)[ip]
+    uu = np.minimum(ru, 1.0)
+    # fianchi un po' convessi e angoli posteriori arrotondati: cuscinetti, non piastrelle
+    pw = 1 - groove * crasp * (0.09 * (1 - smoothstep(0.0, 0.7, uu)) + 0.05 * smoothstep(0.85, 1.0, uu))
+    pt = 1 - groove * crasp * (0.25 * (1 - smoothstep(0.0, 0.5, uu)) + 0.14 * smoothstep(0.88, 1.0, uu))
+    pw = np.maximum(pw, 0.8); pt = np.maximum(pt, 0.45)
     # collo: si allarga appena verso la prima proglottide
     neck = ~prog
     kk = neck_scale(ru)
@@ -149,7 +159,8 @@ def anelli(T):
     # oscuramento alla giunzione fra proglottidi (solco)
     giunz = groove * (np.exp(-np.maximum(ru, 0) / 0.035) + 0.5 * np.exp(-np.maximum(0, 1 - ru) / 0.015))
     return dict(R=R, prog=rp, u=ru, s=rs, xm=xm, hw=hw, ht=ht, e=e, pw=pw, pt=pt,
-                pore=pore, poreSide=poreSide, giunz=np.clip(giunz, 0, 1))
+                pore=pore, poreSide=poreSide, giunz=np.clip(giunz, 0, 1),
+                tono=np.where(prog, tono, 0.5))
 
 
 def sezione(A):
@@ -235,7 +246,8 @@ def separa_strati(s_sim, X, s_q, ht_q, NV=9, ds_min=4.0, margine=0.03, iters=200
     lL, lC, lR = 0.5 * (vv ** 2 - vv), 1 - vv ** 2, 0.5 * (vv ** 2 + vv)
     k = np.clip(np.searchsorted(s_sim, s_q) - 1, 0, n - 2)
     f = (s_q - s_sim[k]) / (s_sim[k + 1] - s_sim[k])
-    htv = (ht_q[:, None] * np.sqrt(1 - vv[None] ** 2 + 1e-9)).ravel()
+    ee = 2.0 + E_SEZ
+    htv = (ht_q[:, None] * (1 - np.abs(vv[None]) ** ee + 1e-9) ** (1 / ee)).ravel()
     sf = np.repeat(s_q, NV)
     ki = np.repeat(k, NV); fi = np.repeat(f, NV)
     lw = np.tile(np.stack([lL, lC, lR], 1), (len(s_q), 1))          # (m, 3)
