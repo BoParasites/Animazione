@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """
-Compone la copertina YouTube dai due G-buffer di scolice.c, con una resa da
-foto allo stereomicroscopio su fondo nero:
+Compone la copertina YouTube dai due G-buffer di scolice.c, su fondo nero.
+Meta' sinistra Taenia solium, meta' destra Taenia saginata. Due rese:
 
-  * tessuto traslucido: la luce diffusa viene sparsa sotto la superficie
-    (sfocatura in spazio schermo che rispetta la profondita', piu' larga nel
-    rosso) e passa attraverso le parti sottili (bordi delle ventose, uncini,
-    contorni) in base allo spessore attraversato;
-  * riflessi da tessuto bagnato (GGX) e uncini lucidi e ambrati;
-  * i manici degli uncini si intravedono attraverso il rostello;
-  * profondita' di campo, alone delle luci, grana del sensore.
+  confocale (default) - come le ricostruzioni 3D al microscopio confocale:
+    tessuto grigio-violaceo in rilievo, la faccia delle ventose e gli uncini
+    che emettono luce propria (giallo-arancio, lame rosso-arancio), con un
+    alone che si spande nel tessuto; tutto a fuoco.
 
-Meta' sinistra Taenia solium, meta' destra Taenia saginata.
+  foto - foto allo stereomicroscopio:
+    * tessuto traslucido: la luce diffusa viene sparsa sotto la superficie
+      (sfocatura in spazio schermo che rispetta la profondita', piu' larga nel
+      rosso) e passa attraverso le parti sottili in base allo spessore;
+    * riflessi da tessuto bagnato (GGX) e uncini lucidi e ambrati;
+    * i manici degli uncini si intravedono attraverso il rostello;
+    * profondita' di campo, alone delle luci, grana del sensore.
 
 Uso:
-  python3 componi.py solium.bin saginata.bin --out copertina.png [--size 1280x720]
+  python3 componi.py solium.bin saginata.bin --out copertina.png [--stile foto]
 """
 import argparse
 
@@ -42,7 +45,7 @@ def sstep(e0, e1, x):
 
 # luci: due a collo di cigno (sinistra, destra) e un riempimento frontale debole
 LIGHT_COL = np.array([[1.00, 0.96, 0.90], [1.00, 0.96, 0.90], [0.95, 0.97, 1.00]], np.float32)
-LIGHT_INT = np.array([1.50, 1.50, 0.30], np.float32)
+LIGHT_INT = np.array([1.35, 1.35, 0.60], np.float32)
 AMB = np.array([0.034, 0.026, 0.020], np.float32)
 
 ALB_BODY = np.array([0.88, 0.81, 0.69], np.float32)   # bianco latte, appena crema
@@ -62,8 +65,10 @@ def ggx(nh, nl, nv, vh, rough, f0):
     return np.where(nl > 0, D * G * F / (4 * nv), 0.0)
 
 
-def terms(G, meta):
+def terms(G, meta, stile="foto"):
     """Termini di shading alla risoluzione di render."""
+    if stile == "confocale":
+        return terms_confocale(G, meta)
     L = meta[:9].reshape(3, 3)
     elev = float(meta[9])
     V = unit([0.0, np.sin(elev), np.cos(elev)])  # teleobiettivo: vista ~costante
@@ -93,7 +98,8 @@ def terms(G, meta):
     # irradianza diffusa diretta + ambiente
     E = np.zeros(n.shape, np.float32)
     for i in range(3):
-        E += (LIGHT_COL[i] * LIGHT_INT[i]) * (np.clip(nl[..., i:i + 1], 0, 1) * sh[..., i:i + 1])
+        # ombre un po' riempite: le luci sono grandi e il tessuto e' chiaro
+        E += (LIGHT_COL[i] * LIGHT_INT[i]) * (np.clip(nl[..., i:i + 1], 0, 1) * (0.2 + 0.8 * sh[..., i:i + 1]))
     E += AMB * (ao * (0.55 + 0.45 * n[..., 1]))[..., None]
 
     # luce trasmessa attraverso il tessuto sottile (dalle due key, da dietro)
@@ -112,10 +118,125 @@ def terms(G, meta):
         nli = np.clip(nl[..., i:i + 1], 0, 1)
         vh = float(np.clip(V @ h, 0, 1))
         base = ggx(nh, nli, nvh, vh, 0.45 * (1 - hook) + 0.16 * hook, 0.028 * (1 - hook) + 0.05 * hook)
-        coat = ggx(nh, nli, nvh, vh, 0.20, 0.02) * (1 - hook) * 0.8
+        coat = ggx(nh, nli, nvh, vh, 0.24, 0.02) * (1 - hook) * 0.5
         S += (LIGHT_COL[i] * LIGHT_INT[i]) * (base + coat) * sh[..., i:i + 1]
     S *= (0.35 + 0.65 * ao)[..., None]
-    return dict(cov=cov, E=E, A=A, S=S, Z=G[..., 13], wy=G[..., 10])
+    return dict(cov=cov, E=E, A=A, S=S, Em=np.zeros_like(S), Z=G[..., 13], wy=G[..., 10])
+
+
+# ------------------------------------------------------------ resa confocale
+CF_BODY = np.array([0.33, 0.27, 0.33], np.float32)    # tessuto grigio-violaceo
+CF_WARM = np.array([0.42, 0.24, 0.22], np.float32)    # tessuto tra ventose e rostello
+CF_ROST = np.array([0.95, 0.42, 0.22], np.float32)    # cupola del rostello (emissione)
+
+
+def ramp(x, xs, cols):
+    """Rampa di colore lineare a tratti (x: H,W; cols: lista di RGB)."""
+    cols = np.asarray(cols, np.float32)
+    out = np.empty(x.shape + (3,), np.float32)
+    for c in range(3):
+        out[..., c] = np.interp(x, xs, cols[:, c])
+    return out
+
+
+def terms_confocale(G, meta):
+    L = meta[:9].reshape(3, 3)
+    elev = float(meta[9])
+    V = unit([0.0, np.sin(elev), np.cos(elev)])
+    cov = G[..., 0]
+    n = G[..., 1:4]
+    ao = G[..., 4]
+    sh = G[..., 5:8]
+    hook = G[..., 8]
+    var = G[..., 12]
+    emb = G[..., 16]
+    rn = G[..., 17]
+    hpar = G[..., 19]
+    rost = G[..., 20]
+    hd = G[..., 21]
+    # grana fine a puntini chiari, come il rumore delle immagini confocali
+    mic = (sstep(0.30, 0.80, G[..., 22]) - 0.5) * 2.0
+    scale = G.shape[1] / 1280
+
+    nl = n @ L.T
+    nv = np.clip(n @ V, 0.0, 1.0)
+
+    # convessita' in spazio schermo (divergenza della normale proiettata):
+    # creste > 0, solchi < 0; mette in risalto le pieghe del tegumento
+    fov, dist = float(meta[10]), float(meta[11])
+    px_unit = G.shape[0] / (2 * dist * np.tan(fov / 2))
+    up = np.array([0.0, np.cos(elev), -np.sin(elev)], np.float32)
+    sx = cv2.GaussianBlur(n[..., 0] * cov, (0, 0), 2.2 * scale)
+    sy = cv2.GaussianBlur((n @ up) * cov, (0, 0), 2.2 * scale)
+    curv = (cv2.Sobel(sx, cv2.CV_32F, 1, 0, ksize=3) - cv2.Sobel(sy, cv2.CV_32F, 0, 1, ksize=3)) / 8.0
+    curv = np.clip(curv * px_unit / 70.0, -1, 1)
+    inside = cv2.erode((cov > 0.5).astype(np.uint8), np.ones((5, 5), np.uint8), iterations=int(2 * scale))
+    curv *= inside * (1 - hook)
+
+    # rilievo: luce morbida dall'alto a sinistra + le due key deboli, AO forte
+    # (fa leggere le rughe del tegumento); come nelle ricostruzioni confocali
+    # le parti viste di taglio sono piu' chiare (il raggio attraversa piu'
+    # tessuto fluorescente): creste delle pieghe e contorni si illuminano
+    E = np.zeros(n.shape, np.float32)
+    w = [0.50, 0.30, 0.55]
+    for i in range(3):
+        E += w[i] * (np.clip(nl[..., i:i + 1], 0, 1) * (0.35 + 0.65 * sh[..., i:i + 1]))
+    E += (0.10 + 0.55 * (1 - nv[..., None]) ** 2)
+    E *= (0.30 * ao ** 2.2 * (1 + 0.45 * curv))[..., None]
+
+    # colore del tessuto: grigio-violaceo con variazioni, piu' caldo vicino
+    # alle ventose e al rostello
+    warm = np.clip(sstep(1.6, 1.05, rn) * 0.35 + rost * 0.8, 0, 1)[..., None]
+    A = CF_BODY * (1 + (var - 0.5)[..., None] * np.array([0.14, 0.10, 0.16], np.float32))
+    A = A * (1 + 0.38 * mic)[..., None]
+    A = A * (1 - warm) + CF_WARM * warm
+
+    # emissione: faccia delle ventose (giallo al centro, arancio, rosso verso il
+    # bordo), labbra dell'apertura chiarissime, fondo dell'apertura scuro
+    face = sstep(1.0, 0.86, rn) * sstep(-0.012, 0.004, hd)
+    # (verde basso rispetto al rosso: dopo la curva di tono resta giallo-arancio
+    # saturo invece di sbiadire nel crema)
+    glow = ramp(rn, [0.0, 0.30, 0.45, 0.65, 0.85, 1.0],
+                [[0.72, 0.24, 0.020], [0.68, 0.17, 0.014], [0.52, 0.090, 0.010],
+                 [0.32, 0.045, 0.008], [0.13, 0.020, 0.006], [0.035, 0.008, 0.005]])
+    # hd: profondita' sotto la cresta del bordo; il fondo della coppa e' a
+    # 0.04, sotto comincia l'apertura
+    inner = sstep(0.75, 0.6, rn)
+    lips = sstep(0.026, 0.037, hd) * sstep(0.056, 0.041, hd) * inner
+    hole = sstep(0.042, 0.064, hd) * inner
+    Em = glow * (face * (0.55 + 0.45 * nv))[..., None]
+    Em += np.array([1.00, 0.40, 0.045], np.float32) * (0.45 * lips)[..., None]
+    Em *= (1 - 0.95 * hole)[..., None]
+    Em *= (0.75 + 0.25 * ao)[..., None] * (1 + 0.55 * mic)[..., None]
+
+    # uncini: manici gialli, lame arancio che diventano rosse verso la punta;
+    # i manici si vedono anche attraverso il rostello
+    hc = ramp(hpar, [-0.6, -0.15, 0.05, 0.35, 1.0],
+              [[0.90, 0.36, 0.04], [0.85, 0.20, 0.025], [0.72, 0.085, 0.018],
+               [0.54, 0.040, 0.014], [0.32, 0.018, 0.010]])
+    # forma: luce di riempimento + bordi delle lame piu' accesi
+    hshade = 0.35 + 0.65 * np.clip(nl[..., 2], 0, 1) * (0.4 + 0.6 * sh[..., 2])
+    hedge = hshade + 0.5 * (1 - nv) ** 2
+    Em = Em * (1 - hook[..., None]) + hc * (hook * hedge * 0.40 * (1 + 0.3 * mic))[..., None]
+    embb = cv2.GaussianBlur(emb, (0, 0), 1.2 * scale)
+    Em += np.array([0.9, 0.62, 0.18], np.float32) * (0.35 * embb * (1 - hook))[..., None]
+    # cupola del rostello: arancio-rosato tenue
+    Em += CF_ROST * (0.10 * rost * (1 - hook) * (0.4 + 0.6 * ao))[..., None]
+
+    # dove il tessuto emette, il colore del rilievo cede il passo
+    A = A * (1 - 0.92 * np.clip(face + hook, 0, 1))[..., None]
+
+    # riflesso morbido e lucido (superficie umida), molto contenuto
+    S = np.zeros(n.shape, np.float32)
+    for i in range(3):
+        Li = unit(L[i])
+        h = unit(Li + V)
+        nh = np.clip(n @ h, 0, 1)[..., None]
+        nli = np.clip(nl[..., i:i + 1], 0, 1)
+        vh = float(np.clip(V @ h, 0, 1))
+        S += w[i] * ggx(nh, nli, np.clip(nv, 0.04, 1)[..., None], vh, 0.35, 0.03) * sh[..., i:i + 1]
+    S *= (0.3 + 0.7 * ao)[..., None] * np.array([0.45, 0.45, 0.55], np.float32)
+    return dict(cov=cov, E=E, A=A, S=S, Em=Em, Z=G[..., 13], wy=G[..., 10])
 
 
 def downsample(T, size):
@@ -124,7 +245,7 @@ def downsample(T, size):
     cov = T["cov"]
     out = {"cov": cv2.resize(cov, (w, h), interpolation=cv2.INTER_AREA)}
     c = np.maximum(out["cov"], 1e-6)
-    for k in ("E", "A", "S"):
+    for k in ("E", "A", "S", "Em"):
         out[k] = cv2.resize(T[k] * cov[..., None], (w, h), interpolation=cv2.INTER_AREA) / c[..., None]
     for k in ("Z", "wy"):
         out[k] = cv2.resize(T[k] * cov, (w, h), interpolation=cv2.INTER_AREA) / c
@@ -196,13 +317,15 @@ def aces(x):
 
 def render_half(path, work, args):
     G, meta = load(path)
-    T = terms(G, meta)
+    T = terms(G, meta, args.stile)
     del G
     T = downsample(T, work)
     W = work[0]
     s = W / 1280                                  # pixel di lavoro per pixel finale
     fov, dist = float(meta[10]), float(meta[11])
     unit_px = work[1] / (2 * dist * np.tan(fov / 2))   # pixel per unita' sul piano a fuoco
+    if args.stile == "confocale":
+        return render_confocale(T, s, unit_px, args)
     # raggi di diffusione: ~0.012 / 0.008 / 0.006 unita' (R, G, B)
     sig = [0.012 * unit_px * args.sss, 0.008 * unit_px * args.sss, 0.006 * unit_px * args.sss]
     Es = sss_blur(T["E"], T["Z"], T["cov"], sig, zsig=0.02)
@@ -218,6 +341,22 @@ def render_half(path, work, args):
     return P, a
 
 
+def render_confocale(T, s, unit_px, args):
+    M = T["cov"]
+    # il rilievo resta nitido; un po' di diffusione solo per ammorbidire
+    Es = sss_blur(T["E"], T["Z"], M, [0.004 * unit_px] * 3, zsig=0.02)
+    col = T["A"] * (0.6 * T["E"] + 0.4 * Es) + T["S"]
+    # l'emissione si spande nel tessuto: nucleo nitido + alone stretto e largo
+    Em = T["Em"]
+    g1 = sss_blur(Em, T["Z"], M, [0.010 * unit_px, 0.008 * unit_px, 0.006 * unit_px], zsig=0.03)
+    g2 = sss_blur(Em, T["Z"], M, [0.030 * unit_px, 0.022 * unit_px, 0.016 * unit_px], zsig=0.06)
+    col = col + 0.55 * Em + 0.45 * g1 + 0.35 * g2
+    # il collo si spegne verso il basso
+    col *= (sstep(-1.05, -0.40, T["wy"]) ** 1.3)[..., None]
+    P = col * M[..., None]
+    return P, M
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("solium")
@@ -226,13 +365,16 @@ def main():
     ap.add_argument("--size", default="1280x720")
     ap.add_argument("--work", type=float, default=2.0, help="risoluzione di lavoro rispetto all'uscita")
     ap.add_argument("--gap", type=float, default=0.0035, help="larghezza del taglio (frazione della larghezza)")
-    ap.add_argument("--exposure", type=float, default=0.45)
+    ap.add_argument("--stile", choices=("confocale", "foto"), default="confocale")
+    ap.add_argument("--exposure", type=float, default=None, help="default: 0.45 foto, 1.0 confocale")
     ap.add_argument("--sss", type=float, default=1.0, help="raggio della diffusione sottocutanea (x)")
     ap.add_argument("--dof", type=float, default=7.0, help="sfocatura (pixel finali per unita' di distanza)")
     ap.add_argument("--grain", type=float, default=0.012)
     ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
 
+    if a.exposure is None:
+        a.exposure = 1.0 if a.stile == "confocale" else 0.45
     ow, oh = (int(x) for x in a.size.split("x"))
     work = (int(round(ow * a.work)), int(round(oh * a.work)))
     Pa, _ = render_half(a.solium, work, a)
