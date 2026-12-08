@@ -302,12 +302,14 @@ static void init(void) {
     DTH = 2.f * (float)M_PI / 13.f;
     TH0 = 0.25f * DTH;
     /* uncini a rosetta come nel SEM: manici adagiati sulla cupola che
-     * convergono verso l'apice, lame a falce larghe alla base che sporgono
-     * oltre il bordo e si piegano all'indietro; i grandi arrivano piu' in
-     * alto e piu' lontano, i piccoli stanno tra l'uno e l'altro */
+     * convergono verso l'apice, lame a falce larghe alla base che escono
+     * aperte oltre il bordo e si piegano all'indietro con la punta libera,
+     * lontana dalla testa (servono ad agganciarsi alla mucosa); i grandi
+     * arrivano piu' in alto e piu' lontano, i piccoli stanno tra l'uno e
+     * l'altro */
     /*            bs     bg    off      lift   Lb     turn   r0      rg      rtip     nh  nb */
-    build_hook(&HL, 0.30f, 1.10f, -0.006f, 0.70f, 0.130f, 1.75f, 0.007f, 0.023f, 0.0015f, 12, 24);
-    build_hook(&HS, 0.62f, 1.22f, -0.006f, 0.65f, 0.100f, 1.70f, 0.006f, 0.019f, 0.0014f, 9, 18);
+    build_hook(&HL, 0.30f, 1.10f, -0.006f, 1.05f, 0.130f, 1.20f, 0.007f, 0.023f, 0.0015f, 12, 24);
+    build_hook(&HS, 0.62f, 1.22f, -0.006f, 1.00f, 0.100f, 1.15f, 0.006f, 0.019f, 0.0014f, 9, 18);
     SH_MIN = 1e9f; SH_MAX = -1e9f;
     const Hook *hs[2] = {&HL, &HS};
     for (int k = 0; k < 2; k++)
