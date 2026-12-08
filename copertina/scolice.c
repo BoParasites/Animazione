@@ -1,24 +1,29 @@
 /*
  * scolice.c - G-buffer di uno scolice di tenia renderizzato con ray marching
- * su un campo di distanza (SDF).
+ * su un campo di distanza (SDF). La resa finale (luce, traslucenza, profondita'
+ * di campo) la fa componi.py.
  *
- *   solium   : rostello con doppia corona di uncini (13 grandi + 13 piccoli,
- *              alternati), 4 ventose.
- *   saginata : niente rostello, niente uncini (scolice "inerme"), 4 ventose.
+ *   solium   : rostello con doppia corona di 26 uncini (13 grandi + 13
+ *              piccoli, alternati), 4 ventose.
+ *   saginata : niente rostello, niente uncini (scolice inerme), 4 ventose.
  *
- * Il corpo, le ventose e il collo sono identici nelle due specie, cosi' le
- * due meta' combaciano sul taglio: cambia solo l'apice.
+ * Corpo, ventose e collo sono identici nelle due specie, cosi' le due meta'
+ * combaciano sul taglio: cambia solo l'apice.
  *
- * Unita': raggio dello scolice ~0.5 (diametro ~1 mm). Asse y = asse dello
- * scolice (apice in alto), la camera guarda da +z.
+ * Unita': lo scolice e' largo ~0.95 (circa 1 mm). Asse y = asse dello scolice
+ * (apice in alto), la camera guarda da +z. Gli uncini hanno proporzioni vicine
+ * al vero (grande ~0.18, piccolo ~0.13); i manici sono annegati nel rostello e
+ * si vedono solo per trasparenza (canale 16).
  *
- * Uso:   ./scolice solium|saginata W H out.bin [key_x,y,z] [fill_x,y,z]
- *        (la x della key e' il lato esterno: viene specchiata per le due specie)
- * Output: int32 W,H,C, float32[13] (4 direzioni di luce, elevazione camera),
- *         poi H*W*C float32. Canali:
- *   0 copertura  1-3 normale  4 AO  5-8 ombre (key, fill, rim sx, rim dx)
- *   9 peso uncini  10 peso cavita' ventose  11 y mondo  12 profondita' nella ventosa
- *   13 variazione di colore (rumore 0..1)
+ * Uso:    ./scolice solium|saginata W H out.bin
+ * Output: int32 W,H,C; float32[12] metadati (3 direzioni di luce, elevazione,
+ *         campo visivo verticale, distanza); poi H*W*C float32. Canali:
+ *   0 copertura   1-3 normale   4 occlusione ambientale
+ *   5-7 ombre (key sinistra, key destra, fill)
+ *   8 peso uncini   9 peso cavita' ventose   10 y mondo
+ *   11 profondita' nella coppa della ventosa   12 variazione di colore
+ *   13 distanza dalla camera   14-15 spessore attraversato verso le due key
+ *   16 uncini visti in trasparenza sotto la superficie
  */
 #include <math.h>
 #include <stdio.h>
@@ -73,11 +78,14 @@ static float vnoise(v3 p) {
 
 /* ------------------------------------------------------------ geometria */
 static int SP; /* 0 = solium, 1 = saginata */
-static v3 LOBE_C[4], SUCK_C[4], SUCK_N[4], CAV_C[4];
-static const float LOBE_R = 0.24f, RIM_R = 0.14f, RIM_r = 0.04f, CAV_R = 0.125f;
+static v3 LOBE_C[4], SUCK_C[4], SUCK_N[4], SUCK_T1[4], SUCK_T2[4], CAV_C[4];
+static float LOBE_R[4], SUCK_S[4];
+static const float RIM_R = 0.14f, RIM_r = 0.04f, CAV_R = 0.125f;
 static const float TOP_Y = 0.33f;
 static v3 ROST_C;
-static const float ROST_R = 0.22f;
+static const float ROST_R = 0.19f;
+static const float YAW = 6.f * (float)M_PI / 180.f; /* lo scolice e' girato di poco */
+static float CY, SY;
 
 #define MAXP 40
 typedef struct {
@@ -87,11 +95,12 @@ typedef struct {
 } Hook;
 static Hook HL, HS;
 static float DTH, TH0, SH_MIN, SH_MAX;
+static const float HOOK_K = 1.6f; /* lama compressa lateralmente */
 
 /* Un uncino giace nel piano meridiano (u = distanza dall'asse, y = quota).
- * Manico: adagiato sulla cupola del rostello (poco affondato), dall'angolo
- * polare bs fino alla guardia bg. Lama: esce dalla guardia verso l'esterno e
- * si incurva all'indietro, con la punta rivolta verso il collo. */
+ * Manico: dentro la cupola del rostello, dall'angolo polare bs alla guardia
+ * bg. Lama: esce dalla guardia verso l'esterno e si incurva all'indietro, con
+ * la punta rivolta verso il collo. */
 static void build_hook(Hook *h, float bs, float bg, float off, float lift, float Lb, float turn,
                        float r0, float rg, float rtip, int nh, int nb) {
     int n = 0;
@@ -111,7 +120,7 @@ static void build_hook(Hook *h, float bs, float bg, float off, float lift, float
         y += ds * sinf(psim);
         h->u[n] = u;
         h->y[n] = y;
-        h->r[n] = rg + (rtip - rg) * t;
+        h->r[n] = rg + (rtip - rg) * powf(t, 0.85f);
         n++;
     }
     h->n = n;
@@ -133,28 +142,53 @@ static float sd_torus(v3 p, v3 c, v3 n, float R, float r) {
     return sqrtf(l * l + h * h) - r;
 }
 
+/* rilievo fine: bozze, pieghe del tegumento, pieghe trasversali del collo,
+ * striature radiali dentro le ventose */
+static float detail(v3 p) {
+    float d = 0.0030f * (vnoise(mul(p, 22.f)) - 0.5f);
+    d += 0.0009f * (vnoise(mul(p, 55.f)) - 0.5f);
+    /* pieghe del tegumento: creste arrotondate lungo le linee di livello del rumore */
+    float e = 2.f * vnoise(mul(p, 24.f)) - 1.f;
+    d += 0.0018f * (1.f - (sqrtf(e * e + 0.04f) - 0.2f) / 0.82f);
+    /* pieghe trasversali del collo: irregolari, ampiezza che va e viene */
+    float wn = sstep(-0.33f, -0.50f, p.y);
+    if (wn > 0.f) {
+        float ph = 6.2832f * vnoise(V(p.x * 4.f, p.y * 2.f, p.z * 4.f));
+        float amp = 0.35f + 0.65f * vnoise(V(p.x * 6.f + 3.f, p.y * 9.f, p.z * 6.f));
+        d += wn * amp * (0.0026f * sinf(p.y * 72.f + ph) + 0.0010f * sinf(p.y * 151.f + 2.f * ph));
+    }
+    for (int i = 0; i < 4; i++) {
+        v3 q = sub(p, CAV_C[i]);
+        float r = len(q), cr = CAV_R * SUCK_S[i];
+        if (r < cr + 0.02f) {
+            float a = atan2f(dot(q, SUCK_T2[i]), dot(q, SUCK_T1[i]));
+            float w = sstep(cr + 0.02f, cr - 0.005f, r) * (0.3f + 0.7f * vnoise(mul(p, 18.f)));
+            d += w * 0.0008f * sinf(a * 34.f + 5.f * vnoise(mul(p, 21.f)));
+        }
+    }
+    return d;
+}
+
 static float sd_body(v3 p, int nz) {
     float d = len(p) - 0.41f;
-    for (int i = 0; i < 4; i++) d = smin(d, len(sub(p, LOBE_C[i])) - LOBE_R, 0.12f);
+    for (int i = 0; i < 4; i++) d = smin(d, len(sub(p, LOBE_C[i])) - LOBE_R[i], 0.12f);
     d = smax(d, p.y - TOP_Y, 0.08f);
-    /* collo, con pieghe trasversali leggere */
     float yc = clampf(p.y, -6.f, -0.25f);
-    float wr = 0.0035f * sinf(p.y * 55.f) * sstep(-0.5f, -0.75f, p.y);
-    float dn = sqrtf(p.x * p.x + (p.y - yc) * (p.y - yc) + p.z * p.z) - (0.19f + wr);
+    float dn = sqrtf(p.x * p.x + (p.y - yc) * (p.y - yc) + p.z * p.z) - 0.19f;
     d = smin(d, dn, 0.18f);
-    /* ventose: bordo muscolare + coppa */
-    for (int i = 0; i < 4; i++) d = smin(d, sd_torus(p, SUCK_C[i], SUCK_N[i], RIM_R, RIM_r), 0.07f);
-    for (int i = 0; i < 4; i++) d = smax(d, -(len(sub(p, CAV_C[i])) - CAV_R), 0.03f);
+    for (int i = 0; i < 4; i++)
+        d = smin(d, sd_torus(p, SUCK_C[i], SUCK_N[i], RIM_R * SUCK_S[i], RIM_r * SUCK_S[i]), 0.07f);
+    for (int i = 0; i < 4; i++) d = smax(d, -(len(sub(p, CAV_C[i])) - CAV_R * SUCK_S[i]), 0.03f);
     if (SP == 0) d = smin(d, len(sub(p, ROST_C)) - ROST_R, 0.05f);
-    if (nz && d < 0.02f)
-        d += 0.0035f * (vnoise(mul(p, 25.f)) - 0.5f) + 0.0008f * (vnoise(mul(p, 61.f)) - 0.5f);
+    if (nz && d < 0.03f) d += detail(p);
     return d;
 }
 
 static inline float sd_hook_local(const Hook *h, float u, float y, float w, float best) {
+    float ws = w * HOOK_K, bs = best * HOOK_K;
     float du0 = u - h->cu, dy0 = y - h->cy;
-    if (sqrtf(du0 * du0 + dy0 * dy0 + w * w) - h->crad > best) return best;
-    float d = best, w2 = w * w;
+    if (sqrtf(du0 * du0 + dy0 * dy0 + ws * ws) - h->crad > bs) return best;
+    float d = bs, w2 = ws * ws;
     for (int j = 0; j < h->n - 1; j++) {
         float au = h->u[j], ay = h->y[j];
         float bau = h->u[j + 1] - au, bay = h->y[j + 1] - ay;
@@ -164,7 +198,7 @@ static inline float sd_hook_local(const Hook *h, float u, float y, float w, floa
         float dd = sqrtf(eu * eu + ey * ey + w2) - (h->r[j] + (h->r[j + 1] - h->r[j]) * hh);
         if (dd < d) d = dd;
     }
-    return d;
+    return d / HOOK_K;
 }
 
 static float sd_hooks(v3 p) {
@@ -184,30 +218,45 @@ static float sd_hooks(v3 p) {
     return d;
 }
 
-static float map_n(v3 p, int nz) {
+/* dal mondo alle coordinate dello scolice (rotazione attorno all'asse y) */
+static inline v3 to_local(v3 p) { return V(CY * p.x - SY * p.z, p.y, SY * p.x + CY * p.z); }
+
+static float map_n(v3 pw, int nz) {
+    v3 p = to_local(pw);
     float d = sd_body(p, nz);
-    if (SP == 0) d = smin(d, sd_hooks(p), 0.012f);
+    if (SP == 0) d = smin(d, sd_hooks(p), 0.010f);
     return d;
 }
 static inline float map(v3 p) { return map_n(p, 1); }
 static inline float map0(v3 p) { return map_n(p, 0); }
 
 static void init(void) {
-    const float s = 0.70710678f, a = 15.f * (float)M_PI / 180.f;
+    const float s = 0.70710678f, deg = (float)M_PI / 180.f;
     const float dirs[4][2] = {{-s, s}, {s, s}, {-s, -s}, {s, -s}};
+    /* piccole asimmetrie naturali tra le ventose */
+    const float scale[4] = {1.00f, 0.97f, 1.02f, 0.985f};
+    const float tilt[4] = {15.f, 12.5f, 17.f, 14.f};
+    const float lobe[4] = {0.240f, 0.236f, 0.244f, 0.238f};
+    CY = cosf(YAW);
+    SY = sinf(YAW);
     ROST_C = V(0.f, TOP_Y - 0.01f, 0.f);
     for (int i = 0; i < 4; i++) {
         v3 dir = V(dirs[i][0], 0.f, dirs[i][1]);
+        float a = tilt[i] * deg;
+        SUCK_S[i] = scale[i];
+        LOBE_R[i] = lobe[i];
         LOBE_C[i] = V(dir.x * 0.21f, 0.02f, dir.z * 0.21f);
         SUCK_N[i] = nrm(V(dir.x * cosf(a), sinf(a), dir.z * cosf(a)));
         SUCK_C[i] = add(LOBE_C[i], mul(SUCK_N[i], 0.21f));
-        CAV_C[i] = add(SUCK_C[i], mul(SUCK_N[i], 0.085f));
+        CAV_C[i] = add(SUCK_C[i], mul(SUCK_N[i], 0.085f * scale[i]));
+        SUCK_T1[i] = nrm(cross(SUCK_N[i], V(0, 1, 0)));
+        SUCK_T2[i] = cross(SUCK_N[i], SUCK_T1[i]);
     }
     DTH = 2.f * (float)M_PI / 13.f;
     TH0 = 0.25f * DTH;
     /*            bs     bg     off      lift   Lb     turn  r0      rg      rtip    nh  nb */
-    build_hook(&HL, 0.45f, 0.95f, -0.010f, 1.25f, 0.145f, 1.9f, 0.007f, 0.019f, 0.0024f, 12, 22);
-    build_hook(&HS, 0.80f, 1.15f, -0.010f, 1.20f, 0.100f, 1.8f, 0.006f, 0.016f, 0.0020f, 9, 18);
+    build_hook(&HL, 0.40f, 0.88f, -0.024f, 1.50f, 0.112f, 1.95f, 0.005f, 0.015f, 0.0016f, 12, 22);
+    build_hook(&HS, 0.75f, 1.08f, -0.024f, 1.45f, 0.082f, 1.85f, 0.0045f, 0.0125f, 0.0014f, 9, 18);
     SH_MIN = 1e9f; SH_MAX = -1e9f;
     const Hook *hs[2] = {&HL, &HS};
     for (int k = 0; k < 2; k++)
@@ -257,7 +306,33 @@ static float soft_shadow(v3 ro, v3 rd, float k, float jit) {
     return res * res * (3.f - 2.f * res);
 }
 
-/* intersezione raggio-scatola, restituisce 0 se manca */
+/* spessore di tessuto attraversato andando da p verso la luce L */
+static float chord(v3 p, v3 n, v3 L) {
+    if (dot(n, L) > 0.3f) return 0.f;
+    v3 q = sub(p, mul(n, 0.004f));
+    float t = 0.f;
+    for (int i = 0; i < 80; i++) {
+        float d = map0(add(q, mul(L, t)));
+        if (d > 0.f) break;
+        t += fmaxf(-d, 0.003f);
+        if (t > 0.6f) break;
+    }
+    return fminf(t, 0.6f);
+}
+
+/* uncini (manici) sotto la superficie lungo il raggio di vista */
+static float embedded_hooks(v3 pw, v3 rd) {
+    v3 p = to_local(pw), r = to_local(rd);
+    if (len(sub(p, ROST_C)) > ROST_R + 0.08f) return 0.f;
+    float v = 0.f;
+    for (int k = 1; k <= 14; k++) {
+        float dep = 0.004f * k;
+        float dh = sd_hooks(add(p, mul(r, dep)));
+        v = fmaxf(v, sstep(0.003f, -0.003f, dh) * expf(-dep / 0.022f));
+    }
+    return v;
+}
+
 static int box_hit(v3 ro, v3 rd, v3 bmin, v3 bmax, float *t0, float *t1) {
     float tn = -1e9f, tf = 1e9f;
     float o[3] = {ro.x, ro.y, ro.z}, d[3] = {rd.x, rd.y, rd.z};
@@ -274,7 +349,7 @@ static int box_hit(v3 ro, v3 rd, v3 bmin, v3 bmax, float *t0, float *t1) {
     return tf > fmaxf(tn, 0.f);
 }
 
-#define NC 14
+#define NC 17
 
 int main(int argc, char **argv) {
     if (argc < 5) {
@@ -285,28 +360,20 @@ int main(int argc, char **argv) {
     int W = atoi(argv[2]), H = atoi(argv[3]);
     init();
 
-    /* camera: leggermente dall'alto, teleobiettivo */
-    const float elev = 26.f * (float)M_PI / 180.f, dist = 7.f;
+    /* camera: leggermente dall'alto, teleobiettivo (come uno stereomicroscopio) */
+    const float elev = 32.f * (float)M_PI / 180.f, dist = 7.f;
     const float fov = 11.0f * (float)M_PI / 180.f;
-    v3 ta = V(0.f, 0.07f, 0.f);
+    v3 ta = V(0.f, 0.05f, 0.f);
     v3 ro = V(0.f, ta.y + dist * sinf(elev), dist * cosf(elev));
     v3 fw = nrm(sub(ta, ro));
     v3 rt = nrm(cross(fw, V(0, 1, 0)));
     v3 up = cross(rt, fw);
     float tf = tanf(0.5f * fov), asp = (float)W / H;
 
-    /* luci (direzione verso la luce) */
-    /* ogni meta' e' illuminata dal proprio lato esterno: key a sinistra per
-     * solium (meta' sinistra), a destra per saginata (meta' destra) */
-    float side = SP == 0 ? -1.f : 1.f;
-    float kx = 0.85f, ky = 0.45f, kz = -0.10f, fx = 0.50f, fy = 0.10f, fz = 0.85f;
-    if (argc > 5) sscanf(argv[5], "%f,%f,%f", &kx, &ky, &kz);
-    if (argc > 6) sscanf(argv[6], "%f,%f,%f", &fx, &fy, &fz);
-    v3 L[4] = {nrm(V(side * kx, ky, kz)),    /* key, dal lato esterno */
-               nrm(V(-side * fx, fy, fz)),   /* fill, lato opposto */
-               nrm(V(-0.80f, 0.30f, -0.55f)),  /* rim sinistro */
-               nrm(V(0.80f, 0.30f, -0.55f))};  /* rim destro */
-    float shk[4] = {3.f, 5.f, 8.f, 8.f};
+    /* due luci a collo di cigno, simmetriche, un po' da dietro, piu' un
+     * riempimento frontale debole (direzioni verso la luce) */
+    v3 L[3] = {nrm(V(-0.85f, 0.45f, -0.10f)), nrm(V(0.85f, 0.45f, -0.10f)), nrm(V(0.f, 0.55f, 0.85f))};
+    float shk[3] = {3.f, 3.f, 4.f};
 
     float *buf = calloc((size_t)W * H * NC, sizeof(float));
     v3 bmin = V(-0.72f, -6.f, -0.72f), bmax = V(0.72f, 0.85f, 0.72f);
@@ -322,50 +389,53 @@ int main(int argc, char **argv) {
             if (!box_hit(ro, rd, bmin, bmax, &t0, &t1)) continue;
             float t = t0;
             int hit = 0;
-            for (int s = 0; s < 500 && t < t1; s++) {
+            for (int s = 0; s < 700 && t < t1; s++) {
                 float d = map(add(ro, mul(rd, t)));
                 if (d < 0.0003f) { hit = 1; break; }
-                t += d * 0.85f;
+                t += d * (d < 0.03f ? 0.6f : 0.85f);
             }
             if (!hit) continue;
             v3 p = add(ro, mul(rd, t));
             v3 n = normal_at(p);
             v3 ps = add(p, mul(n, 0.006f));
-            o[0] = 1.f;
-            o[1] = n.x; o[2] = n.y; o[3] = n.z;
-            o[4] = calc_ao(p, n);
             /* jitter per pixel: trasforma il banding delle ombre in rumore fine,
              * che il sovracampionamento poi media */
             float jit = hash3(i, j, 7);
-            for (int k = 0; k < 4; k++)
+            o[0] = 1.f;
+            o[1] = n.x; o[2] = n.y; o[3] = n.z;
+            o[4] = calc_ao(p, n);
+            for (int k = 0; k < 3; k++)
                 o[5 + k] = dot(n, L[k]) > -0.2f ? soft_shadow(ps, L[k], shk[k], jit) : 0.f;
-            if (SP == 0) {
-                float dh = sd_hooks(p), db = sd_body(p, 1);
-                o[9] = sstep(0.004f, -0.004f, dh - db);
+            v3 pl = to_local(p);
+            float hookw = 0.f;
+            if (SP == 0) hookw = sstep(0.004f, -0.004f, sd_hooks(pl) - sd_body(pl, 1));
+            o[8] = hookw;
+            float cav = 0.f, dep = 0.f;
+            for (int k = 0; k < 4; k++) {
+                float in = sstep(0.012f, -0.002f, len(sub(pl, CAV_C[k])) - CAV_R * SUCK_S[k]);
+                cav = fmaxf(cav, in);
+                dep = fmaxf(dep, in * clampf((RIM_r - dot(sub(pl, SUCK_C[k]), SUCK_N[k])) / 0.12f, 0.f, 1.f));
             }
-            float cav = 0.f;
-            for (int k = 0; k < 4; k++)
-                cav = fmaxf(cav, sstep(0.012f, -0.002f, len(sub(p, CAV_C[k])) - CAV_R));
-            o[10] = cav;
-            o[11] = p.y;
-            /* profondita' dentro la coppa della ventosa (0 = bordo, 1 = fondo) */
-            float dep = 0.f;
-            for (int k = 0; k < 4; k++)
-                dep = fmaxf(dep, clampf((RIM_r - dot(sub(p, SUCK_C[k]), SUCK_N[k])) / 0.12f, 0.f, 1.f) *
-                                     sstep(0.012f, -0.002f, len(sub(p, CAV_C[k])) - CAV_R));
-            o[12] = dep;
-            o[13] = 0.65f * vnoise(mul(p, 7.f)) + 0.35f * vnoise(mul(p, 19.f));
+            o[9] = cav;
+            o[10] = p.y;
+            o[11] = dep;
+            o[12] = 0.65f * vnoise(mul(pl, 7.f)) + 0.35f * vnoise(mul(pl, 19.f));
+            o[13] = t;
+            o[14] = chord(p, n, L[0]);
+            o[15] = chord(p, n, L[1]);
+            o[16] = (SP == 0 && hookw < 0.5f) ? embedded_hooks(p, rd) : 0.f;
         }
     }
 
     FILE *f = fopen(argv[4], "wb");
     int hdr[3] = {W, H, NC};
     fwrite(hdr, sizeof(int), 3, f);
-    /* metadati: le 4 direzioni di luce e l'elevazione della camera */
-    float meta[13];
-    for (int k = 0; k < 4; k++) { meta[3 * k] = L[k].x; meta[3 * k + 1] = L[k].y; meta[3 * k + 2] = L[k].z; }
-    meta[12] = elev;
-    fwrite(meta, sizeof(float), 13, f);
+    float meta[12];
+    for (int k = 0; k < 3; k++) { meta[3 * k] = L[k].x; meta[3 * k + 1] = L[k].y; meta[3 * k + 2] = L[k].z; }
+    meta[9] = elev;
+    meta[10] = fov;
+    meta[11] = dist;
+    fwrite(meta, sizeof(float), 12, f);
     fwrite(buf, sizeof(float), (size_t)W * H * NC, f);
     fclose(f);
     free(buf);
