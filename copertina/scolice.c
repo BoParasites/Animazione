@@ -91,8 +91,8 @@ static const float TOP_Y = 0.33f, CAP_R = 0.55f;   /* apice: calotta di sfera */
 static const float NECK_R = 0.28f;
 /* rostello: cuscinetto a bottone (ellissoide) che sporge dall'apice, con
  * il bordo ben sopra le spalle della testa, come nel SEM; i manici degli
- * uncini sono affondati sotto il tegumento e dal bordo escono le guardie e
- * le lame, libere nel vuoto */
+ * uncini ci stanno adagiati sopra, in vista, e dal bordo escono le lame,
+ * libere nel vuoto */
 static const v3 ROST_C = {0.f, 0.42f, 0.f};
 static const float ROST_A = 0.26f, ROST_B = 0.15f;
 static const float YAW = 6.f * (float)M_PI / 180.f; /* lo scolice e' girato di poco */
@@ -109,20 +109,18 @@ static float DTH, TH0, SH_MIN, SH_MAX;
 static const float HOOK_K = 1.8f; /* lama compressa lateralmente */
 
 /* Un uncino giace nel piano meridiano (u = distanza dall'asse, y = quota).
- * Manico: sotto la cupola del rostello, dal parametro polare bs alla
- * guardia bg, converge verso l'apice; e' affondato di -off verso l'apice e
- * di -offg alla guardia, cosi' affiora solo vicino al bordo. Lama: esce
+ * Manico: adagiato sulla cupola del rostello (affondato di -off), dal
+ * parametro polare bs alla guardia bg, converge verso l'apice. Lama: esce
  * dalla guardia sollevandosi di lift rispetto alla superficie e si incurva
  * all'indietro di turn, con la punta rivolta verso il collo. */
-static void build_hook(Hook *h, float bs, float bg, float off, float offg, float lift, float Lb,
-                       float turn, float r0, float rg, float rtip, int nh, int nb) {
+static void build_hook(Hook *h, float bs, float bg, float off, float lift, float Lb, float turn,
+                       float r0, float rg, float rtip, int nh, int nb) {
     int n = 0;
     for (int j = 0; j <= nh; j++) {
         float t = (float)j / nh, b = bs + (bg - bs) * t;
         float nu = sinf(b) / ROST_A, ny = cosf(b) / ROST_B, nl = sqrtf(nu * nu + ny * ny);
-        float off_t = off + (offg - off) * t * t;
-        h->u[n] = ROST_A * sinf(b) + off_t * nu / nl;
-        h->y[n] = ROST_C.y + ROST_B * cosf(b) + off_t * ny / nl;
+        h->u[n] = ROST_A * sinf(b) + off * nu / nl;
+        h->y[n] = ROST_C.y + ROST_B * cosf(b) + off * ny / nl;
         h->r[n] = r0 + (rg - r0) * sqrtf(t);
         n++;
     }
@@ -305,15 +303,15 @@ static void init(void) {
     }
     DTH = 2.f * (float)M_PI / 13.f;
     TH0 = 0.25f * DTH;
-    /* corona come nel SEM: manici sotto il tegumento della cupola (se ne
-     * intravedono le ombre), guardie al bordo e lame a falce larghe alla base
-     * che partono quasi orizzontali, in fuori, e si piegano all'indietro con
-     * la punta verso il collo, sospese ben sopra le spalle della testa
+    /* corona come nel SEM: manici adagiati sulla cupola, in vista, che
+     * convergono verso l'apice; dal bordo escono lame a falce larghe alla
+     * base che partono quasi orizzontali, in fuori, e si piegano all'indietro
+     * con la punta verso il collo, sospese ben sopra le spalle della testa
      * (servono ad agganciarsi alla mucosa); i grandi arrivano piu' lontano,
      * i piccoli stanno tra l'uno e l'altro */
-    /*            bs     bg     off      offg     lift   Lb     turn   r0      rg      rtip     nh  nb */
-    build_hook(&HL, 0.30f, 1.38f, -0.035f, -0.006f, 1.45f, 0.180f, 1.65f, 0.007f, 0.024f, 0.0016f, 12, 28);
-    build_hook(&HS, 0.62f, 1.45f, -0.035f, -0.006f, 1.40f, 0.140f, 1.55f, 0.006f, 0.020f, 0.0015f, 9, 22);
+    /*            bs     bg     off      lift   Lb     turn   r0      rg      rtip     nh  nb */
+    build_hook(&HL, 0.30f, 1.38f, -0.006f, 1.45f, 0.180f, 1.65f, 0.007f, 0.024f, 0.0016f, 12, 28);
+    build_hook(&HS, 0.62f, 1.45f, -0.006f, 1.40f, 0.140f, 1.55f, 0.006f, 0.020f, 0.0015f, 9, 22);
     SH_MIN = 1e9f; SH_MAX = -1e9f;
     const Hook *hs[2] = {&HL, &HS};
     for (int k = 0; k < 2; k++)
