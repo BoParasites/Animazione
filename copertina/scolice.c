@@ -89,14 +89,16 @@ static const float DISH_R = 0.30f, DISH_DEPTH = 0.04f;
 static const float AP_A1 = 0.034f, AP_A2 = 0.080f, AP_A3 = 0.12f, AP_OFF = -0.06f;
 static const float TOP_Y = 0.33f, CAP_R = 0.55f;   /* apice: calotta di sfera */
 static const float NECK_R = 0.28f;
-/* rostello: cupola larga e bassa (ellissoide) che occupa l'apice; gli
- * uncini ci stanno adagiati sopra e solo le lame sporgono oltre il bordo */
-static const v3 ROST_C = {0.f, 0.30f, 0.f};
-static const float ROST_A = 0.25f, ROST_B = 0.16f;
+/* rostello: cuscinetto a bottone (ellissoide) che sporge dall'apice, con
+ * il bordo ben sopra le spalle della testa, come nel SEM; i manici degli
+ * uncini sono affondati sotto il tegumento e dal bordo escono le guardie e
+ * le lame, libere nel vuoto */
+static const v3 ROST_C = {0.f, 0.42f, 0.f};
+static const float ROST_A = 0.26f, ROST_B = 0.15f;
 static const float YAW = 6.f * (float)M_PI / 180.f; /* lo scolice e' girato di poco */
 static float CY, SY;
 
-#define MAXP 40
+#define MAXP 48
 typedef struct {
     int n;
     float u[MAXP], y[MAXP], r[MAXP];
@@ -107,18 +109,20 @@ static float DTH, TH0, SH_MIN, SH_MAX;
 static const float HOOK_K = 1.8f; /* lama compressa lateralmente */
 
 /* Un uncino giace nel piano meridiano (u = distanza dall'asse, y = quota).
- * Manico: adagiato sulla cupola del rostello (affondato di -off), dal
- * parametro polare bs alla guardia bg, converge verso l'apice. Lama: esce
+ * Manico: sotto la cupola del rostello, dal parametro polare bs alla
+ * guardia bg, converge verso l'apice; e' affondato di -off verso l'apice e
+ * di -offg alla guardia, cosi' affiora solo vicino al bordo. Lama: esce
  * dalla guardia sollevandosi di lift rispetto alla superficie e si incurva
  * all'indietro di turn, con la punta rivolta verso il collo. */
-static void build_hook(Hook *h, float bs, float bg, float off, float lift, float Lb, float turn,
-                       float r0, float rg, float rtip, int nh, int nb) {
+static void build_hook(Hook *h, float bs, float bg, float off, float offg, float lift, float Lb,
+                       float turn, float r0, float rg, float rtip, int nh, int nb) {
     int n = 0;
     for (int j = 0; j <= nh; j++) {
         float t = (float)j / nh, b = bs + (bg - bs) * t;
         float nu = sinf(b) / ROST_A, ny = cosf(b) / ROST_B, nl = sqrtf(nu * nu + ny * ny);
-        h->u[n] = ROST_A * sinf(b) + off * nu / nl;
-        h->y[n] = ROST_C.y + ROST_B * cosf(b) + off * ny / nl;
+        float off_t = off + (offg - off) * t * t;
+        h->u[n] = ROST_A * sinf(b) + off_t * nu / nl;
+        h->y[n] = ROST_C.y + ROST_B * cosf(b) + off_t * ny / nl;
         h->r[n] = r0 + (rg - r0) * sqrtf(t);
         n++;
     }
@@ -301,15 +305,15 @@ static void init(void) {
     }
     DTH = 2.f * (float)M_PI / 13.f;
     TH0 = 0.25f * DTH;
-    /* uncini a rosetta come nel SEM: manici adagiati sulla cupola che
-     * convergono verso l'apice, lame a falce larghe alla base che escono
-     * aperte oltre il bordo e si piegano all'indietro con la punta libera,
-     * lontana dalla testa (servono ad agganciarsi alla mucosa); i grandi
-     * arrivano piu' in alto e piu' lontano, i piccoli stanno tra l'uno e
-     * l'altro */
-    /*            bs     bg    off      lift   Lb     turn   r0      rg      rtip     nh  nb */
-    build_hook(&HL, 0.30f, 1.10f, -0.006f, 1.05f, 0.130f, 1.20f, 0.007f, 0.023f, 0.0015f, 12, 24);
-    build_hook(&HS, 0.62f, 1.22f, -0.006f, 1.00f, 0.100f, 1.15f, 0.006f, 0.019f, 0.0014f, 9, 18);
+    /* corona come nel SEM: manici sotto il tegumento della cupola (se ne
+     * intravedono le ombre), guardie al bordo e lame a falce larghe alla base
+     * che partono quasi orizzontali, in fuori, e si piegano all'indietro con
+     * la punta verso il collo, sospese ben sopra le spalle della testa
+     * (servono ad agganciarsi alla mucosa); i grandi arrivano piu' lontano,
+     * i piccoli stanno tra l'uno e l'altro */
+    /*            bs     bg     off      offg     lift   Lb     turn   r0      rg      rtip     nh  nb */
+    build_hook(&HL, 0.30f, 1.38f, -0.035f, -0.006f, 1.45f, 0.180f, 1.65f, 0.007f, 0.024f, 0.0016f, 12, 28);
+    build_hook(&HS, 0.62f, 1.45f, -0.035f, -0.006f, 1.40f, 0.140f, 1.55f, 0.006f, 0.020f, 0.0015f, 9, 22);
     SH_MIN = 1e9f; SH_MAX = -1e9f;
     const Hook *hs[2] = {&HL, &HS};
     for (int k = 0; k < 2; k++)
@@ -419,7 +423,7 @@ int main(int argc, char **argv) {
     const char *ev = getenv("ELEV"), *fv = getenv("FOV"), *ty = getenv("TGTY");
     const float elev = (ev ? atof(ev) : 46.f) * (float)M_PI / 180.f, dist = 7.f;
     const float fov = (fv ? atof(fv) : 10.f) * (float)M_PI / 180.f;
-    v3 ta = V(0.f, ty ? atof(ty) : 0.04f, 0.f);
+    v3 ta = V(0.f, ty ? atof(ty) : 0.08f, 0.f);
     v3 ro = V(0.f, ta.y + dist * sinf(elev), dist * cosf(elev));
     v3 fw = nrm(sub(ta, ro));
     v3 rt = nrm(cross(fw, V(0, 1, 0)));
