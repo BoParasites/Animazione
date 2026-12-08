@@ -25,11 +25,6 @@
  *   11 profondita' nella coppa della ventosa   12 variazione di colore
  *   13 distanza dalla camera   14-15 spessore attraversato verso le due key
  *   16 uncini visti in trasparenza sotto la superficie
- *   17 distanza dall'asse della ventosa piu' vicina (1 = cresta del bordo)
- *   18 peso apertura della ventosa   19 posizione lungo l'uncino (manico < 0,
- *   guardia 0, punta 1)   20 peso cupola del rostello
- *   21 profondita' sotto la cresta del bordo della ventosa piu' vicina
- *   22 grana fine del tegumento (rumore ancorato alla superficie)
  */
 #include <math.h>
 #include <stdio.h>
@@ -94,21 +89,22 @@ static const float DISH_R = 0.30f, DISH_DEPTH = 0.04f;
 static const float AP_A1 = 0.034f, AP_A2 = 0.080f, AP_A3 = 0.12f, AP_OFF = -0.06f;
 static const float TOP_Y = 0.33f, CAP_R = 0.55f;   /* apice: calotta di sfera */
 static const float NECK_R = 0.28f;
-/* rostello: cupola bassa (ellissoide) che sporge dall'apice */
-static const v3 ROST_C = {0.f, 0.37f, 0.f};
-static const float ROST_A = 0.17f, ROST_B = 0.12f;
+/* rostello: cupola larga e bassa (ellissoide) che occupa l'apice; gli
+ * uncini ci stanno adagiati sopra e solo le lame sporgono oltre il bordo */
+static const v3 ROST_C = {0.f, 0.30f, 0.f};
+static const float ROST_A = 0.25f, ROST_B = 0.16f;
 static const float YAW = 6.f * (float)M_PI / 180.f; /* lo scolice e' girato di poco */
 static float CY, SY;
 
 #define MAXP 40
 typedef struct {
-    int n, nh;
+    int n;
     float u[MAXP], y[MAXP], r[MAXP];
     float cu, cy, crad;
 } Hook;
 static Hook HL, HS;
 static float DTH, TH0, SH_MIN, SH_MAX;
-static const float HOOK_K = 2.4f; /* lama compressa lateralmente */
+static const float HOOK_K = 1.8f; /* lama compressa lateralmente */
 
 /* Un uncino giace nel piano meridiano (u = distanza dall'asse, y = quota).
  * Manico: adagiato sulla cupola del rostello (affondato di -off), dal
@@ -126,7 +122,6 @@ static void build_hook(Hook *h, float bs, float bg, float off, float lift, float
         h->r[n] = r0 + (rg - r0) * sqrtf(t);
         n++;
     }
-    h->nh = nh;
     float tang = atan2f(-ROST_B * sinf(bg), ROST_A * cosf(bg));
     float u = h->u[n - 1], y = h->y[n - 1], psi0 = tang + lift, ds = Lb / nb;
     for (int j = 1; j <= nb; j++) {
@@ -136,7 +131,9 @@ static void build_hook(Hook *h, float bs, float bg, float off, float lift, float
         y += ds * sinf(psim);
         h->u[n] = u;
         h->y[n] = y;
-        h->r[n] = rtip + (rg - rtip) * powf(1.f - t, 1.25f);
+        /* con -ffast-math j/nb puo' superare 1 di un ulp: niente radici di negativi */
+        float s = fmaxf(1.f - t, 0.f);
+        h->r[n] = rtip + (rg - rtip) * s * sqrtf(sqrtf(s));
         n++;
     }
     h->n = n;
@@ -228,20 +225,16 @@ static float sd_body(v3 p, int nz) {
         d = smax(d, -sd_dish(p, i), 0.025f);
         d = smax(d, -sd_aperture(p, i), 0.015f);
     }
-    if (SP == 0) d = smin(d, sd_rost(p), 0.05f);
+    if (SP == 0) d = smin(d, sd_rost(p), 0.06f);
     if (nz && d < 0.03f) d += detail(p);
     return d;
 }
 
-/* *par: posizione lungo l'uncino del punto piu' vicino, negativa sul manico,
- * 0 alla guardia, 1 alla punta */
-static inline float sd_hook_local(const Hook *h, float u, float y, float w, float best, float *par) {
+static inline float sd_hook_local(const Hook *h, float u, float y, float w, float best) {
     float ws = w * HOOK_K, bs = best * HOOK_K;
     float du0 = u - h->cu, dy0 = y - h->cy;
     if (sqrtf(du0 * du0 + dy0 * dy0 + ws * ws) - h->crad > bs) return best;
     float d = bs, w2 = ws * ws;
-    int jb = -1;
-    float hb = 0.f;
     for (int j = 0; j < h->n - 1; j++) {
         float au = h->u[j], ay = h->y[j];
         float bau = h->u[j + 1] - au, bay = h->y[j + 1] - ay;
@@ -249,13 +242,12 @@ static inline float sd_hook_local(const Hook *h, float u, float y, float w, floa
         float hh = clampf((pu * bau + py * bay) / (bau * bau + bay * bay), 0.f, 1.f);
         float eu = pu - bau * hh, ey = py - bay * hh;
         float dd = sqrtf(eu * eu + ey * ey + w2) - (h->r[j] + (h->r[j + 1] - h->r[j]) * hh);
-        if (dd < d) { d = dd; jb = j; hb = hh; }
+        if (dd < d) d = dd;
     }
-    if (jb >= 0 && par) *par = (jb + hb - h->nh) / (float)(h->n - 1 - h->nh);
     return d / HOOK_K;
 }
 
-static float sd_hooks_p(v3 p, float *par) {
+static float sd_hooks(v3 p) {
     float rr = len(sub(p, ROST_C));
     float bound = fmaxf(SH_MIN - rr, rr - SH_MAX);
     if (bound > 0.02f) return bound;
@@ -266,12 +258,11 @@ static float sd_hooks_p(v3 p, float *par) {
         float a = th - (TH0 + (type ? 0.5f * DTH : 0.f));
         a -= DTH * roundf(a / DTH);
         float a2 = a > 0 ? a - DTH : a + DTH;
-        d = sd_hook_local(h, rxz * cosf(a), p.y, rxz * sinf(a), d, par);
-        d = sd_hook_local(h, rxz * cosf(a2), p.y, rxz * sinf(a2), d, par);
+        d = sd_hook_local(h, rxz * cosf(a), p.y, rxz * sinf(a), d);
+        d = sd_hook_local(h, rxz * cosf(a2), p.y, rxz * sinf(a2), d);
     }
     return d;
 }
-static inline float sd_hooks(v3 p) { return sd_hooks_p(p, 0); }
 
 /* dal mondo alle coordinate dello scolice (rotazione attorno all'asse y) */
 static inline v3 to_local(v3 p) { return V(CY * p.x - SY * p.z, p.y, SY * p.x + CY * p.z); }
@@ -315,8 +306,8 @@ static void init(void) {
      * oltre il bordo e si piegano all'indietro; i grandi arrivano piu' in
      * alto e piu' lontano, i piccoli stanno tra l'uno e l'altro */
     /*            bs     bg    off      lift   Lb     turn   r0      rg      rtip     nh  nb */
-    build_hook(&HL, 0.40f, 1.15f, -0.006f, 0.75f, 0.125f, 1.75f, 0.007f, 0.023f, 0.0015f, 12, 24);
-    build_hook(&HS, 0.70f, 1.28f, -0.006f, 0.70f, 0.095f, 1.70f, 0.006f, 0.019f, 0.0014f, 9, 18);
+    build_hook(&HL, 0.30f, 1.10f, -0.006f, 0.70f, 0.130f, 1.75f, 0.007f, 0.023f, 0.0015f, 12, 24);
+    build_hook(&HS, 0.62f, 1.22f, -0.006f, 0.65f, 0.100f, 1.70f, 0.006f, 0.019f, 0.0014f, 9, 18);
     SH_MIN = 1e9f; SH_MAX = -1e9f;
     const Hook *hs[2] = {&HL, &HS};
     for (int k = 0; k < 2; k++)
@@ -409,7 +400,7 @@ static int box_hit(v3 ro, v3 rd, v3 bmin, v3 bmax, float *t0, float *t1) {
     return tf > fmaxf(tn, 0.f);
 }
 
-#define NC 23
+#define NC 17
 
 int main(int argc, char **argv) {
     if (argc < 5) {
@@ -470,23 +461,14 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 3; k++)
                 o[5 + k] = dot(n, L[k]) > -0.2f ? soft_shadow(ps, L[k], shk[k], jit) : 0.f;
             v3 pl = to_local(p);
-            float hookw = 0.f, hpar = 0.f;
-            if (SP == 0) hookw = sstep(0.004f, -0.004f, sd_hooks_p(pl, &hpar) - sd_body(pl, 1));
+            float hookw = 0.f;
+            if (SP == 0) hookw = sstep(0.004f, -0.004f, sd_hooks(pl) - sd_body(pl, 1));
             o[8] = hookw;
-            float cav = 0.f, dep = 0.f, apw = 0.f, rn = 9.f, hd = 0.f;
+            float cav = 0.f, dep = 0.f;
             for (int k = 0; k < 4; k++) {
-                float ap = sstep(0.010f, -0.002f, sd_aperture(pl, k));
-                float in = fmaxf(sstep(0.012f, -0.002f, sd_dish(pl, k)), ap);
+                float in = fmaxf(sstep(0.012f, -0.002f, sd_dish(pl, k)), sstep(0.010f, -0.002f, sd_aperture(pl, k)));
                 cav = fmaxf(cav, in);
-                apw = fmaxf(apw, ap);
-                v3 q = sub(pl, SUCK_C[k]);
-                float h = dot(q, SUCK_N[k]);
-                dep = fmaxf(dep, in * clampf((RIM_r * SUCK_S[k] - h) / 0.13f, 0.f, 1.f));
-                if (h > -0.12f) {
-                    float x = dot(q, SUCK_T1[k]), y = dot(q, SUCK_T2[k]);
-                    float r = sqrtf(x * x + y * y) / (RIM_R * SUCK_S[k]);
-                    if (r < rn) { rn = r; hd = RIM_r - h / SUCK_S[k]; }
-                }
+                dep = fmaxf(dep, in * clampf((RIM_r * SUCK_S[k] - dot(sub(pl, SUCK_C[k]), SUCK_N[k])) / 0.13f, 0.f, 1.f));
             }
             o[9] = cav;
             o[10] = p.y;
@@ -496,12 +478,6 @@ int main(int argc, char **argv) {
             o[14] = chord(p, n, L[0]);
             o[15] = chord(p, n, L[1]);
             o[16] = (SP == 0 && hookw < 0.5f) ? embedded_hooks(p, rd) : 0.f;
-            o[17] = rn;
-            o[18] = apw;
-            o[19] = hpar;
-            o[20] = SP == 0 ? sstep(0.02f, -0.004f, sd_rost(pl)) : 0.f;
-            o[21] = hd;
-            o[22] = vnoise(add(mul(pl, 420.f), V(7.3f, 1.1f, 4.9f)));
         }
     }
 
