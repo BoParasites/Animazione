@@ -401,6 +401,44 @@ def path_crossing(path, grid, scale, s_from, s_to, n=2000):
     return float(ss[i0 + out[0]]) if len(out) else float(ss[-1])
 
 
+def theta_cam(t):
+    return 0.55 + 2 * math.pi * TURNS * t / T_TOTAL
+
+
+def axis_yaw(R):
+    """Imbardata (attorno a y del mondo) dell'asse lungo (z locale) di R."""
+    a = R[:, 2]
+    return math.atan2(-a[2], a[0])
+
+
+def side_yaw(t, near, off=0.0):
+    """Imbardata che al tempo t mette l'asse lungo di traverso alla camera (più off), la più vicina a near."""
+    y = theta_cam(t) + off
+    return y + round((near - y) / math.pi) * math.pi
+
+
+def face_roll(Rbase, n_local, cam, tilt=0.0):
+    """Rotazione attorno a z locale che volta n_local verso la camera, meno tilt."""
+    c = cam.pos / np.linalg.norm(cam.pos)
+    best, ang = -1e9, 0.0
+    for a in np.linspace(0, 2 * math.pi, 360, endpoint=False):
+        v = float((Rbase @ rotation((0, 0, 1), a) @ np.asarray(n_local, float)) @ c)
+        if v > best:
+            best, ang = v, a
+    return ang - tilt
+
+
+def closest_roll(Rbase, Rref):
+    """Rotazione attorno a z locale che avvicina di più Rbase a Rref."""
+    a = np.linspace(0, 2 * math.pi, 720, endpoint=False)
+    tr = [np.trace(Rref.T @ Rbase @ rotation((0, 0, 1), x)) for x in a]
+    return float(a[int(np.argmax(tr))])
+
+
+def rot_deg(Ra, Rb):
+    return math.degrees(math.acos(min(1.0, max(-1.0, (np.trace(Ra.T @ Rb) - 1) / 2))))
+
+
 def best_roll(Rbase, vec_local, cam, prefer_up=0.35):
     """Rotazione attorno all'asse z locale che porta vec_local il più possibile di lato alla camera."""
     best, ang = -1e9, 0.0
@@ -502,14 +540,12 @@ def _seg_methods():
                 focus = wf * c_r
                 R_red = Rs
             else:
-                spn1, _ = self._redia_exit_spine(TL['rx1'])
-                Re, O = PC.straight_pose(spn1)
-                R1 = Rs @ Re
-                c1 = Rs @ (um_r * O)
+                R1, O = self._red_R1()
+                c1 = um_r * O
                 tt = t - TL['rx1']
                 drift = um_r * 18.0 * (tt - 0.5 * tt * tt / (TL['rc1'] - TL['rx1']))
                 c_r = c1 + R1[:, 2] * drift
-                R_red = rlerp(R1, self._red_R0(), ramp(t, TL['rx1'], TL['rc1']))
+                R_red = self._red_R(t)
                 crawl = 0.6 * ramp(t, TL['rx1'], TL['rc1'])
                 spn = RD.spine(t, crawl=crawl, n=91)
                 wf = ramp(t, TL['rx0'] + 1.5, TL['rc1'])
@@ -537,14 +573,30 @@ def _seg_methods():
         return dict(objs=objs, cam=self.camera(t), k=k, water=0.0, focus=focus, stage='sporocisti' if t < TL['rx1'] else 'redia')
 
     # ------------------------------------------------------------- redia, uscita della cercaria
+    def _red_R1(self):
+        """Posa della redia appena uscita dalla sporocisti: (rotazione, centro in unità della redia)."""
+        if not hasattr(self, '_rr1'):
+            spn1, _ = self._redia_exit_spine(TL['rx1'])
+            Re, O = PC.straight_pose(spn1)
+            Rs = self._spor_R(TL['rx1'])
+            self._rr1 = (Rs @ Re, Rs @ O)
+        return self._rr1
+
     def _red_R0(self):
-        """Orientamento della redia al centro (con il poro di nascita di lato alla camera all'uscita)."""
+        """Orientamento della redia al centro: di traverso alla camera e col poro di nascita di lato
+        mentre esce la cercaria."""
         if not hasattr(self, '_rr0'):
             tm = 0.5 * (TL['cx0'] + TL['cx1'])
-            Rb = rotation((0, 1, 0), -0.25) @ R0
-            roll = best_roll(Rb, RD.PORE_DIR, self.camera(tm))
-            self._rr0 = Rb @ rotation((0, 0, 1), roll)
+            R1, _ = self._red_R1()
+            Rb = rotation((0, 1, 0), side_yaw(tm, axis_yaw(R1), -0.2)) @ R0
+            # poro di lato alla camera, in alto o in basso: quello che richiede meno rotazione
+            cands = [Rb @ rotation((0, 0, 1), best_roll(Rb, RD.PORE_DIR, self.camera(tm), pu)) for pu in (0.35, -0.35)]
+            self._rr0 = min(cands, key=lambda Rc: rot_deg(R1, Rc))
         return self._rr0
+
+    def _red_R(self, t):
+        R1, _ = self._red_R1()
+        return rlerp(R1, self._red_R0(), ramp(t, TL['rx1'], TL['rx1'] + 6.0))
 
     def _red_um(self, t):
         w = ramp(t, TL['rc1'], TL['rg1'])
@@ -586,7 +638,7 @@ def _seg_methods():
         k = self.k_of(t)
         rd = self.A.redia()
         w, um = self._red_um(t)
-        Rr = self._red_R0()
+        Rr = self._red_R(t)
         objs = []
         focus = np.zeros(3)
         fade_r = 1.0
@@ -594,24 +646,23 @@ def _seg_methods():
         # durante l'uscita della cercaria la redia sta dritta (il poro non si sposta)
         crawl = 0.6 * (1 - ramp(t, TL['cx0'] - 1.2, TL['cx0']))
         spr = RD.spine(t, crawl=crawl, n=91)
-        if t > TL['rg1'] - 2.2:
+        if t > TL['rg1'] - 4.0:
             cs = self._cerc_setup()
             body, tail = self.A.fluke('cerc'), self.A.tail()
-            sc = UM_CER / k
-            fc = ramp(t, TL['rg1'] - 2.2, TL['rg1'])
+            # la cercaria si sviluppa dentro la redia: cresce con lei fino a quando la redia è matura
+            g = um / UM_RED[1]
+            sc = UM_CER * g / k
+            fc = ramp(t, TL['rg1'] - 4.0, TL['rg1'] - 0.5)
             if t < TL['cx1']:
                 spn, s_head = self._cerc_exit_spine(t)
                 Rc, Tc = Rr, np.zeros(3)
-                c_c = Rr @ (UM_CER * spn[np.argmin(np.abs(spn[:, 12] + 110)), 0:3].astype(float))
+                c_c = Rr @ (UM_CER * g * spn[np.argmin(np.abs(spn[:, 12] + 110)), 0:3].astype(float))
                 focus = ramp(t, TL['cx0'] + 1.5, TL['cc1']) * c_c
                 objs.append(Obj(body, dict(PL.FLUKE_MAT, fade=fc), spine=spn, R=Rc, T=(Tc - focus) / k, S=sc))
                 objs.append(Obj(tail, dict(CE.TAIL_MAT, fade=fc), spine=spn, R=Rc, T=(Tc - focus) / k, S=sc))
             else:
-                spn1, _ = self._cerc_exit_spine(TL['cx1'])
-                Re, O = PC.straight_pose(spn1)
-                R1 = Rr @ Re
-                c1 = Rr @ (UM_CER * O)
-                Rc = rlerp(R1, self._cer_R(t), ramp(t, TL['cx1'], TL['cc1']))
+                R1, c1 = self._cer_R1()
+                Rc = self._cer_R(t)
                 amp = ramp(t, TL['cx1'] - 0.3, TL['cc1'])
                 spn = CE.swim_spine(t - TL['cx1'], amp=amp)
                 # punto di inquadratura: fra corpo e coda
@@ -641,11 +692,27 @@ def _seg_methods():
                     stage='cercaria' if t > TL['cx1'] else 'redia')
 
     # ------------------------------------------------------------- cercaria: nuoto, incistamento, metacercaria
+    def _cer_R1(self):
+        """Posa della cercaria appena uscita dalla redia: (rotazione, centro in µm)."""
+        if not hasattr(self, '_cr1'):
+            spn1, _ = self._cerc_exit_spine(TL['cx1'])
+            Re, O = PC.straight_pose(spn1)
+            Rr = self._red_R(TL['cx1'])
+            self._cr1 = (Rr @ Re, Rr @ (UM_CER * O))
+        return self._cr1
+
     def _cer_R0(self):
-        return rotation((0, 1, 0), 0.35) @ R0
+        """Di traverso alla camera quando perde la coda."""
+        if not hasattr(self, '_cr0'):
+            R1, _ = self._cer_R1()
+            Rb = rotation((0, 1, 0), side_yaw(77.0, axis_yaw(R1), 0.25)) @ R0
+            self._cr0 = Rb @ rotation((0, 0, 1), closest_roll(Rb, R1))
+        return self._cr0
 
     def _cer_R(self, t):
-        return self._cer_R0() @ rotation((0, 0, 1), 0.25 * math.sin(2 * math.pi * t / 23.0))
+        R1, _ = self._cer_R1()
+        wob = 0.25 * math.sin(2 * math.pi * t / 23.0) * ramp(t, TL['cx1'], TL['cc1']) * (1 - ramp(t, TL['sw1'] - 2.0, TL['ct1']))
+        return rlerp(R1, self._cer_R0(), ramp(t, TL['cx1'], TL['cx1'] + 6.0)) @ rotation((0, 0, 1), wob)
 
     def _seg_cerc(self, t):
         k = self.k_of(t)
@@ -731,13 +798,10 @@ def _seg_methods():
             objs.append(Obj(juv, PL.FLUKE_MAT, spine=spn, R=R, T=Tj, S=sc))
             fade_c = 1.0
         else:
-            spn1, _ = self._juv_exit_spine(TL['ex1'])
-            Re, O = PC.straight_pose(spn1)
-            R1 = R @ Re
-            c1 = R @ (UM_CER * O)
+            R1, c1 = self._juv_R1()
             tt = t - TL['ex1']
             c_j = c1 + R1[:, 2] * UM_CER * 22.0 * (tt - 0.5 * tt * tt / (TL['jc1'] - TL['ex1']))
-            Rj = rlerp(R1, self._juv_R0(), ramp(t, TL['ex1'], TL['jc1']))
+            Rj = self._juv_R(t)
             focus = lerp(0.45 * c1, c_j, ramp(t, TL['ex1'], TL['jc1']))
             amp = ramp(t, TL['ex1'], TL['jc1'])
             objs.append(Obj(juv, PL.FLUKE_MAT, spine=fluke_spine(t - TL['jc1'], amp=amp), R=Rj, T=(c_j - focus) / k, S=sc))
@@ -749,8 +813,33 @@ def _seg_methods():
                     stage='giovane' if t > TL['ex0'] + 2.5 else 'metacercaria')
 
     # ------------------------------------------------------------- giovane, crescita, adulto, uova
+    def _juv_R1(self):
+        if not hasattr(self, '_jr1'):
+            spn1, _ = self._juv_exit_spine(TL['ex1'])
+            Re, O = PC.straight_pose(spn1)
+            R = self._cer_R(TL['ex1'])
+            self._jr1 = (R @ Re, R @ (UM_CER * O))
+        return self._jr1
+
     def _juv_R0(self):
-        return rotation((0, 1, 0), -0.3) @ R0
+        """La giovane al centro: di tre quarti."""
+        if not hasattr(self, '_jr0'):
+            R1, _ = self._juv_R1()
+            Rb = rotation((0, 1, 0), side_yaw(103.0, axis_yaw(R1), 0.35)) @ R0
+            self._jr0 = Rb @ rotation((0, 0, 1), closest_roll(Rb, R1))
+        return self._jr0
+
+    def _juv_R(self, t):
+        R1, _ = self._juv_R1()
+        return rlerp(R1, self._juv_R0(), ramp(t, TL['ex1'], TL['ex1'] + 5.0))
+
+    def _lay_R(self):
+        """L'adulto mentre depone: di traverso alla camera, col ventre (poro genitale) verso di essa."""
+        if not hasattr(self, '_lr'):
+            tm = 0.5 * (TL['eg0'] + TL['eg1'])
+            Rb = rotation((0, 1, 0), side_yaw(tm, axis_yaw(self._juv_R0()), 0.15)) @ R0
+            self._lr = Rb @ rotation((0, 0, 1), face_roll(Rb, (0, -1, 0), self.camera(tm), 0.5))
+        return self._lr
 
     def _fluke_state(self, t):
         """(griglia a, griglia b, peso, µm per unità, materiale)."""
@@ -766,40 +855,84 @@ def _seg_methods():
         return A.fluke('j2'), A.fluke('adult'), w, math.exp(lerp(math.log(UM_FL[2]), math.log(UM_FL[3]), w)), m
 
     def _fluke_pose(self, t):
-        R = self._juv_R0() @ rotation((0, 0, 1), 0.3 * math.sin(2 * math.pi * (t - TL['jc1']) / 31.0))
+        wob = 0.3 * math.sin(2 * math.pi * (t - TL['jc1']) / 31.0) * (1 - 0.6 * ramp(t, TL['gr2'], TL['gr3']))
+        # l'adulto gira piano nello stesso verso della camera (la vista cambia a metà velocità)
+        tm = 0.5 * (TL['eg0'] + TL['eg1'])
+        R_lay = rotation((0, 1, 0), 0.5 * 2 * math.pi * TURNS / T_TOTAL * (t - tm)) @ self._lay_R()
+        R = rlerp(self._juv_R(t), R_lay, ramp(t, TL['gr0'] - 1.0, TL['gr3'])) @ rotation((0, 0, 1), wob)
         amp = 1.0 - 0.5 * ramp(t, TL['gr2'], TL['gr3'])
         sp = fluke_spine(t - TL['jc1'], amp=amp, bend=1.0 + 0.6 * ramp(t, TL['gr2'], TL['gr3']))
         return R, sp
 
+    EGG_V0, EGG_T1, EGG_V1, EGG_SPIN = 1600.0, 1.5, 250.0, 0.6
+
+    def _egg_setup(self):
+        if hasattr(self, '_eggs'):
+            return self._eggs
+        rng = np.random.default_rng(31)
+        n = 30
+        te = TL['eg0'] + (TL['eg1'] - TL['eg0']) * np.arange(n) / n
+        pore = self.A.fluke('adult').anat['pore']
+        from .vr import spine_forward
+        p0, dw = [], []
+        for i in range(n):
+            R, sp = self._fluke_pose(te[i])
+            p0.append(R @ (UM_FL[3] * spine_forward(sp, pore[None, :])[0]))
+            side = 1.0 if i % 2 == 0 else -1.0
+            d = np.array([side * 0.55 + rng.normal(0, 0.15), -0.75 + rng.normal(0, 0.1), 0.35 + rng.normal(0, 0.25)])
+            dw.append(R @ (d / np.linalg.norm(d)))
+        rots = [rotation(rng.normal(size=3), rng.uniform(0, math.pi)) for _ in range(n)]
+        self._eggs = dict(te=te, p0=p0, d=dw, rots=rots, n=n)
+        return self._eggs
+
+    def _egg_state(self, i, tau):
+        """Posizione (µm), velocità (µm/s) e angolo di rotolamento dell'uovo i, tau secondi dopo l'uscita."""
+        E = self._egg_setup()
+        s_ = self.EGG_V0 * self.EGG_T1 * (1 - math.exp(-tau / self.EGG_T1)) + self.EGG_V1 * tau
+        v_ = self.EGG_V0 * math.exp(-tau / self.EGG_T1) + self.EGG_V1
+        return E['p0'][i] + E['d'][i] * s_, E['d'][i] * v_, self.EGG_SPIN * tau
+
     def eggs_laid(self, t):
-        """Uova emesse dal poro genitale: (posizioni in µm, orientamenti)."""
-        if not hasattr(self, '_eggs'):
-            rng = np.random.default_rng(31)
-            n = 14
-            te = TL['eg0'] + (TL['eg1'] - TL['eg0']) * np.arange(n) / n
-            R, sp = self._fluke_pose(TL['eg0'])
-            dirs = []
-            for i in range(n):
-                d = np.array([rng.normal(0, 0.35), -1.0, rng.normal(0.4, 0.3)])
-                dirs.append(d / np.linalg.norm(d))
-            rots = [rotation(rng.normal(size=3), rng.uniform(0, math.pi)) for _ in range(n)]
-            self._eggs = dict(te=te, dirs=dirs, rots=rots, n=n)
-        E = self._eggs
-        adult = self.A.fluke('adult')
+        """Uova emesse dal poro genitale (moto accelerato, illustrativo): lista di (i, posizione µm, rotazione)."""
+        E = self._egg_setup()
         out = []
         for i in range(E['n']):
             if t < E['te'][i]:
                 continue
-            R, sp = self._fluke_pose(E['te'][i])
-            pore = adult.anat['pore']
-            from .vr import spine_forward
-            p0 = R @ (UM_FL[3] * spine_forward(sp, pore[None, :])[0])
-            d = R @ E['dirs'][i]
-            tau = t - E['te'][i]
-            # escono a ~ 0,9 mm/s, poi rallentano (accelerato)
-            pos = p0 + d * 900.0 * (1.2 * (1 - math.exp(-tau / 1.2)) + 0.15 * tau)
-            out.append((pos, E['rots'][i] @ rotation((1, 0, 0), 0.6 * tau)))
+            p, _, a = self._egg_state(i, t - E['te'][i])
+            out.append((i, p, E['rots'][i] @ rotation((1, 0, 0), a)))
         return out
+
+    def _loop_egg(self):
+        """L'uovo da seguire: fuori dalla sagoma dell'adulto e non troppo lontano dal centro dello schermo."""
+        if hasattr(self, '_le'):
+            return self._le
+        E = self._egg_setup()
+        t = TL['lp0']
+        cam = self.camera(t)
+        k = self.k_of(t)
+        R, sp = self._fluke_pose(t)
+        ends = [R @ (UM_FL[3] * np.array([0, 0, z])) / k for z in (-75.0, 75.0)]
+
+        def scr(p):
+            v = p - cam.pos
+            return np.array([v @ cam.right, v @ cam.up]) / (v @ cam.fwd)
+        a, b = scr(ends[0]), scr(ends[1])
+        half = math.tan(math.radians(FOV / 2))
+        best, j = -1e9, 0
+        for i in range(E['n']):
+            if E['te'][i] > TL['eg0'] + 0.45 * (TL['eg1'] - TL['eg0']):
+                continue
+            p, _, _ = self._egg_state(i, t - E['te'][i])
+            q = scr(p / k)
+            if abs(q[0]) > 1.3 * half or abs(q[1]) > 0.75 * half:
+                continue
+            u = np.clip((q - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+            dist = np.linalg.norm(q - (a + u * (b - a)))
+            if dist > best:
+                best, j = dist, i
+        self._le = j
+        return j
 
     def _seg_fluke(self, t):
         k = self.k_of(t)
@@ -812,50 +945,60 @@ def _seg_methods():
             objs = [Obj(gb, mat, spine=sp, R=R, T=np.zeros(3), S=S)]
         else:
             objs = crossfade(ga, gb, w, mat, spine=sp, R=R, T=np.zeros(3), S=S)
-        for pos, Re in self.eggs_laid(t):
+        sprites = []
+        for _, pos, Re in self.eggs_laid(t):
             objs.append(Obj(self.A.egg(0), U.EGG_MAT, R=Re, T=pos / k, S=1.0 / k))
             Rc, Tc = U.cap_pose(0.0, Re, pos / k, 1.0 / k)
             objs.append(Obj(self.A.cap(), U.CAP_MAT, R=Rc, T=Tc, S=1.0 / k))
+            sprites.append((pos / k, 70.0 / k, 1.0))
         stage = 'giovane' if t < TL['gr1'] else ('adulto' if t > TL['gr3'] - 2.0 else 'crescita')
-        return dict(objs=objs, cam=self.camera(t), k=k, water=0.0, focus=np.zeros(3), stage=stage)
+        return dict(objs=objs, cam=self.camera(t), k=k, water=0.0, focus=np.zeros(3), stage=stage, sprites=sprites)
 
     # ------------------------------------------------------------- zoom su un uovo e ritorno all'inizio
-    LOOP_EGG = 3
-
     def _seg_loop(self, t):
+        """L'uovo scelto rallenta fino a fermarsi; sullo schermo scivola al centro mentre lo zoom (k: 190 -> 1)
+        porta alla scala del primo fotogramma, con la stessa posa: il video ricomincia senza stacco."""
         k = self.k_of(t)
-        eggs = self.eggs_laid(t)
-        j = self.LOOP_EGG
-        u = ramp(t, TL['lp0'], T_TOTAL)
-        # l'uovo scelto rallenta fino a fermarsi (velocità nulla a fine video, come all'inizio)
-        pj0, _ = self.eggs_laid(TL['lp0'])[j]
-        pj1, _ = self.eggs_laid(TL['lp0'] + 1.0)[j]
-        v = pj1 - pj0
+        k0 = self.k_of(TL['lp0'])
+        E = self._egg_setup()
+        j = self._loop_egg()
         T_left = T_TOTAL - TL['lp0']
-        x = (t - TL['lp0'])
-        p_now = pj0 + v * (x - 0.5 * x * x / T_left)
-        focus = p_now * sstep(min(1.0, x / (0.8 * T_left)))
-        R_now = rlerp(self.eggs_laid(TL['lp0'])[j][1], R_EGG, ramp(t, TL['lp0'] + 1.0, T_TOTAL))
-        objs = [Obj(self.A.egg(0), U.EGG_MAT, R=R_now, T=(p_now - focus) / k, S=1.0 / k)]
-        Rc, Tc = U.cap_pose(0.0, R_now, (p_now - focus) / k, 1.0 / k)
+        x = t - TL['lp0']
+        tau0 = TL['lp0'] - E['te'][j]
+        pj0, vj0, a0 = self._egg_state(j, tau0)
+        xe = x - 0.5 * x * x / T_left               # tempo "frenato": velocità -> 0 a fine video
+        p_now = pj0 + vj0 * xe
+        a_now = a0 + self.EGG_SPIN * xe
+        R_roll = E['rots'][j] @ rotation((1, 0, 0), a_now)
+        R_now = rlerp(R_roll, R_EGG, ramp(t, TL['lp0'] + 1.0, T_TOTAL))
+        # posizione sullo schermo (unità del mondo) dell'uovo: da dov'è a lp0 fino al centro
+        e = (p_now / k0) * (1 - sstep(x / (0.5 * T_left)))
+        focus = p_now - k * e
+        objs = [Obj(self.A.egg(0), U.EGG_MAT, R=R_now, T=e, S=1.0 / k)]
+        Rc, Tc = U.cap_pose(0.0, R_now, e, 1.0 / k)
         objs.append(Obj(self.A.cap(), U.CAP_MAT, R=Rc, T=Tc, S=1.0 / k))
-        fa = 1 - ramp(t, TL['lp0'] + 0.3, TL['lp0'] + 3.2)
+        sprites = [(e, 70.0 / k, 1.0)]
+        fa = 1 - ramp(t, TL['lp0'] + 0.5, TL['lp0'] + 4.0)
         if fa > 0.005:
             ga, gb, w, um, mat = self._fluke_state(t)
             R, sp = self._fluke_pose(t)
-            objs.append(Obj(gb, dict(mat, fade=fa), spine=sp, R=R, T=(np.zeros(3) - focus) / k, S=um / k))
-            for i, (pos, Re) in enumerate(eggs):
+            objs.append(Obj(gb, dict(mat, fade=fa), spine=sp, R=R, T=-focus / k, S=um / k))
+            for i, pos, Re in self.eggs_laid(t):
                 if i != j:
                     objs.append(Obj(self.A.egg(0), dict(U.EGG_MAT, fade=fa), R=Re, T=(pos - focus) / k, S=1.0 / k))
                     Rc, Tc = U.cap_pose(0.0, Re, (pos - focus) / k, 1.0 / k)
                     objs.append(Obj(self.A.cap(), dict(U.CAP_MAT, fade=fa), R=Rc, T=Tc, S=1.0 / k))
-        return dict(objs=objs, cam=self.camera(t), k=k, water=0.0, focus=focus, stage='uovo' if u > 0.5 else 'adulto')
+                    sprites.append(((pos - focus) / k, 70.0 / k, fa))
+        water = ramp(t, TL['lp0'] + 4.0, T_TOTAL - 1.0)
+        return dict(objs=objs, cam=self.camera(t), k=k, water=water, focus=focus, sprites=sprites,
+                    stage='uovo' if x > 0.5 * T_left else 'adulto')
 
+    import types
     for name, fn in list(locals().items()):
-        if callable(fn) and name.startswith('_'):
+        if isinstance(fn, types.FunctionType):
             setattr(Scene, name, fn)
     Scene.EX_PATH = EX_PATH
-    Scene.LOOP_EGG = LOOP_EGG
+    Scene.EGG_V0, Scene.EGG_T1, Scene.EGG_V1, Scene.EGG_SPIN = EGG_V0, EGG_T1, EGG_V1, EGG_SPIN
 
 
 _seg_methods()
