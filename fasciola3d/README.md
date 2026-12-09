@@ -5,12 +5,8 @@ camera che gli gira attorno (4 giri), e ogni stadio che si trasforma nel success
 L'ultimo fotogramma precede il primo, quindi il video si può ripetere senza stacco. Serve per fissare regia,
 tempi e scale prima di rifarlo in Blender.
 
-Video (non nel repository, cartella `out_fasciola3d/`):
-
-- `fasciola_ciclo_3d_bozza_pulito.mp4`: solo immagini;
-- `fasciola_ciclo_3d_bozza_didascalie.mp4`: con stadio, testo, luogo, indicazione del tempo e barra di scala.
-
-1280×720 (render a 960×540 ingrandito), 24 fps.
+Video: `fasciola_ciclo_3d_bozza.mp4` nella radice del repository. Nessuna scritta. 1280×720 (render a
+960×540 ingrandito), 24 fps.
 
 ## Sequenza
 
@@ -38,8 +34,8 @@ I tempi esatti sono in `TL` (in `scena.py`); la fine della schiusa è calcolata 
   quindi l'anello torna uguale), elevazione `0,30 + 0,08·sin(2πt/72 + 0,4)` rad. Su fondo nero girare la camera
   equivale a girare l'organismo: dove serve, l'organismo ruota piano nello stesso verso (l'adulto a metà velocità).
 - **Scala.** `k(t)` = µm per unità del mondo, interpolato in scala logaritmica fra le chiavi `K_KEYS`: da 1 (uovo)
-  a 190 (adulto) e di nuovo 1 nell'ultimo zoom. Così l'organismo resta di grandezza simile sullo schermo mentre la
-  barra di scala cambia (20 µm all'inizio, 5 mm sull'adulto).
+  a 190 (adulto) e di nuovo 1 nell'ultimo zoom. Così l'organismo resta di grandezza simile sullo schermo anche se
+  la scala reale cambia di quasi 200 volte (uovo di 0,14 mm, adulto di 27 mm).
 - **Momenti chiave di traverso.** Gli organismi allungati, visti da una camera che gira, prima o poi si vedono di
   punta. Gli orientamenti sono scelti (funzione `side_yaw`) perché l'uscita della cercaria dalla redia, il
   distacco della coda e la deposizione delle uova cadano quando la camera li vede di fianco; l'adulto mostra il
@@ -80,7 +76,7 @@ precisa:
 ```
 python3 -m fasciola3d.montaggio expo            # esposizione, ~10 min
 python3 -m fasciola3d.montaggio render 0 3456   # fotogrammi (anche a blocchi: render A B)
-python3 -m fasciola3d.montaggio join            # unisce e codifica i due video
+python3 -m fasciola3d.montaggio join            # unisce gli spezzoni e codifica il video
 ```
 
 Le griglie si ricostruiscono da sole se cambia un file dei modelli (la cache porta un'impronta dei sorgenti).
