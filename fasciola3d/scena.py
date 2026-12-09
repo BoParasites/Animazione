@@ -30,6 +30,8 @@ R_EGG = rotation((0, 0, 1), 0.10) @ R0
 
 BA = (np.array([-56.0, -26.0, -78.0]), np.array([56.0, 24.0, 78.0]), 0.6)
 BB = (np.array([-50.0, -13.0, -78.0]), np.array([50.0, 13.0, 78.0]), 0.4)
+BC = (np.array([-56.0, -32.0, -78.0]), np.array([56.0, 24.0, 78.0]), 0.6)     # cercaria: ventosa ventrale sporgente
+BJ = (np.array([-50.0, -28.0, -78.0]), np.array([50.0, 26.0, 78.0]), 0.5)     # J1 a risoluzione fine
 
 # chiavi dello sviluppo dell'uovo: (tau, embrione, vacuoli)
 EGG_KEYS = [(0.0, 1, 0), (0.075, 1, 0), (0.15, 1, 0), (0.225, 1, 0), (0.30, 1, 0), (0.375, 1, 0), (0.45, 1, 0),
@@ -154,8 +156,8 @@ class Assets:
         return self._get('redia', RD.Redia, 'obj')
 
     def fluke(self, name):
-        p, bb = dict(cerc=(PL.CERC, BA), juv=(PL.JUV, BA), contr=(PL.CONTR, BA), j1a=(PL.J1, BA),
-                     j1b=(PL.J1, BB), j2=(PL.J2, BB), adult=(PL.ADULT, BB))[name]
+        p, bb = dict(cerc=(PL.CERC, BC), juv=(PL.JUV, BA), contr=(PL.CONTR, BA), j1a=(PL.J1, BA),
+                     j1b=(PL.J1, BJ), j2=(PL.J2, BB), adult=(PL.ADULT, BB))[name]
         return self._get('fl_' + name, lambda: PL.build(p, *bb))
 
     def tail(self):
