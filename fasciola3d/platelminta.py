@@ -34,18 +34,28 @@ def leaf(z, p):
         r = r * cone + (1 - cone) * np.sqrt(np.clip(1 - (2 * u - 1) ** 2, 0, 1)) ** 0.9
         return w * np.maximum(r, 0.0)
     a = p.get('front', 0.85)
-    r = np.sqrt(np.clip(1 - (2 * u - 1) ** 2, 0, 1)) ** a
+    s = 2 * u - 1
+    e = np.sqrt(np.clip(1 - s ** 2, 0, 1))
+    # più pieno di un'ellisse nel mezzo, ellittico alle estremità (un profilo più tozzo di un'ellisse
+    # fino in punta dà un'estremità piatta, che sembra tagliata)
+    q = np.abs(s) ** 6
+    r = e ** a * (1 - q) + e * q
     r = r * (1 - p.get('taper', 0.1) * np.clip(1 - 2 * u, 0, 1))
     return w * r
 
 
 def thick(z, p):
     u = (np.asarray(z, float) + ZH) / (2 * ZH)
-    return p['t'] * np.sqrt(np.clip(1 - (2 * u - 1) ** 2, 0, 1)) ** 0.6 + 0.5
+    s = 2 * u - 1
+    e = np.sqrt(np.clip(1 - s ** 2, 0, 1))
+    q = np.abs(s) ** 6
+    return p['t'] * (e ** 0.6 * (1 - q) + e * q) + 0.5 * e
 
 
 def body_sdf(B, p):
-    zs = np.linspace(-ZH - 0.2, ZH + 0.2, 600)
+    if p.get('cone', 0) == 0:
+        return _oval_sdf(B, p)
+    zs = C.zspace(-ZH - 0.2, ZH + 0.2, 1000)
     rx = np.maximum(leaf(zs, p), 0.3)
     ry = np.maximum(thick(zs, p), 0.3)
     # sezione: ellisse un poco appiattita (il bordo è sottile nell'adulto)
@@ -59,6 +69,25 @@ def body_sdf(B, p):
         yy = b * np.sqrt(np.clip(1 - q ** 2.6, 0, 1)) ** 0.75
         d2 = np.maximum(np.abs(B.y - p.get('arch', 0.0)) - yy, (q - 1) * np.minimum(a, 30))
         d = (1 - p['flat']) * d + p['flat'] * d2
+    if p.get('noise', 0):
+        d = d + p['noise'] * (C.fbm(B.x, B.y, B.z, 6.0, p.get('seed', 1)) - 0.5) * 2
+    return C.renorm(d.astype(np.float32), B.h)
+
+
+def _oval_sdf(B, p):
+    """Corpi ovali (cercaria, giovane): ellissoide deformato lungo l'asse. Vicino alle punte il profilo è
+    esattamente quello dell'ellissoide, la cui distanza è buona; la distanza dei corpi di rivoluzione
+    generici invece si piega alle estremità (normali rumorose, doppi bordi)."""
+    w, t = p['w'], p['t'] + 0.5
+    zs = np.linspace(-ZH, ZH, 1201)
+    e = np.sqrt(np.clip(1 - (zs / ZH) ** 2, 0, 1))
+    ok = e > 0.02
+    f = np.interp(zs, zs[ok], leaf(zs[ok], p) / (w * e[ok]))
+    g = np.interp(zs, zs[ok], thick(zs[ok], p) / (t * e[ok]))
+    F = np.interp(B.z, zs, f).astype(np.float32)
+    G = np.interp(B.z, zs, g).astype(np.float32)
+    ar = p.get('arch', 0.0)
+    d = C.ellipsoid(B.x / F, (B.y - ar) / G, B.z, (0, 0, 0), (w, t, ZH)) * np.minimum(F, G)
     if p.get('noise', 0):
         d = d + p['noise'] * (C.fbm(B.x, B.y, B.z, 6.0, p.get('seed', 1)) - 0.5) * 2
     return C.renorm(d.astype(np.float32), B.h)
@@ -170,7 +199,7 @@ def build(p, lo, hi, h, seed=7):
     B.ch[C.DARK][ing] = p.get('gut_dark', 0.1)
     B.ch[C.AMB][ing] = p.get('gut_amb', 0.3)
     B.ch[C.SCAT][ing] = p.get('gut_scat', 0.4)
-    B.ch[C.FILL][ing] = 0.2
+    B.ch[C.FILL][ing] = p.get('gut_fill', 0.2)
     B.ch[C.TINT][ing] = 1.0
     # vescica escretrice
     if p.get('bladder', 0):
@@ -317,5 +346,15 @@ J1 = dict(JUV, w=44.0, t=10.0, branch=0.25, nbranch=7, bdepth=0, gw=3.0, spines=
 J2 = dict(J1, w=38.0, t=6.0, cone=0.6, branch=0.5, nbranch=12, bdepth=1, gw=2.2, os=(66.0, 5.5), vs=(48.0, 7.0),
           ph=(60.0, 2.6), bif=55.0, gonads=0.5, bladder=0, concr=0, flat=0.5, gut_dark=0.55, spines=3000)
 ADULT = dict(J2, w=33.0, t=4.2, cone=1.0, branch=0.62, nbranch=22, bdepth=2, gw=1.6, os=(70.0, 3.2), vs=(56.0, 4.6),
-             ph=(66.5, 1.7), bif=63.0, gonads=1.0, flat=0.8, gut_dark=0.85, gut_amb=0.8, spines=5000, medial=1,
-             par_scat=0.18, tint=0.7, noise=0.25)
+             ph=(66.5, 1.7), bif=63.0, gonads=1.0, flat=0.8, gut_dark=1.0, gut_amb=0.9, gut_scat=0.04,
+             gut_fill=0.0, spines=5000, medial=1, par_scat=0.18, par_fill=0.26, tint=0.7, noise=0.25)
+
+# materiali: corpo dei distomi; l'adulto, sottile, ha bisogno di un assorbimento più forte (ln piccolo)
+# perché l'intestino pieno di sangue digerito risalti scuro
+FLUKE_MAT = dict(kmem=0.95, cmem=(1.0, 0.95, 0.86), f0=0.05, pang=1.5, wb=0.45, wbi=0.45, kim=0.55,
+                 cim=(1.0, 0.95, 0.88), ksc=0.8, csc=(1.0, 0.92, 0.80), gs=1.5, gr=0.34, kfill=0.10,
+                 cfill=(0.95, 0.9, 0.82), ln=20, a0=0.12, aamb=(0.3, 0.7, 1.5), adark=(3.0, 3.4, 3.9),
+                 kref=1.8, cref=(1.0, 0.95, 0.85), kspec=1.0, pspec=70, kspec2=0.12, pspec2=8, ktint=0.6,
+                 ctint=(1.0, 0.84, 0.64), stepin=0.55)
+ADULT_MAT = dict(FLUKE_MAT, ln=7.0, a0=0.05, adark=(3.4, 3.9, 4.4), aamb=(0.25, 0.6, 1.3), kfill=0.13,
+                 ktint=0.8, ctint=(1.0, 0.80, 0.62))

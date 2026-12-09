@@ -24,7 +24,9 @@ EXIT_SCALE = 0.48       # unità della redia -> unità della sporocisti
 def sac_profile(z, st):
     z0, z1, rm = st['z0'], st['z1'], st['rmax']
     u = (np.asarray(z, float) - z0) / (z1 - z0)         # 0 coda, 1 testa
-    r = np.sqrt(np.clip(1 - (2 * u - 1) ** 2, 0, 1)) ** 0.62
+    e = np.sqrt(np.clip(1 - (2 * u - 1) ** 2, 0, 1))
+    q = np.abs(2 * u - 1) ** 6
+    r = e ** 0.62 * (1 - q) + e * q                     # estremità arrotondate (ellittiche)
     r = r * (0.82 + 0.18 * u)                            # parte anteriore un poco più larga
     return rm * r
 
@@ -34,7 +36,7 @@ def build(mir, k, seed=21):
     rng = np.random.default_rng(seed + k)
     B = C.Builder(mir.lo, mir.hi, M.H)
     x, y, z = B.x, B.y, B.z
-    zs = np.linspace(st['z0'] - 0.3, st['z1'] + 0.3, 500)
+    zs = C.zspace(st['z0'] - 0.3, st['z1'] + 0.3, 900)
     rr = np.maximum(sac_profile(zs, st), 0.2)
     d = C.body_of_revolution(B, zs, rr, rr * 0.95, noise=0.35 + 0.35 * k, seed=7 + k, nscale=10.0)
     B.ch[C.SDF] = d

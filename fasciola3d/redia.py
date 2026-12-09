@@ -23,7 +23,7 @@ PORE_DIR = np.array([1.0, 0.0, 0.0])
 def profile(z, r0, collar=1.0):
     """Raggio lungo l'asse: apice arrotondato, collare, corpo, coda conica arrotondata."""
     z = np.asarray(z, float)
-    head = np.sqrt(np.clip(1 - ((z - 60) / 15.5) ** 2, 0, 1)) * (r0 * 0.78)
+    head = np.sqrt(np.clip(1 - ((z - 60) / 15.5) ** 2, 0, 1)) * (r0 * 0.92)
     body = r0 * np.ones_like(z)
     tail = r0 * np.sqrt(np.clip(1 - ((z + 30) / 45.5) ** 2, 0, 1)) ** 0.8
     r = np.where(z > 60, head, np.where(z < -30, tail, body))
@@ -44,7 +44,7 @@ class Redia:
         B = C.Builder(LO, HI, H)
         x, y, z = B.x, B.y, B.z
         r0 = 11.5 + 3.5 * m
-        zs = np.linspace(-75.5, 75.5, 500)
+        zs = C.zspace(-75.5, 75.5, 900)
         rr = profile(zs, r0, collar=0.6 + 0.4 * m)
         # leggere gobbe dove spingono le cercarie (redia matura)
         if m > 0:

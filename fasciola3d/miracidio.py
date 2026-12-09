@@ -48,7 +48,7 @@ def s_of(z):
 
 
 def body_sdf(B, scale=1.0):
-    s = np.linspace(0, 1, 600)
+    s = C.zspace(0, 1, 1000)
     zs = z_of(s)[::-1]
     r = (R * profile(s) * scale)[::-1]
     r = np.maximum(r, 0.05)

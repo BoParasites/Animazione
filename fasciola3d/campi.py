@@ -42,6 +42,7 @@ class Builder:
 
     def grid(self, nc=None):
         """Griglia con i soli canali usati (gli ultimi, se tutti nulli, si tralasciano)."""
+        self.ch[SDF] = fix_far(self.ch[SDF], self.h)
         if nc is None:
             nc = NCH
             while nc > 7 and not np.any(self.ch[nc - 1]):
@@ -51,6 +52,76 @@ class Builder:
 
 
 # ----------------------------------------------------------------------------- distanze
+
+def redistance(d, h, blur_vox=0.0):
+    """Distanza con segno ricostruita dal livello zero di d (che può essere solo approssimata).
+    Per i voxel a cavallo della superficie si stima il punto più vicino linearizzando d; per tutti gli
+    altri si usa il punto stimato del voxel di superficie più vicino (trasformata di distanza con indici).
+    Toglie le sovrastime lontano dalla superficie e le pieghe che le distanze approssimate fanno vicino
+    alle punte (normali rumorose, doppi bordi). blur_vox: lisciatura preventiva (in voxel)."""
+    from scipy import ndimage as nd
+    d = np.asarray(d, np.float32)
+    if blur_vox > 0:
+        d = nd.gaussian_filter(d, blur_vox).astype(np.float32)
+    pos = d > 0
+    if not pos.any() or pos.all():
+        return d
+    surf = np.zeros(d.shape, bool)
+    for ax in range(3):
+        a = [slice(None)] * 3
+        b = [slice(None)] * 3
+        a[ax] = slice(1, None)
+        b[ax] = slice(None, -1)
+        ch = pos[tuple(a)] != pos[tuple(b)]
+        surf[tuple(a)] |= ch
+        surf[tuple(b)] |= ch
+    gz, gy, gx = np.gradient(d, h)
+    g2 = np.maximum(gx * gx + gy * gy + gz * gz, 1e-6)
+    iz, iy, ix = np.nonzero(surf)
+    f = d[iz, iy, ix] / g2[iz, iy, ix]
+    # punto di superficie stimato (in unità di voxel)
+    cz = iz - gz[iz, iy, ix] * f / h
+    cy = iy - gy[iz, iy, ix] * f / h
+    cx = ix - gx[iz, iy, ix] * f / h
+    CZ = np.zeros(d.shape, np.float32)
+    CY = np.zeros(d.shape, np.float32)
+    CX = np.zeros(d.shape, np.float32)
+    CZ[iz, iy, ix] = cz
+    CY[iz, iy, ix] = cy
+    CX[iz, iy, ix] = cx
+    _, ind = nd.distance_transform_edt(~surf, return_indices=True)
+    out = np.empty(d.shape, np.float32)
+    nz = d.shape[0]
+    for z0 in range(0, nz, 64):           # a blocchi, per la memoria
+        sl = slice(z0, min(nz, z0 + 64))
+        jz, jy, jx = ind[0][sl], ind[1][sl], ind[2][sl]
+        zz = np.arange(sl.start, sl.stop, dtype=np.float32)[:, None, None]
+        yy = np.arange(d.shape[1], dtype=np.float32)[None, :, None]
+        xx = np.arange(d.shape[2], dtype=np.float32)[None, None, :]
+        dist = np.sqrt((zz - CZ[jz, jy, jx]) ** 2 + (yy - CY[jz, jy, jx]) ** 2 + (xx - CX[jz, jy, jx]) ** 2) * h
+        out[sl] = np.where(pos[sl], dist, -dist)
+    return out
+
+
+def fix_far(d, h, band=3.0):
+    """Le distanze approssimate, lontano dalla superficie, possono sovrastimare (anche di 4-5 volte vicino
+    alle punte): il renderer allora salta oltre le superfici. Fuori dalla fascia |d| < band*h si prende il
+    minimo fra la distanza data e quella euclidea esatta dai voxel di segno opposto."""
+    from scipy import ndimage as nd
+    d = np.asarray(d, np.float32)
+    out = d > 0
+    if not out.any() or out.all():
+        return d
+    e_out = nd.distance_transform_edt(out).astype(np.float32) * h - 0.5 * h
+    e_in = nd.distance_transform_edt(~out).astype(np.float32) * h - 0.5 * h
+    far = np.abs(d) > band * h
+    res = d.copy()
+    mo = far & out
+    res[mo] = np.minimum(d[mo], np.maximum(e_out[mo], band * h))
+    mi = far & ~out
+    res[mi] = -np.minimum(-d[mi], np.maximum(e_in[mi], band * h))
+    return res
+
 
 def smin(a, b, k):
     """Unione morbida (polinomiale)."""
@@ -87,33 +158,73 @@ def capsule(x, y, z, a, b, r):
     return np.sqrt(dx * dx + dy * dy + dz * dz) - r
 
 
-def revolution(x, y, z, zs, rx, ry, offx=None, offy=None):
+def zspace(z0, z1, n):
+    """Campioni lungo l'asse più fitti alle estremità (dove il profilo cambia in fretta): con passi
+    uniformi la punta diventa un poligono grossolano e la distanza esatta ne prende gli spigoli."""
+    t = np.linspace(0, 1, n)
+    return z0 + (z1 - z0) * 0.5 * (1 - np.cos(np.pi * t))
+
+
+def revolution(x, y, z, zs, rx, ry, offx=None, offy=None, exact_band=10.0):
     """Corpo allungato lungo z con sezione ellittica di semiassi rx(z), ry(z) (tabelle su zs) e asse
-    eventualmente spostato (offx, offy). Distanza approssimata, da rinormalizzare."""
-    zz = np.broadcast_to(z, np.broadcast(x, y, z).shape)
+    eventualmente spostato (offx, offy).
+
+    Vicino alla superficie (|d| < exact_band) la distanza è quella esatta, nel semipiano (z, rho), dal
+    profilo, dopo aver reso circolare la sezione (y diviso per ry/rx): le formule approssimate si piegano
+    alle punte, dove il profilo cambia in fretta (normali rumorose, doppi bordi). Lontano resta una stima."""
+    from scipy.spatial import cKDTree
+    shp = np.broadcast(x, y, z).shape
+    zz = np.broadcast_to(z, shp)
+    zs = np.asarray(zs, np.float64)
+    rx = np.maximum(np.asarray(rx, np.float64), 1e-3)
+    ry = np.maximum(np.asarray(ry, np.float64), 1e-3)
     a = np.interp(zz, zs, rx)
     b = np.interp(zz, zs, ry)
     ox = 0 if offx is None else np.interp(zz, zs, offx)
     oy = 0 if offy is None else np.interp(zz, zs, offy)
-    a = np.maximum(a, 1e-3)
-    b = np.maximum(b, 1e-3)
-    q = np.sqrt(((x - ox) / a) ** 2 + ((y - oy) / b) ** 2)
-    d = (q - 1.0) * np.minimum(a, b)
-    # chiusura alle estremità
+    X = np.broadcast_to(x - ox, shp)
+    Y = np.broadcast_to((y - oy) * (a / b), shp)
+    rho = np.sqrt(X * X + Y * Y)
     z0, z1 = zs[0], zs[-1]
-    dz = np.maximum(z0 - zz, zz - z1)
-    return np.maximum(d, dz)
+    # stima grezza (per il lontano e per scegliere la fascia)
+    d = (rho - a)
+    d = np.maximum(d, np.maximum(z0 - zz, zz - z1)).astype(np.float32)
+    # profilo chiuso nel semipiano: (z0, 0) -> profilo -> (z1, 0), ricampionato fitto
+    P = np.concatenate([[[z0, 0.0]], np.stack([zs, rx], 1), [[z1, 0.0]]])
+    seg = np.linalg.norm(np.diff(P, axis=0), axis=1)
+    cs = np.concatenate([[0], np.cumsum(seg)])
+    n = int(max(200, cs[-1] / 0.04))
+    t = np.linspace(0, cs[-1], n)
+    Q = np.stack([np.interp(t, cs, P[:, 0]), np.interp(t, cs, P[:, 1])], 1)
+    tree = cKDTree(Q)
+    sel = np.abs(d) < exact_band
+    pts = np.stack([zz[sel], rho[sel]], 1)
+    _, j = tree.query(pts, workers=-1)
+    best = np.full(len(pts), np.inf)
+    for k0 in (-1, 0):
+        i0 = np.clip(j + k0, 0, n - 2)
+        A = Q[i0]
+        Bq = Q[i0 + 1]
+        ab = Bq - A
+        tt = np.clip(np.einsum('ij,ij->i', pts - A, ab) / np.maximum(np.einsum('ij,ij->i', ab, ab), 1e-12), 0, 1)
+        dd = np.linalg.norm(pts - (A + tt[:, None] * ab), axis=1)
+        best = np.minimum(best, dd)
+    inside = (rho[sel] < a[sel]) & (zz[sel] > z0) & (zz[sel] < z1)
+    d[sel] = np.where(inside, -best, best)
+    return d
 
 
 def renorm(d, h, band=6.0):
     """Rende |grad d| ~ 1 vicino alla superficie (le distanze approssimate la deformano)."""
+    from scipy import ndimage as nd
     gz, gy, gx = np.gradient(d, h)
     g = np.sqrt(gx * gx + gy * gy + gz * gz)
-    g = np.clip(g, 0.2, 5.0)
-    out = d / g
-    far = np.abs(d) > band * h
-    out[far] = d[far]
-    return out
+    # il fattore va lisciato: dove d ha una piega o una punta il gradiente locale è inaffidabile e
+    # dividere per esso farebbe una superficie rugosa
+    g = np.clip(nd.gaussian_filter(np.clip(g, 0.2, 5.0), 1.0), 0.4, 2.5)
+    # passaggio graduale al bordo della fascia (niente salti)
+    w = np.clip((band * h - np.abs(d)) / (2 * h), 0, 1)
+    return (d * (w / g + (1 - w))).astype(np.float32)
 
 
 def tube(B, pts, rad, k=0.0, into=None):
