@@ -95,8 +95,9 @@ python3 render_fasciola.py --clip schiusa --rs 0.5                       # una s
 python3 render_fasciola.py --video -j 4                                  # video completo, due versioni
 ```
 
-L'uscita va in `out_fasciola/` (non versionata). Su 4 core il video completo richiede circa un'ora. I file nel
-repository sono ricodificati in due passate per stare sotto i 100 MB (limite di GitHub per file).
+L'uscita va in `out_fasciola/` (non versionata). Su 4 core il video completo richiede circa 75 minuti e i due
+master pesano circa 1 GB ciascuno. I file nel repository sono ricodificati in due passate (circa 4,8 Mbit/s)
+per stare sotto i 100 MB, il limite di GitHub per file: la grana più fine risulta un po' ammorbidita.
 
 ## Fonti
 
