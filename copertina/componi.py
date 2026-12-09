@@ -48,6 +48,7 @@ AMB = np.array([0.034, 0.026, 0.020], np.float32)
 ALB_BODY = np.array([0.88, 0.81, 0.69], np.float32)   # bianco latte, appena crema
 ALB_CAV = np.array([0.86, 0.70, 0.60], np.float32)    # fondo delle ventose
 ALB_HOOK = np.array([0.50, 0.34, 0.15], np.float32)   # uncini: ambra chiaro, rifrangenti
+ALB_HOOK_TIP = np.array([0.62, 0.52, 0.36], np.float32)  # punta sottile, quasi trasparente
 SIG_TISSUE = np.array([5.0, 7.5, 12.0], np.float32)   # estinzione nel tessuto (per unita')
 SIG_HOOK = np.array([6.0, 12.0, 26.0], np.float32)
 
@@ -77,6 +78,7 @@ def terms(G, meta):
     var = G[..., 12:13]
     ch = G[..., 14:16]
     emb = G[..., 16]
+    ht = G[..., 17:18] if G.shape[2] > 17 else np.full_like(hook, 0.6)
     scale = G.shape[1] / 1280
 
     nl = n @ L.T                      # (H, W, 3)
@@ -88,7 +90,14 @@ def terms(G, meta):
     body = body * (1 - 0.85 * emb * np.array([0.40, 0.62, 1.0], np.float32))
     A = body * (1 - cav) + ALB_CAV * cav
     A = A * (1 - 0.55 * dep)
-    A = A * (1 - hook) + ALB_HOOK * hook
+    # uncini: piu' scuri e saturi dove sono spessi (manico e guardia), piu'
+    # chiari e quasi trasparenti verso la punta, con macchie irregolari e bordi
+    # che si scuriscono di taglio (chitina spessa vista di sbieco)
+    hk = ALB_HOOK * (0.92 + 0.38 * sstep(0.22, 0.80, ht)) * (1 + (var - 0.5) * 0.35)
+    tip = sstep(0.86, 1.0, ht) * 0.55
+    hk = hk * (1 - tip) + ALB_HOOK_TIP * tip
+    hk = hk * (0.62 + 0.38 * np.sqrt(nv))[..., None]
+    A = A * (1 - hook) + hk * hook
 
     # irradianza diffusa diretta + ambiente
     E = np.zeros(n.shape, np.float32)
@@ -112,8 +121,11 @@ def terms(G, meta):
         nh = np.clip(n @ h, 0, 1)[..., None]
         nli = np.clip(nl[..., i:i + 1], 0, 1)
         vh = float(np.clip(V @ h, 0, 1))
-        base = ggx(nh, nli, nvh, vh, 0.45 * (1 - hook) + 0.16 * hook, 0.028 * (1 - hook) + 0.05 * hook)
+        base = ggx(nh, nli, nvh, vh, 0.45 * (1 - hook) + 0.27 * hook, 0.028 * (1 - hook) + 0.045 * hook)
         coat = ggx(nh, nli, nvh, vh, 0.24, 0.02) * (1 - hook) * 0.5
+        # velo umido a chiazze sugli uncini: riflessi piccoli e netti, non una
+        # lucentezza uniforme da plastica
+        coat += ggx(nh, nli, nvh, vh, 0.07, 0.03) * hook * 0.35 * sstep(0.35, 0.75, var)
         S += (LIGHT_COL[i] * LIGHT_INT[i]) * (base + coat) * sh[..., i:i + 1]
     S *= (0.35 + 0.65 * ao)[..., None]
     return dict(cov=cov, E=E, A=A, S=S, Z=G[..., 13], wy=G[..., 10])
@@ -207,7 +219,7 @@ def render_half(path, work, args):
     # raggi di diffusione: ~0.012 / 0.008 / 0.006 unita' (R, G, B)
     sig = [0.012 * unit_px * args.sss, 0.008 * unit_px * args.sss, 0.006 * unit_px * args.sss]
     Es = sss_blur(T["E"], T["Z"], T["cov"], sig, zsig=0.02)
-    E = 0.4 * T["E"] + 0.6 * Es
+    E = 0.5 * T["E"] + 0.5 * Es
     col = T["A"] * E + T["S"]
     # le luci sono puntate sulla testa: il collo si spegne verso il basso
     col *= (sstep(-0.98, -0.38, T["wy"]) ** 1.3)[..., None]
@@ -229,8 +241,9 @@ def main():
     ap.add_argument("--gap", type=float, default=0.0035, help="larghezza del taglio (frazione della larghezza)")
     ap.add_argument("--exposure", type=float, default=0.45)
     ap.add_argument("--sss", type=float, default=1.0, help="raggio della diffusione sottocutanea (x)")
-    ap.add_argument("--dof", type=float, default=7.0, help="sfocatura (pixel finali per unita' di distanza)")
+    ap.add_argument("--dof", type=float, default=3.5, help="sfocatura (pixel finali per unita' di distanza)")
     ap.add_argument("--grain", type=float, default=0.012)
+    ap.add_argument("--sharpen", type=float, default=0.35, help="maschera di contrasto finale (0 = niente)")
     ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
 
@@ -251,6 +264,9 @@ def main():
 
     img = aces(img * a.exposure) ** (1 / 2.2)
     out = cv2.resize(img.astype(np.float32), (ow, oh), interpolation=cv2.INTER_AREA)
+    # definizione: maschera di contrasto leggera, a scala costante rispetto all'immagine
+    if a.sharpen > 0:
+        out = out + a.sharpen * (out - cv2.GaussianBlur(out, (0, 0), 0.7 * ow / 1280))
 
     # grana del sensore: solo dove c'e' immagine, lo sfondo resta nero
     rng = np.random.default_rng(a.seed)

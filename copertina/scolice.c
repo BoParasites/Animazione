@@ -25,6 +25,7 @@
  *   11 profondita' nella coppa della ventosa   12 variazione di colore
  *   13 distanza dalla camera   14-15 spessore attraversato verso le due key
  *   16 uncini visti in trasparenza sotto la superficie
+ *   17 posizione lungo l'uncino (0 = inizio del manico, 1 = punta)
  */
 #include <math.h>
 #include <stdio.h>
@@ -104,7 +105,11 @@ typedef struct {
     float u[MAXP], y[MAXP], r[MAXP];
     float cu, cy, crad;
 } Hook;
-static Hook HL, HS;
+/* ogni uncino e' un individuo: 13 grandi e 13 piccoli, con piccole differenze
+ * di inclinazione, curvatura, lunghezza, spessore e posizione */
+#define NHK 13
+static Hook HV[2][NHK];
+static float HJ[2][NHK];
 static float DTH, TH0, SH_MIN, SH_MAX;
 static const float HOOK_K = 1.8f; /* lama compressa lateralmente */
 
@@ -184,6 +189,8 @@ static float sd_rost(v3 p) {
 static float detail(v3 p) {
     float d = 0.0055f * (vnoise(mul(p, 14.f)) - 0.5f);
     d += 0.0010f * (vnoise(mul(p, 90.f)) - 0.5f);
+    /* grana minuta del tegumento: si vede solo ad alta risoluzione */
+    d += 0.00050f * (vnoise(mul(p, 230.f)) - 0.5f);
     float e = 2.f * vnoise(mul(p, 20.f)) - 1.f;
     d += 0.0068f * (1.f - (sqrtf(e * e + 0.04f) - 0.2f) / 0.82f);
     float e2 = 2.f * vnoise(mul(add(p, V(3.1f, 1.7f, 2.3f)), 48.f)) - 1.f;
@@ -232,7 +239,7 @@ static float sd_body(v3 p, int nz) {
     return d;
 }
 
-static inline float sd_hook_local(const Hook *h, float u, float y, float w, float best) {
+static inline float sd_hook_local(const Hook *h, float u, float y, float w, float best, float *tp) {
     float ws = w * HOOK_K, bs = best * HOOK_K;
     float du0 = u - h->cu, dy0 = y - h->cy;
     if (sqrtf(du0 * du0 + dy0 * dy0 + ws * ws) - h->crad > bs) return best;
@@ -244,26 +251,36 @@ static inline float sd_hook_local(const Hook *h, float u, float y, float w, floa
         float hh = clampf((pu * bau + py * bay) / (bau * bau + bay * bay), 0.f, 1.f);
         float eu = pu - bau * hh, ey = py - bay * hh;
         float dd = sqrtf(eu * eu + ey * ey + w2) - (h->r[j] + (h->r[j + 1] - h->r[j]) * hh);
-        if (dd < d) d = dd;
+        if (dd < d) { d = dd; *tp = (j + hh) / (float)(h->n - 1); }
     }
     return d / HOOK_K;
 }
 
-static float sd_hooks(v3 p) {
+static float sd_hooks_t(v3 p, float *tp) {
     float rr = len(sub(p, ROST_C));
     float bound = fmaxf(SH_MIN - rr, rr - SH_MAX);
     if (bound > 0.02f) return bound;
     float th = atan2f(p.x, p.z), rxz = sqrtf(p.x * p.x + p.z * p.z);
-    float d = 1e9f;
+    float d = 1e9f, t = 0.f;
     for (int type = 0; type < 2; type++) {
-        const Hook *h = type == 0 ? &HL : &HS;
         float a = th - (TH0 + (type ? 0.5f * DTH : 0.f));
-        a -= DTH * roundf(a / DTH);
-        float a2 = a > 0 ? a - DTH : a + DTH;
-        d = sd_hook_local(h, rxz * cosf(a), p.y, rxz * sinf(a), d);
-        d = sd_hook_local(h, rxz * cosf(a2), p.y, rxz * sinf(a2), d);
+        int k = (int)floorf(a / DTH + 0.5f);
+        for (int o = -1; o <= 1; o++) {
+            int kk = ((k + o) % NHK + NHK) % NHK;
+            float ak = a - (k + o) * DTH - HJ[type][kk];
+            d = sd_hook_local(&HV[type][kk], rxz * cosf(ak), p.y, rxz * sinf(ak), d, &t);
+        }
     }
+    if (tp) *tp = t;
     return d;
+}
+static inline float sd_hooks(v3 p) { return sd_hooks_t(p, 0); }
+
+/* superficie degli uncini: sclerotizzata ma non levigata, con piccole
+ * irregolarita' e ondulazioni di crescita */
+static inline float hook_detail(v3 p) {
+    return 0.00045f * (vnoise(mul(add(p, V(5.3f, 1.1f, 7.7f)), 85.f)) - 0.5f) +
+           0.00018f * (vnoise(mul(p, 260.f)) - 0.5f);
 }
 
 /* dal mondo alle coordinate dello scolice (rotazione attorno all'asse y) */
@@ -272,7 +289,11 @@ static inline v3 to_local(v3 p) { return V(CY * p.x - SY * p.z, p.y, SY * p.x + 
 static float map_n(v3 pw, int nz) {
     v3 p = to_local(pw);
     float d = sd_body(p, nz);
-    if (SP == 0) d = smin(d, sd_hooks(p), 0.010f);
+    if (SP == 0) {
+        float dh = sd_hooks(p);
+        if (nz && dh < 0.01f) dh += hook_detail(p);
+        d = smin(d, dh, 0.010f);
+    }
     return d;
 }
 static inline float map(v3 p) { return map_n(p, 1); }
@@ -310,16 +331,30 @@ static void init(void) {
      * (servono ad agganciarsi alla mucosa); i grandi arrivano piu' lontano,
      * i piccoli stanno tra l'uno e l'altro */
     /*            bs     bg     off      lift   Lb     turn   r0      rg      rtip     nh  nb */
-    build_hook(&HL, 0.30f, 1.38f, -0.006f, 1.45f, 0.180f, 1.65f, 0.007f, 0.024f, 0.0016f, 12, 28);
-    build_hook(&HS, 0.62f, 1.45f, -0.006f, 1.40f, 0.140f, 1.55f, 0.006f, 0.020f, 0.0015f, 9, 22);
+    /* valori medi; ogni uncino se ne discosta di poco (r = numeri in [-1, 1]) */
+    for (int k = 0; k < NHK; k++) {
+        float r[2][6];
+        for (int ty = 0; ty < 2; ty++)
+            for (int c = 0; c < 6; c++) r[ty][c] = 2.f * hash3(k, ty, 31 + c) - 1.f;
+        build_hook(&HV[0][k], 0.30f + 0.03f * r[0][0], 1.38f, -0.006f, 1.45f + 0.06f * r[0][1],
+                   0.180f * (1.f + 0.04f * r[0][2]), 1.65f + 0.08f * r[0][3], 0.007f,
+                   0.024f * (1.f + 0.05f * r[0][4]), 0.0016f, 12, 28);
+        build_hook(&HV[1][k], 0.62f + 0.03f * r[1][0], 1.45f, -0.006f, 1.40f + 0.06f * r[1][1],
+                   0.140f * (1.f + 0.04f * r[1][2]), 1.55f + 0.08f * r[1][3], 0.006f,
+                   0.020f * (1.f + 0.05f * r[1][4]), 0.0015f, 9, 22);
+        HJ[0][k] = 0.025f * r[0][5];
+        HJ[1][k] = 0.025f * r[1][5];
+    }
     SH_MIN = 1e9f; SH_MAX = -1e9f;
-    const Hook *hs[2] = {&HL, &HS};
-    for (int k = 0; k < 2; k++)
-        for (int j = 0; j < hs[k]->n; j++) {
-            float du = hs[k]->u[j], dy = hs[k]->y[j] - ROST_C.y;
-            float d = sqrtf(du * du + dy * dy);
-            if (d - hs[k]->r[j] < SH_MIN) SH_MIN = d - hs[k]->r[j];
-            if (d + hs[k]->r[j] > SH_MAX) SH_MAX = d + hs[k]->r[j];
+    for (int ty = 0; ty < 2; ty++)
+        for (int k = 0; k < NHK; k++) {
+            const Hook *h = &HV[ty][k];
+            for (int j = 0; j < h->n; j++) {
+                float du = h->u[j], dy = h->y[j] - ROST_C.y;
+                float d = sqrtf(du * du + dy * dy);
+                if (d - h->r[j] < SH_MIN) SH_MIN = d - h->r[j];
+                if (d + h->r[j] > SH_MAX) SH_MAX = d + h->r[j];
+            }
         }
     SH_MIN -= 0.01f;
     SH_MAX += 0.01f;
@@ -404,7 +439,7 @@ static int box_hit(v3 ro, v3 rd, v3 bmin, v3 bmax, float *t0, float *t1) {
     return tf > fmaxf(tn, 0.f);
 }
 
-#define NC 17
+#define NC 18
 
 int main(int argc, char **argv) {
     if (argc < 5) {
@@ -466,7 +501,8 @@ int main(int argc, char **argv) {
                 o[5 + k] = dot(n, L[k]) > -0.2f ? soft_shadow(ps, L[k], shk[k], jit) : 0.f;
             v3 pl = to_local(p);
             float hookw = 0.f;
-            if (SP == 0) hookw = sstep(0.004f, -0.004f, sd_hooks(pl) - sd_body(pl, 1));
+            float hook_t = 0.f;
+            if (SP == 0) hookw = sstep(0.004f, -0.004f, sd_hooks_t(pl, &hook_t) - sd_body(pl, 1));
             o[8] = hookw;
             float cav = 0.f, dep = 0.f;
             for (int k = 0; k < 4; k++) {
@@ -482,6 +518,7 @@ int main(int argc, char **argv) {
             o[14] = chord(p, n, L[0]);
             o[15] = chord(p, n, L[1]);
             o[16] = (SP == 0 && hookw < 0.5f) ? embedded_hooks(p, rd) : 0.f;
+            o[17] = hookw > 0.f ? hook_t : 0.f;
         }
     }
 
