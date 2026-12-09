@@ -41,6 +41,7 @@ typedef struct {
     int ns, pad0;
     float h, ox, oy, oz;
     float wa, wb;
+    float wia, wib;   /* pesi della fusione per i canali interni (1..): il canale 0 usa wa, wb */
     float R[9];
     float T[3];
     float S;
@@ -180,10 +181,13 @@ static inline int sample(const Obj *o, const float r[3], float *v)
              + w001 * g[sz + c] + w101 * g[sz + sx + c] + w011 * g[sz + sy + c] + w111 * g[sz + sy + sx + c];
     }
     if (o->g2) {
-        float w = clampf(o->wa + o->wb * r[2], 0.0f, 1.0f);
-        if (w > 0) {
+        float w0 = clampf(o->wa + o->wb * r[2], 0.0f, 1.0f);
+        float wi = clampf(o->wia + o->wib * r[2], 0.0f, 1.0f);
+        if (w0 > 0 || wi > 0) {
             const float *g2 = o->g2 + base;
             for (int c = 0; c < nc; c++) {
+                float w = c == 0 ? w0 : wi;
+                if (w <= 0) continue;
                 float v2 = w000 * g2[c] + w100 * g2[sx + c] + w010 * g2[sy + c] + w110 * g2[sy + sx + c]
                          + w001 * g2[sz + c] + w101 * g2[sz + sx + c] + w011 * g2[sz + sy + c] + w111 * g2[sz + sy + sx + c];
                 v[c] += w * (v2 - v[c]);
@@ -224,7 +228,7 @@ static inline float chan_at(const Obj *o, int ch, float x, float y, float z)
     float c = (1 - tx) * g[sz] + tx * g[sz + sx], e = (1 - tx) * g[sz + sy] + tx * g[sz + sy + sx];
     float d = (1 - tz) * ((1 - ty) * a + ty * b) + tz * ((1 - ty) * c + ty * e);
     if (o->g2) {
-        float w = clampf(o->wa + o->wb * z, 0.0f, 1.0f);
+        float w = ch == 0 ? clampf(o->wa + o->wb * z, 0.0f, 1.0f) : clampf(o->wia + o->wib * z, 0.0f, 1.0f);
         if (w > 0) {
             const float *g2 = o->g2 + base;
             float a2 = (1 - tx) * g2[0] + tx * g2[sx], b2 = (1 - tx) * g2[sy] + tx * g2[sy + sx];
@@ -370,11 +374,15 @@ void render(const Obj *objs, int nobj, const float *cam, int W, int H, float *rg
                     float rd[3] = {d0, d1, d2};
                     float ti = cap_hit(cp, rd, o->ca, o->cb, o->cr);
                     if (ti < 0) { t0[k] = 1e30f; t1[k] = -1e30f; continue; }
-                    float far_[3] = {cp[0] + t1[k] * d0, cp[1] + t1[k] * d1, cp[2] + t1[k] * d2};
+                    /* uscita: dal lato opposto, partendo da un punto certamente fuori dalla capsula */
+                    float lab = sqrtf((o->cb[0] - o->ca[0]) * (o->cb[0] - o->ca[0]) + (o->cb[1] - o->ca[1]) * (o->cb[1] - o->ca[1])
+                                      + (o->cb[2] - o->ca[2]) * (o->cb[2] - o->ca[2]));
+                    float tf = ti + 2.0f * (lab + 2.0f * o->cr) + 1.0f;
+                    float far_[3] = {cp[0] + tf * d0, cp[1] + tf * d1, cp[2] + tf * d2};
                     float rr[3] = {-d0, -d1, -d2};
                     float te = cap_hit(far_, rr, o->ca, o->cb, o->cr);
                     if (ti > t0[k]) t0[k] = ti;
-                    if (te >= 0 && t1[k] - te < t1[k]) t1[k] = t1[k] - te;
+                    if (te >= 0 && tf - te < t1[k]) t1[k] = tf - te;
                 }
                 if (t0[k] < 0) t0[k] = 0;
                 if (t1[k] <= t0[k]) { t0[k] = 1e30f; t1[k] = -1e30f; continue; }
@@ -427,8 +435,10 @@ void render(const Obj *objs, int nobj, const float *cam, int W, int H, float *rg
                         sample(o, r, v);
                         float dim = v[6];
                         float hs;
-                        if (fabsf(d) < 2.6f * wb || (fabsf(dim) < 2.6f * wbi && v[7] > 0.01f && m[M_KIM] > 0))
-                            hs = 0.6f * (wb < wbi ? wb : wbi) * ws;
+                        if (fabsf(d) < 2.6f * wb)
+                            hs = 0.6f * wb * ws;
+                        else if (fabsf(dim) < 2.2f * wbi && v[7] > 0.01f && m[M_KIM] > 0 && d < 0)
+                            hs = 0.75f * wbi * ws;
                         else if (d > 0)
                             hs = (cil > 0 ? fmaxf(0.6f * wb, cil * 0.11f) : 0.6f * wb) * ws;
                         else
@@ -463,7 +473,7 @@ void render(const Obj *objs, int nobj, const float *cam, int W, int H, float *rg
                             }
                         }
                         /* membrane interne */
-                        if (v[7] > 0.01f && m[M_KIM] > 0 && fabsf(dim) < 2.6f * wbi) {
+                        if (v[7] > 0.01f && m[M_KIM] > 0 && fabsf(dim) < 2.2f * wbi && d < 0.5f * wb) {
                             float gi = expf(-(dim * dim) / (wbi * wbi)) * (0.5642f / wbi) * iS;
                             float n[3];
                             normal_w(o, 6, r, fr, sc, n);
@@ -500,7 +510,7 @@ void render(const Obj *objs, int nobj, const float *cam, int W, int H, float *rg
                                 wave = wave * wave;
                                 uint32_t hq = hash3((uint32_t)(int)floorf(r[2] * 0.9f + 5000), (uint32_t)(int)floorf((an + 4) * 22), 77);
                                 float fib = 0.55f + 0.45f * ((hq & 1023) / 1023.0f);
-                                float cl = m[M_KCIL] * v[10] * prof * (0.25f + 0.75f * wave) * fib * iS / ct * fade;
+                                float cl = m[M_KCIL] * v[10] * prof * (0.45f + 0.55f * wave) * fib * iS / ct * fade;
                                 e0 += cl * m[M_CCIL]; e1 += cl * m[M_CCIL + 1]; e2 += cl * m[M_CCIL + 2];
                             }
                         }

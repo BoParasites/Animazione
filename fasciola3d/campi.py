@@ -290,3 +290,65 @@ def random_in_ellipsoid(rng, n, radii, center=(0, 0, 0), min_dist=0.0, tries=200
         if all(np.linalg.norm(q - r) >= min_dist for r in pts):
             pts.append(q)
     return np.array(pts).reshape(-1, 3)
+
+
+def merge_dim(B, d, kim, region=None):
+    """Aggiunge al canale delle membrane interne un campo di distanza d (tutta la griglia) con intensità kim."""
+    cur = B.ch[DIM]
+    d = np.broadcast_to(np.asarray(d, np.float32), B.shape)
+    sel = np.abs(d) < np.abs(cur)
+    if region is not None:
+        sel &= region
+    cur[sel] = d[sel]
+    k = B.ch[KIM]
+    k[sel] = (np.broadcast_to(kim, d.shape)[sel] if np.ndim(kim) else kim)
+
+
+def add_cells(B, mask, centers, radii, nuclei=None, kim=0.6, scat=0.2, fill=0.4, gap=0.5, k=2.0, refr=0.0, rng=None):
+    """Cellule impacchettate in una regione: membrane, nuclei, granuli, riempimento. Ritorna (distanza, etichette)."""
+    dc, lab = cells(B, mask, centers, radii, gap=gap, k=k, nuclei=nuclei)
+    merge_dim(B, dc, kim, region=mask)
+    ins = (lab >= 0) & (dc < 0)
+    if scat:
+        B.ch[SCAT][ins] = np.maximum(B.ch[SCAT][ins], scat)
+    if fill:
+        B.ch[FILL][ins] = np.maximum(B.ch[FILL][ins], fill)
+    if refr and nuclei is not None and rng is not None:
+        splat(B, REFR, np.asarray(centers) + rng.normal(0, 0.3, (len(centers), 3)) * np.asarray(nuclei)[:, None],
+              np.asarray(nuclei) * 0.35, refr)
+    return dc, lab
+
+
+def balls(B, specs, rng, cell_r=(2.2, 3.2), min_d=None, kim=0.55, scat=0.25, fill=0.45, kball=0.7, refr=0.5):
+    """Masse germinali: specs = [(centro, raggio)]. Cellule dentro ogni sfera, più la membrana della sfera."""
+    cen, rad, nuc = [], [], []
+    mask = np.zeros(B.shape, bool)
+    for c, r in specs:
+        c = np.asarray(c, float)
+        sl = B.box(c - r - 2 * B.h, c + r + 2 * B.h)
+        xx, yy, zz = B.coords(sl)
+        ds = sphere(xx, yy, zz, c, r).astype(np.float32)
+        mask[sl] |= ds < 0
+        full = np.full(B.shape, 1e3, np.float32)
+        full[sl] = ds
+        merge_dim(B, full, kball)
+        n = max(1, int((r / np.mean(cell_r)) ** 3 * 0.55))
+        pts = random_in_ellipsoid(rng, n, (r * 0.8,) * 3, center=c, min_dist=min_d or cell_r[0] * 1.5, fill=0.95)
+        for p in pts:
+            rr = rng.uniform(*cell_r)
+            cen.append(p)
+            rad.append(rr)
+            nuc.append(rr * 0.42)
+    if cen:
+        add_cells(B, mask, np.array(cen), np.array(rad), np.array(nuc), kim=kim, scat=scat, fill=fill, gap=0.35,
+                  k=1.2, refr=refr, rng=rng)
+    return mask
+
+
+def body_of_revolution(B, zs, rx, ry=None, offy=None, noise=0.0, seed=0, nscale=8.0):
+    """Corpo allungato lungo z con sezione ellittica (tabelle su zs), rinormalizzato, con un poco di rumore."""
+    ry = rx if ry is None else ry
+    d = revolution(B.x, B.y, B.z, zs, rx, ry, offy=offy).astype(np.float32)
+    if noise:
+        d = d + noise * (fbm(B.x, B.y, B.z, nscale, seed) - 0.5) * 2
+    return renorm(d.astype(np.float32), B.h)

@@ -40,6 +40,7 @@ class CObj(ctypes.Structure):
                 ('ns', ctypes.c_int), ('pad0', ctypes.c_int),
                 ('h', ctypes.c_float), ('ox', ctypes.c_float), ('oy', ctypes.c_float), ('oz', ctypes.c_float),
                 ('wa', ctypes.c_float), ('wb', ctypes.c_float),
+                ('wia', ctypes.c_float), ('wib', ctypes.c_float),
                 ('R', ctypes.c_float * 9), ('T', ctypes.c_float * 3), ('S', ctypes.c_float),
                 ('bc', ctypes.c_float * 3), ('br', ctypes.c_float),
                 ('ca', ctypes.c_float * 3), ('cb', ctypes.c_float * 3), ('cr', ctypes.c_float),
@@ -184,9 +185,12 @@ class Obj:
     """Un oggetto da disegnare: griglia (o due, fuse con peso w = wa + wb*z), spina, posa, materiale."""
 
     def __init__(self, grid, mat, grid2=None, wa=0.0, wb=0.0, spine=None, R=None, T=(0, 0, 0), S=1.0,
-                 carve=None, carve2=None, rmax=None):
+                 carve=None, carve2=None, rmax=None, wia=None, wib=None):
         self.grid, self.grid2 = grid, grid2
         self.wa, self.wb = wa, wb
+        # pesi per i canali interni: se non dati, gli stessi della forma
+        self.wia = wa if wia is None else wia
+        self.wib = wb if wib is None else wib
         self.spine = None if spine is None else np.ascontiguousarray(spine, np.float32)
         self.R = np.eye(3) if R is None else np.asarray(R, float)
         self.T = np.asarray(T, float)
@@ -261,6 +265,7 @@ class Obj:
         c.h = g.h
         c.ox, c.oy, c.oz = g.origin
         c.wa, c.wb = self.wa, self.wb
+        c.wia, c.wib = self.wia, self.wib
         c.R[:] = [float(x) for x in self.R.reshape(-1)]
         c.T[:] = [float(x) for x in self.T]
         c.S = self.S
@@ -361,3 +366,15 @@ def frame_at(sp, z):
     N = v[6:9] - T * np.dot(v[6:9], T)
     N /= np.linalg.norm(N)
     return v[0:3], T, N, np.cross(T, N)
+
+
+def crossfade(g1, g2, w, mat, **kw):
+    """Passaggio fra due griglie con la stessa forma esterna fusa (peso w) e l'interno in dissolvenza:
+    due oggetti con dissolvenze complementari. kw: spine, R, T, S, ..."""
+    out = []
+    fade = mat.get('fade', 1.0)
+    if w < 0.999:
+        out.append(Obj(g1, dict(mat, fade=fade * (1 - w)), grid2=g2, wa=w, wb=0.0, wia=0.0, wib=0.0, **kw))
+    if w > 0.001:
+        out.append(Obj(g2, dict(mat, fade=fade * w), grid2=g1, wa=1 - w, wb=0.0, wia=0.0, wib=0.0, **kw))
+    return out

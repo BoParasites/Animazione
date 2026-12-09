@@ -23,7 +23,7 @@ H = 0.5
 TIER_S = [0.052, 0.23, 0.45, 0.62, 0.80, 1.0]
 TIER_N = [6, 6, 3, 4, 2]
 TH = 1.6
-GAP = 0.65
+GAP = 0.45
 CILT = 9.0
 
 
@@ -71,7 +71,7 @@ def plate_field(B, s0, s1, phc, half, tier, d=None):
     dz = np.maximum(bot - z, z - top)
     dsec = np.maximum(dsec_phi, dz)
     slab = np.maximum(d, -d - TH)
-    dp = C.smax(slab, dsec, 0.5).astype(np.float32)
+    dp = C.smax(slab, dsec, 0.7).astype(np.float32)
     cil = (C.inside(dsec, 0.6) * ((d > -0.6) & (d < CILT + 1.5))).astype(np.float32)
     return dp, cil, d
 
@@ -94,8 +94,8 @@ def smoothstep(a, b, x):
 class Miracidium:
     def __init__(self, seed=5):
         self.rng = np.random.default_rng(seed)
-        self.lo = np.array([-R - 2, -R - 2, -L / 2 - 2])
-        self.hi = np.array([R + 2, R + 2, L / 2 + 2])
+        self.lo = np.array([-R - CILT - 2, -R - CILT - 2, -L / 2 - CILT - 2])
+        self.hi = np.array([R + CILT + 2, R + CILT + 2, L / 2 + 3])
         self.body, self.full = self._body()
         self.plates = self._plates()
 
@@ -150,7 +150,9 @@ class Miracidium:
             cup = C.ellipsoid(q[..., 0], q[..., 1], q[..., 2], (sx_ * 2.0, -1.1, 0), (1.8, 1.6, 3.8))
             de = C.smax(de, -cup, 0.4)
             pig = C.inside(de, 0.4)
-            np.maximum(B.ch[C.DARK][sl], pig * 1.6, out=B.ch[C.DARK][sl])
+            np.maximum(B.ch[C.DARK][sl], pig * 3.0, out=B.ch[C.DARK][sl])
+            B.ch[C.SCAT][sl] *= (1 - pig)
+            B.ch[C.FILL][sl] *= (1 - pig)
             C.put_closest(B, C.DIM, sl, de.astype(np.float32), 0.6, C.KIM)
             C.splat(B, C.REFR, [c + Rm @ np.array([sx_ * 1.7, -1.0, 0.0])], 1.0, 0.9)
         # cellule germinali nella metà posteriore
@@ -208,8 +210,8 @@ class Miracidium:
         full[C.SDF] = np.minimum(din, dpl)
         sel = (np.abs(din) < np.abs(full[C.DIM])) & (wpl > 0.5)
         full[C.DIM] = np.where(sel, din, full[C.DIM])
-        full[C.KIM] = np.where(sel, 0.35, full[C.KIM])
-        full[C.CIL] = cil
+        full[C.KIM] = np.where(sel, 0.2, full[C.KIM])
+        full[C.CIL] = C.blur(cil, 1.5)
         inpl = (dpl < 0) & (din >= 0)
         full[C.SCAT] = np.where(inpl, 0.3, full[C.SCAT])
         full[C.FILL] = np.where(inpl, 0.35, full[C.FILL])
@@ -232,7 +234,7 @@ class Miracidium:
         B = C.Builder(lo, hi, H, pad=3)
         dp, cil, d = plate_field(B, s0, s1, phc, half, tier)
         B.ch[C.SDF] = dp
-        B.ch[C.CIL] = cil
+        B.ch[C.CIL] = C.blur(cil, 1.5)
         ins = dp < 0
         B.ch[C.SCAT] = np.where(ins, 0.35, 0).astype(np.float32)
         B.ch[C.FILL] = np.where(ins, 0.4, 0).astype(np.float32)
@@ -286,12 +288,12 @@ def straight(z0=-L / 2 - 14, z1=L / 2 + 14, n=72, bend=0.0, ph=0.0, shift=0.0, s
     return make_spine(P, zr, sx=sx, sy=sx)
 
 
-MIR_BODY = dict(kmem=0.9, cmem=(0.92, 0.96, 1.0), f0=0.04, pang=1.6, wb=0.40, wbi=0.42, kim=0.55,
-                cim=(0.95, 0.97, 1.0), ksc=0.9, csc=(0.95, 0.95, 1.0), gs=2.0, gr=0.42, kfill=0.08,
-                cfill=(0.80, 0.88, 1.0), ln=30, a0=0.15, a0rgb=(1.0, 1.0, 1.0), adark=(9.0, 10.0, 11.5),
+MIR_BODY = dict(kmem=0.9, cmem=(1.0, 0.97, 0.91), f0=0.04, pang=1.6, wb=0.40, wbi=0.42, kim=0.55,
+                cim=(1.0, 0.97, 0.92), ksc=0.9, csc=(1.0, 0.96, 0.88), gs=2.0, gr=0.42, kfill=0.08,
+                cfill=(0.95, 0.93, 0.88), ln=30, a0=0.15, a0rgb=(1.0, 1.0, 1.0), adark=(9.0, 10.0, 11.5),
                 kref=2.2, cref=(1.0, 0.96, 0.85), kspec=1.2, pspec=80, kspec2=0.15, pspec2=8,
                 ktint=0.4, ctint=(1.0, 0.93, 0.8), stepin=0.5)
-MIR_PLATE = dict(kmem=0.75, cmem=(0.90, 0.95, 1.0), f0=0.06, pang=1.4, wb=0.38, ksc=0.5, csc=(0.9, 0.95, 1.0),
-                 gs=1.8, gr=0.38, kfill=0.08, cfill=(0.85, 0.9, 1.0), ln=30, a0=0.05, kspec=1.5, pspec=90,
+MIR_PLATE = dict(kmem=0.75, cmem=(1.0, 0.97, 0.92), f0=0.06, pang=1.4, wb=0.38, ksc=0.5, csc=(1.0, 0.96, 0.9),
+                 gs=1.8, gr=0.38, kfill=0.08, cfill=(0.95, 0.93, 0.9), ln=30, a0=0.05, kspec=1.5, pspec=90,
                  kspec2=0.2, pspec2=8, kcil=2.2, ccil=(0.85, 0.92, 1.0), cilk=0.55, cilt=CILT, stepin=0.5)
 MIR_FULL = dict(MIR_BODY, kcil=2.2, ccil=(0.85, 0.92, 1.0), cilk=0.55, cilt=CILT)

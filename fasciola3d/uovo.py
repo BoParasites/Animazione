@@ -1,36 +1,46 @@
 """Uovo di Fasciola hepatica.
 
-Guscio ellissoidale opercolato, giallo-bruno (pigmenti biliari), 140 x 78 x 74 µm (CDC DPDx:
-130-150 x 60-90 µm). Emesso non embrionato: una cellula germinale vicino all'opercolo e una
-trentina di cellule vitelline granulose (numero stimato). Nello sviluppo (13-15 giorni a 26 °C,
-Hussein et al. 2010) l'embrione si divide, cresce e consuma le cellule vitelline; alla fine
-il miracidio occupa quasi tutto l'uovo e due vacuoli riempiono lo spazio tra embrione e guscio
-(Schmidt 1998). Spessore del guscio e misure dell'opercolo sono stime.
+Guscio ellissoidale opercolato, giallo-bruno, 140 x 78 x 74 µm (CDC DPDx: 130-150 x 60-90 µm). Emesso non
+embrionato: una cellula germinale vicino all'opercolo e una trentina di cellule vitelline granulose (numero
+stimato). Nello sviluppo (13-15 giorni a 26 °C, Hussein et al. 2010) l'embrione si divide, cresce e consuma
+le cellule vitelline; alla fine il miracidio occupa quasi tutto l'uovo e due vacuoli (Schmidt 1998) si
+formano tra embrione e guscio. Spessore del guscio e misure dell'opercolo sono stime.
+
+L'opercolo è un oggetto a sé (si apre su una cerniera); il resto dell'uovo ha già il foro, nascosto dalla
+calotta finché è chiusa. Il piano del taglio non deve brillare: lo spegne il canale SURF.
 """
 import math
 
 import numpy as np
 
 from . import campi as C
-from .vr import Grid
+from .vr import Obj, rotation
 
 EGG_R = np.array([39.0, 37.0, 70.0])
 SHELL = 1.3
-Z_OP = 62.5           # piano del bordo dell'opercolo (lato +z)
+Z_OP = 61.5           # piano del bordo dell'opercolo (lato +z)
 H_EGG = 0.6
 
 
-def egg_radii_at(z):
+def egg_shape(z):
     """L'estremità opercolare è appena più stretta."""
     t = np.clip(z / EGG_R[2], -1, 1)
     return 1.0 - 0.05 * np.clip(t, 0, 1) ** 2
 
 
 def egg_sdf(B):
-    x, y, z = B.x, B.y, B.z
-    s = egg_radii_at(z)
-    d = C.ellipsoid(x / s, y / s, z, (0, 0, 0), EGG_R) * s
-    return C.renorm(d, B.h)
+    s = egg_shape(B.z)
+    d = C.ellipsoid(B.x / s, B.y / s, B.z, (0, 0, 0), EGG_R) * s
+    return C.renorm(d.astype(np.float32), B.h)
+
+
+def open_radius():
+    s = float(egg_shape(Z_OP))
+    k = math.sqrt(max(0.0, 1 - (Z_OP / EGG_R[2]) ** 2))
+    return k * EGG_R[0] * s, k * EGG_R[1] * s
+
+
+HINGE = np.array([-open_radius()[0] - 0.4, 0.0, Z_OP])    # cerniera sul bordo, lato -x
 
 
 def smooth(t):
@@ -43,138 +53,139 @@ class EggContent:
 
     def __init__(self, seed=3):
         rng = np.random.default_rng(seed)
-        inner = EGG_R - SHELL - 1.5
-        self.germ = np.array([2.0, -3.0, 44.0])
+        inner = EGG_R - SHELL - 1.0
+        self.germ = np.array([2.0, -3.0, 46.0])
         vit = []
-        for _ in range(40000):
-            if len(vit) >= 30:
+        for _ in range(60000):
+            if len(vit) >= 34:
                 break
-            p = rng.uniform(-1, 1, 3) * inner * 0.86
-            if ((p / inner) ** 2).sum() > 0.74:
+            p = rng.uniform(-1, 1, 3) * inner * 0.9
+            if ((p / inner) ** 2).sum() > 0.80:
                 continue
-            if np.linalg.norm(p - self.germ) < 17:
+            if np.linalg.norm(p - self.germ) < 15:
                 continue
-            if all(np.linalg.norm(p - q) > 12.2 for q in vit):
+            if all(np.linalg.norm(p - q) > 12.0 for q in vit):
                 vit.append(p)
         self.vit = np.array(vit)
-        self.vit_r = rng.uniform(8.5, 10.5, len(self.vit))
-        # ordine in cui vengono consumate: prima quelle vicine all'embrione
+        self.vit_r = rng.uniform(12.0, 14.5, len(self.vit))
         dist = np.linalg.norm(self.vit - self.germ, axis=1)
         order = np.argsort(dist + rng.uniform(0, 25, len(dist)))
         self.vit_tau = np.empty(len(self.vit))
-        self.vit_tau[order] = np.linspace(0.30, 0.97, len(self.vit))
-        # alcune restano come residuo all'estremità abopercolare
-        self.vit_keep = self.vit[:, 2] < -38
-        # punti dell'embrione (sequenza fissa nella sfera unitaria, in ordine di comparsa)
+        self.vit_tau[order] = np.linspace(0.25, 0.95, len(self.vit))
+        # quelle all'estremità abopercolare restano come residuo
+        self.vit_keep = self.vit[:, 2] < -44
         e = []
-        for _ in range(200000):
-            if len(e) >= 260:
+        for _ in range(300000):
+            if len(e) >= 220:
                 break
             p = rng.uniform(-1, 1, 3)
-            if (p ** 2).sum() < 0.92 and all(np.linalg.norm(p - q) > 0.085 for q in e):
+            if (p ** 2).sum() < 0.90 and all(np.linalg.norm(p - q) > 0.09 for q in e):
                 e.append(p)
         self.emb = np.array(e)
-        self.rng = rng
 
     def embryo(self, tau):
         """Centro, semiassi e numero di cellule dell'embrione."""
-        g = smooth((tau - 0.05) / 0.80)
-        c = self.germ * (1 - g) + np.array([0.0, 0.0, 2.0]) * g
-        a = np.array([9.0, 9.0, 9.5]) * (1 - g) + np.array([19.0, 19.0, 58.0]) * g
-        n = int(round(np.clip(2 ** (tau / 0.07), 1, len(self.emb))))
+        g = smooth((tau - 0.04) / 0.76)
+        c = self.germ * (1 - g) + np.array([0.0, 0.0, 4.0]) * g
+        a = np.array([8.5, 8.5, 9.0]) * (1 - g) + np.array([18.0, 18.0, 56.0]) * g
+        n = int(round(np.clip(2 ** (tau / 0.075), 1, len(self.emb))))
         return c, a, n
 
-    def build(self, tau, embryo_fade=1.0, vacuoles=0.0, open_cap=False, h=H_EGG):
+    def build(self, tau, embryo_fade=1.0, vacuoles=0.0, h=H_EGG):
         B = C.Builder(-EGG_R - 1.5, EGG_R + 1.5, h)
-        d = egg_sdf(B)
+        d0 = egg_sdf(B)
         z = B.z
-        if open_cap:
-            d = np.maximum(d, -(Z_OP - z) + 0 * d)          # tolgo la calotta oltre il piano
+        cut = (z - Z_OP).astype(np.float32) + 0 * d0
+        d = np.maximum(d0, cut)
         B.ch[C.SDF] = d
-        dsh = -(d + SHELL)                                  # superficie interna del guscio
-        shellm = ((d < 0.2) & (d > -SHELL - 0.2)).astype(np.float32)
+        # il piano del taglio dentro la cavità non è una superficie vera
+        B.ch[C.SURF] = np.where((d0 < -SHELL - 0.3) & (np.abs(cut) < 3.0), -1.0, 0.0).astype(np.float32)
+        dsh = -(d0 + SHELL)
+        shellm = ((d0 < 0.2) & (d0 > -SHELL - 0.2)).astype(np.float32)
         B.ch[C.AMB] = C.blur(shellm, 0.5)
-        B.ch[C.TINT] = 1.0
-        # solco dell'opercolo: un sottile anello nel guscio
-        seam = np.sqrt((z - Z_OP) ** 2 + (d + SHELL / 2) ** 2) - 0.45
-        dim = C.closest(dsh, seam.astype(np.float32))
-        kim = np.where(np.abs(seam) < np.abs(dsh), 0.55, 1.0).astype(np.float32)
-        cav = d < -SHELL - 0.4
-        # cellule: vitelline + embrione
+        dim = dsh.copy()
+        kim = np.ones(B.shape, np.float32)
+        cav = d0 < -SHELL - 0.3
         ce, ae, ne = self.embryo(tau)
         cen, rad, nuc, typ, amp = [], [], [], [], []
         for i, (p, r) in enumerate(zip(self.vit, self.vit_r)):
             k = 1 - smooth((tau - self.vit_tau[i] + 0.10) / 0.10)
             if self.vit_keep[i]:
-                k = max(k, 0.55)
+                k = max(k, 0.6)
             if k <= 0.02:
                 continue
             q = p.copy()
-            # spinte via dall'embrione che cresce
             rel = (q - ce) / ae
             m = np.linalg.norm(rel)
-            if m < 1.25:
-                q = ce + rel / max(m, 1e-6) * 1.25 * ae
-                q = np.clip(q, -(EGG_R - SHELL - 6), EGG_R - SHELL - 6)
+            if m < 1.3:
+                q = ce + rel / max(m, 1e-6) * 1.3 * ae
+                lim = EGG_R - SHELL - 7
+                q = q / max(1.0, np.linalg.norm(q / lim))
             cen.append(q)
-            rad.append(r * (0.45 + 0.55 * k))
-            nuc.append(1.8 * k)
+            rad.append(r * (0.55 + 0.45 * k))
+            nuc.append(2.2 * k)
             typ.append(0)
             amp.append(k)
-        emb_pts = ce + self.emb[:ne] * ae
-        if tau < 0.06:
-            emb_pts = self.germ[None, :]
-        er = 0.62 * float(np.cbrt(np.prod(ae) / max(ne, 1)))
-        for p in emb_pts:
-            cen.append(p)
-            rad.append(er if ne > 1 else 8.8)
-            nuc.append(max(0.9, 0.42 * er) if ne > 1 else 3.6)
-            typ.append(1)
-            amp.append(embryo_fade)
+        if embryo_fade > 0:
+            emb_pts = ce + self.emb[:ne] * ae if ne > 1 else self.germ[None, :]
+            er = 0.66 * float(np.cbrt(np.prod(ae) / max(ne, 1))) if ne > 1 else 8.6
+            for p in emb_pts:
+                cen.append(p)
+                rad.append(er)
+                nuc.append(max(0.9, 0.42 * er) if ne > 1 else 3.8)
+                typ.append(1)
+                amp.append(embryo_fade)
         cen = np.array(cen)
-        dc, lab = C.cells(B, cav, cen, np.array(rad), gap=0.55, k=2.4, nuclei=np.array(nuc))
         typ = np.array(typ)
         amp = np.array(amp)
+        dc, lab = C.cells(B, cav, cen, np.array(rad), gap=0.55, k=2.6, nuclei=np.array(nuc))
         inside_cell = (lab >= 0) & (dc < 0)
         t_ = np.where(lab >= 0, typ[np.maximum(lab, 0)], -1)
         a_ = np.where(lab >= 0, amp[np.maximum(lab, 0)], 0.0)
-        # spazio libero (fluido) fuori dalle cellule: niente membrane lì
-        dim = C.closest(dim, np.where(cav, dc, 1e3).astype(np.float32))
-        kim = np.where(np.abs(dc) <= np.abs(dsh), np.where(t_ == 1, 0.75 * a_, 0.9 * np.maximum(a_, 0.3)), kim)
-        # vacuoli di schiusa (Schmidt 1998): due grandi spazi chiari tra embrione e guscio
+        sel = np.abs(dc) < np.abs(dim)
+        dim = np.where(sel, dc, dim)
+        kim = np.where(sel, np.where(t_ == 1, 0.8 * a_, 0.45 * a_), kim)
+        # vacuoli di schiusa (Schmidt 1998)
         if vacuoles > 0:
-            for cz, rz in ((49.0, 16.0), (-50.0, 15.0)):
-                dv = C.ellipsoid(B.x, B.y, z, (0, 0, cz), (30.0 * vacuoles + 1, 28.0 * vacuoles + 1, rz * vacuoles + 1))
+            for cz, rz in ((50.0, 9.0), (-50.0, 12.0)):
+                dv = C.ellipsoid(B.x, B.y, z, (0, 0, cz), (26.0 * vacuoles + 1, 24.0 * vacuoles + 1, rz * vacuoles + 1))
                 sel = (np.abs(dv) < np.abs(dim)) & cav
                 dim = np.where(sel, dv, dim)
-                kim = np.where(sel, 0.5 * vacuoles, kim)
+                kim = np.where(sel, 0.35 * vacuoles, kim)
         B.ch[C.DIM] = dim.astype(np.float32)
         B.ch[C.KIM] = kim.astype(np.float32)
-        scat = np.where(inside_cell & (t_ == 0), 0.85 * a_, 0.0) + np.where(inside_cell & (t_ == 1), 0.22 * a_, 0.0)
+        scat = np.where(inside_cell & (t_ == 0), 1.0 * a_, 0.0) + np.where(inside_cell & (t_ == 1), 0.25 * a_, 0.0)
         B.ch[C.SCAT] = scat.astype(np.float32)
-        B.ch[C.FILL] = (np.where(inside_cell, 0.35 + 0.4 * (t_ == 1), 0.08) * cav).astype(np.float32)
-        B.ch[C.AMB] += (np.where(inside_cell & (t_ == 0), 0.06 * a_, 0.0)).astype(np.float32)
+        B.ch[C.FILL] = (np.where(inside_cell, 0.3 + 0.35 * (t_ == 1) * a_ + 0.25 * (t_ == 0) * a_, 0.06) * cav).astype(np.float32)
+        B.ch[C.AMB] += np.where(inside_cell & (t_ == 0), 0.05 * a_, 0.0).astype(np.float32)
         return B.grid()
 
-    def cap(self, h=H_EGG):
-        """La calotta dell'opercolo come oggetto a sé (per aprirla)."""
-        lo = np.array([-EGG_R[0] * 0.6, -EGG_R[1] * 0.6, Z_OP - 3.0])
-        hi = np.array([EGG_R[0] * 0.6, EGG_R[1] * 0.6, EGG_R[2] + 1.5])
+    @staticmethod
+    def cap(h=H_EGG):
+        """La calotta dell'opercolo: guscio sottile, oggetto a sé."""
+        ro = open_radius()
+        lo = np.array([-ro[0] - 3, -ro[1] - 3, Z_OP - 2.5])
+        hi = np.array([ro[0] + 3, ro[1] + 3, EGG_R[2] + 1.5])
         B = C.Builder(lo, hi, h)
-        d = egg_sdf(B)
+        d0 = egg_sdf(B)
         z = B.z
-        d = np.maximum(d, (Z_OP - z) + 0 * d)
-        B.ch[C.SDF] = d
-        dsh = -(d + SHELL)
-        B.ch[C.DIM] = dsh.astype(np.float32)
-        B.ch[C.KIM] = 1.0
-        B.ch[C.AMB] = C.blur(((d < 0.2) & (d > -SHELL - 0.2)).astype(np.float32), 0.5)
-        B.ch[C.TINT] = 1.0
+        sh = np.maximum(d0, -d0 - SHELL)
+        d = np.maximum(sh, (Z_OP - z) + 0 * d0)
+        B.ch[C.SDF] = d.astype(np.float32)
+        B.ch[C.AMB] = C.blur(((d0 < 0.2) & (d0 > -SHELL - 0.2)).astype(np.float32), 0.5)
         return B.grid()
+
+
+def cap_pose(open_ang, Rw, Tw, S):
+    """Posa della calotta aperta di open_ang radianti attorno alla cerniera (asse y locale)."""
+    Rl = rotation((0, 1, 0), -open_ang)
+    R = Rw @ Rl
+    T = Rw @ (S * (HINGE - Rl @ HINGE)) + Tw
+    return R, T
 
 
 EGG_MAT = dict(kmem=1.0, cmem=(1.0, 0.84, 0.52), f0=0.05, pang=1.5, wb=0.42, wbi=0.45,
-               kim=0.30, cim=(1.0, 0.92, 0.74), ksc=0.50, csc=(1.0, 0.88, 0.64), gs=2.1, gr=0.48,
+               kim=0.30, cim=(1.0, 0.92, 0.74), ksc=0.55, csc=(1.0, 0.88, 0.64), gs=2.1, gr=0.48,
                kfill=0.05, cfill=(0.95, 0.88, 0.72), ln=40, aamb=(0.5, 1.5, 3.8), a0=0.7,
-               a0rgb=(0.8, 1.0, 1.3), kspec=2.2, pspec=90, kspec2=0.25, pspec2=10, stepin=0.6,
-               ktint=0.0)
+               a0rgb=(0.8, 1.0, 1.3), kspec=2.2, pspec=90, kspec2=0.12, pspec2=10, stepin=0.6)
+CAP_MAT = dict(EGG_MAT, a0=0.0)
