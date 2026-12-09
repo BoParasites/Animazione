@@ -355,7 +355,6 @@ class Scene:
                         water=water, focus=focus, stage='miracidio')
         rng = np.random.default_rng(12)
         plates = []
-        n = len(mir.plates)
         for i, p in enumerate(mir.plates):
             # prima le placche anteriori (l'apice è attaccato al tessuto della lumaca)
             td = TL['shed0'] + 0.15 + (TL['shed1'] - TL['shed0'] - 1.6) * (p['tier'] / 4.0) + rng.uniform(0, 0.45)
