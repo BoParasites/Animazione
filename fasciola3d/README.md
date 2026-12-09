@@ -1,7 +1,7 @@
 # Il ciclo vitale di *Fasciola hepatica* in 3D: bozza
 
-Bozza di un'animazione ad anello di 144 s: sfondo nero, un solo organismo al centro che "nuota" sul posto, la
-camera che gli gira attorno (4 giri), e ogni stadio che si trasforma nel successivo o ne esce come in natura.
+Bozza di un'animazione ad anello di 72 s: sfondo nero, un solo organismo al centro che "nuota" sul posto, la
+camera che gli gira attorno (2 giri), e ogni stadio che si trasforma nel successivo o ne esce come in natura.
 L'ultimo fotogramma precede il primo, quindi il video si può ripetere senza stacco. Serve per fissare regia,
 tempi e scale prima di rifarlo in Blender.
 
@@ -12,26 +12,28 @@ Video: `fasciola_ciclo_3d_bozza.mp4` nella radice del repository. Nessuna scritt
 
 | s | Stadio | Cosa succede | Tempo |
 |---|---|---|---|
-| 0–10 | uovo | l'embrione si segmenta e diventa un miracidio | time-lapse (~2 settimane) |
-| 10–16 | schiusa | si gonfiano i vacuoli, l'opercolo salta, il miracidio esce e lascia l'uovo | accelerato |
-| 16–29 | miracidio | nuota ruotando sul proprio asse; la camera lo segue | rotazione stimata |
-| 29–36 | nella lumaca | perde le placche ciliate, fila per fila, e diventa una sporocisti | accelerato |
-| 36–49 | sporocisti | cresce, dentro si formano le redie; una redia esce dalla parete | time-lapse |
-| 49–62 | redia | cresce; dentro si sviluppa una cercaria, che esce dal poro di nascita | time-lapse |
-| 62–76 | cercaria | nuota con la coda | battito della coda rallentato |
-| 76–92 | metacercaria | la coda si stacca e si allontana, il corpo si contrae, si forma la cisti | tempo compresso |
-| 92–100 | excistamento | la giovane esce dal tappo ventrale e lascia la cisti vuota | tempo compresso |
-| 100–108 | giovane | avanza come una sanguisuga | tempo compresso |
-| 108–121 | crescita | giovane (~0,3 mm) → ~1 mm → ~5 mm → adulto (~27 mm); lo zoom si allarga | time-lapse |
-| 121–134 | adulto | uova dal poro genitale | deposizione accelerata |
-| 134–144 | anello | la camera segue un uovo fino alla scala del primo fotogramma | — |
+| 0–5 | uovo | l'embrione si segmenta e diventa un miracidio | time-lapse (~2 settimane) |
+| 5–8 | schiusa | si gonfiano i vacuoli, l'opercolo salta, il miracidio esce e lascia l'uovo | accelerato |
+| 8–14,5 | miracidio | nuota ruotando sul proprio asse; la camera lo segue | rotazione stimata |
+| 14,5–18 | nella lumaca | perde le placche ciliate, fila per fila, e diventa una sporocisti | accelerato |
+| 18–24,5 | sporocisti | cresce, dentro si formano le redie; una redia esce dalla parete | time-lapse |
+| 24,5–31 | redia | cresce; dentro si sviluppa una cercaria, che esce dal poro di nascita | time-lapse |
+| 31–37,5 | cercaria | nuota con la coda | battito della coda rallentato |
+| 37,5–46 | metacercaria | la coda si stacca e si allontana, il corpo si contrae, si forma la cisti | tempo compresso |
+| 46–49 | excistamento | la giovane esce dal tappo ventrale e lascia la cisti vuota | tempo compresso |
+| 49–52,5 | giovane | avanza come una sanguisuga | tempo compresso |
+| 52,5–61 | crescita | giovane (~0,3 mm) → ~1 mm → ~5 mm → adulto (~27 mm); lo zoom si allarga | time-lapse |
+| 61–67 | adulto | uova dal poro genitale | deposizione accelerata |
+| 67–72 | anello | la camera segue un uovo fino alla scala del primo fotogramma | — |
+
+La prima versione durava 144 s; questa ha gli stessi eventi a velocità doppia.
 
 I tempi esatti sono in `TL` (in `scena.py`); la fine della schiusa è calcolata dal moto del miracidio.
 
 ## Regia (da riportare in Blender)
 
-- **Camera.** Guarda sempre l'origine da 330 unità, campo verticale 24°. Azimut `0,55 + 2π·4·t/144` rad (4 giri,
-  quindi l'anello torna uguale), elevazione `0,30 + 0,08·sin(2πt/72 + 0,4)` rad. Su fondo nero girare la camera
+- **Camera.** Guarda sempre l'origine da 330 unità, campo verticale 24°. Azimut `0,55 + 2π·2·t/72` rad (2 giri,
+  quindi l'anello torna uguale), elevazione `0,30 + 0,08·sin(2πt/36 + 0,4)` rad. Su fondo nero girare la camera
   equivale a girare l'organismo: dove serve, l'organismo ruota piano nello stesso verso (l'adulto a metà velocità).
 - **Scala.** `k(t)` = µm per unità del mondo, interpolato in scala logaritmica fra le chiavi `K_KEYS`: da 1 (uovo)
   a 190 (adulto) e di nuovo 1 nell'ultimo zoom. Così l'organismo resta di grandezza simile sullo schermo anche se
@@ -74,8 +76,8 @@ precisa:
 ## Rigenerare
 
 ```
-python3 -m fasciola3d.montaggio expo            # esposizione, ~10 min
-python3 -m fasciola3d.montaggio render 0 3456   # fotogrammi (anche a blocchi: render A B)
+python3 -m fasciola3d.montaggio expo            # esposizione, ~5 min
+python3 -m fasciola3d.montaggio render 0 1728   # fotogrammi (anche a blocchi: render A B)
 python3 -m fasciola3d.montaggio join            # unisce gli spezzoni e codifica il video
 ```
 

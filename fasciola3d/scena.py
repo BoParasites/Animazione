@@ -20,10 +20,10 @@ from . import uovo as U
 from .vr import Camera, Obj, crossfade, rotation
 
 FPS = 30
-T_TOTAL = 144.0
+T_TOTAL = 72.0
 D_CAM = 330.0
 FOV = 24.0
-TURNS = 4
+TURNS = 2
 
 R0 = rotation((0, 1, 0), math.pi / 2)          # asse locale z (testa) -> x del mondo
 R_EGG = rotation((0, 0, 1), 0.10) @ R0
@@ -39,29 +39,30 @@ EGG_KEYS = [(0.0, 1, 0), (0.075, 1, 0), (0.15, 1, 0), (0.225, 1, 0), (0.30, 1, 0
             (0.525, 1, 0), (0.60, 1, 0), (0.70, 1, 0), (0.80, 1, 0), (0.90, 1, 0.35), (1.0, 0, 1.0)]
 
 # tempi (s)
+# (la bozza da 144 s è stata dimezzata: tutti i tempi e le durate relative x 0,5)
 TL = dict(
-    egg_hold=1.2, egg_dev=10.4,            # sviluppo dell'embrione
-    mir_in0=9.8, mir_in1=12.0,             # il miracidio compare, l'embrione sparisce
-    cap0=12.3, cap1=12.75,                 # l'opercolo salta
-    exit0=12.6, exit1=16.4,                # il miracidio esce
-    swim1=27.6,                            # fine del nuoto libero
-    shed0=29.3, shed1=33.2,                # perde le placche
-    spor0=32.6, spor1=35.8,                # diventa sporocisti
-    sg1=39.6, sg2=43.6,                    # sporocisti: giovane -> media -> matura
-    rx0=43.8, rx1=48.6,                    # una redia esce dalla parete
-    rc1=51.2,                              # la redia arriva al centro
-    rg1=56.6,                              # la redia è matura
-    cx0=56.8, cx1=61.4,                    # una cercaria esce dal poro di nascita
-    cc1=63.8,                              # la cercaria arriva al centro
-    sw1=74.6,                              # nuoto
-    td0=75.3, td1=79.5,                    # la coda si stacca e si allontana
-    ct0=75.8, ct1=80.2,                    # il corpo si contrae
-    cy0=77.6, cy1=83.0,                    # la cisti si forma
-    ex0=91.6, ex1=97.6,                    # la giovane esce dal tappo
-    jc1=100.4,                             # la giovane arriva al centro
-    gr0=105.4, gr1=109.8, gr2=115.4, gr3=121.4,   # crescita: giovane -> J1 -> J2 -> adulto
-    eg0=126.2, eg1=133.6,                  # uova dal poro genitale
-    lp0=134.0,                             # zoom su un uovo e ritorno all'inizio
+    egg_hold=0.6, egg_dev=5.2,             # sviluppo dell'embrione
+    mir_in0=4.9, mir_in1=6.0,              # il miracidio compare, l'embrione sparisce
+    cap0=6.15, cap1=6.375,                 # l'opercolo salta
+    exit0=6.3, exit1=8.2,                  # il miracidio esce (exit1 ricalcolato dal moto)
+    swim1=13.8,                            # fine del nuoto libero
+    shed0=14.65, shed1=16.6,               # perde le placche
+    spor0=16.3, spor1=17.9,                # diventa sporocisti
+    sg1=19.8, sg2=21.8,                    # sporocisti: giovane -> media -> matura
+    rx0=21.9, rx1=24.3,                    # una redia esce dalla parete
+    rc1=25.6,                              # la redia arriva al centro
+    rg1=28.3,                              # la redia è matura
+    cx0=28.4, cx1=30.7,                    # una cercaria esce dal poro di nascita
+    cc1=31.9,                              # la cercaria arriva al centro
+    sw1=37.3,                              # nuoto
+    td0=37.65, td1=39.75,                  # la coda si stacca e si allontana
+    ct0=37.9, ct1=40.1,                    # il corpo si contrae
+    cy0=38.8, cy1=41.5,                    # la cisti si forma
+    ex0=45.8, ex1=48.8,                    # la giovane esce dal tappo
+    jc1=50.2,                              # la giovane arriva al centro
+    gr0=52.7, gr1=54.9, gr2=57.7, gr3=60.7,       # crescita: giovane -> J1 -> J2 -> adulto
+    eg0=63.1, eg1=66.8,                    # uova dal poro genitale
+    lp0=67.0,                              # zoom su un uovo e ritorno all'inizio
 )
 
 # µm per unità del mondo (lo zoom), chiavi interpolate in scala logaritmica
@@ -194,8 +195,8 @@ class Scene:
             else:
                 # parte piano (la parte larga passa l'opercolo), poi scivola fuori e nuota
                 x = t - TL['exit0']
-                ve = 72.0 * sstep(x / 1.6) * (1 - 0.3 * math.exp(-((x - 0.9) / 0.4) ** 2))
-                v[i] = lerp(ve, 34.0, ramp(t, TL['exit0'] + 3.2, TL['exit0'] + 5.2)) * (1 - ramp(t, TL['swim1'] - 1.5, TL['swim1'] + 0.6))
+                ve = 144.0 * sstep(x / 0.8) * (1 - 0.3 * math.exp(-((x - 0.45) / 0.2) ** 2))
+                v[i] = lerp(ve, 68.0, ramp(t, TL['exit0'] + 1.6, TL['exit0'] + 2.6)) * (1 - ramp(t, TL['swim1'] - 0.75, TL['swim1'] + 0.3))
         self.mt = ts
         self.mv = v
         self.ms = 60.0 + integrate(ts, v)      # ascissa della testa (uovo: s = z)
@@ -217,7 +218,7 @@ class Scene:
 
     @staticmethod
     def _mir_dir(t):
-        return rlerp(R_EGG, R0, ramp(t, TL['exit1'], TL['exit1'] + 3.0))
+        return rlerp(R_EGG, R0, ramp(t, TL['exit1'], TL['exit1'] + 1.5))
 
     def _mi(self, t):
         return int(np.clip(round(t / 0.005), 0, len(self.mt) - 1))
@@ -225,7 +226,7 @@ class Scene:
     def mir_spin(self, t):
         """Rotazione attorno all'asse lungo (rad): ~1,5 giri/s in acqua (stima)."""
         ts = self.mt
-        w = 2 * math.pi * 1.5 * np.array([ramp(x, TL['exit1'], TL['exit1'] + 1.5) * (1 - ramp(x, TL['swim1'] - 1.0, TL['shed0']))
+        w = 2 * math.pi * 1.5 * np.array([ramp(x, TL['exit1'], TL['exit1'] + 0.75) * (1 - ramp(x, TL['swim1'] - 0.5, TL['shed0']))
                                          for x in ts[::20]])
         if not hasattr(self, '_spin'):
             self._spin = (ts[::20], integrate(ts[::20], w))
@@ -282,7 +283,7 @@ class Scene:
     def frame(self, t):
         if t < TL['exit1']:
             return self._seg_egg(t)
-        if t < TL['shed0'] - 0.1:
+        if t < TL['shed0'] - 0.05:
             return self._seg_mir(t)
         if t < TL['spor1']:
             return self._seg_shed(t)
@@ -322,7 +323,7 @@ class Scene:
 
     def _focus(self, t):
         """Punto dell'acqua al centro dell'inquadratura: l'uovo, poi il miracidio."""
-        w = ramp(t, TL['exit0'] + 0.6, TL['exit1'] + 1.4)
+        w = ramp(t, TL['exit0'] + 0.3, TL['exit1'] + 0.7)
         if w <= 0:
             return np.zeros(3)
         return w * self.mpos[self._mi(t)] if t >= TL['exit1'] else w * (R_EGG @ np.array([0, 0, float(self.ms[self._mi(t)]) - M.L / 2]))
@@ -332,11 +333,11 @@ class Scene:
         focus = self._focus(t)
         mp = self.mpos[self._mi(t)]
         Rm = self._mir_dir(t) @ rotation((0, 0, 1), self.mir_spin(t))
-        bw = ramp(t, TL['exit1'], TL['exit1'] + 1.0) * (1 - ramp(t, TL['swim1'] - 1.0, TL['swim1']))
+        bw = ramp(t, TL['exit1'], TL['exit1'] + 0.5) * (1 - ramp(t, TL['swim1'] - 0.5, TL['swim1']))
         sp = M.straight(bend=2.5 * bw * math.sin(2 * math.pi * 0.7 * t), ph=0.3)
         objs = self.A.mir().objects(sp, Rm, mp - focus, 1.0, cilw=self.cil_phase(t))
         # l'uovo vuoto resta indietro
-        fe = 1 - ramp(t, TL['exit1'] + 2.0, TL['exit1'] + 5.0)
+        fe = 1 - ramp(t, TL['exit1'] + 1.0, TL['exit1'] + 2.5)
         if fe > 0.01:
             objs += self.egg_objs(t, R_EGG, -focus, 1.0, fe, 1.95)
         return dict(objs=objs, cam=self.camera(t), k=1.0, water=1.0, focus=focus, stage='miracidio')
@@ -349,7 +350,7 @@ class Scene:
         mir = self.A.mir()
         sp = M.straight()
         T = mp - focus
-        water = 1 - ramp(t, TL['swim1'] - 1.0, TL['shed0'])
+        water = 1 - ramp(t, TL['swim1'] - 0.5, TL['shed0'])
         if t < TL['shed0']:
             return dict(objs=mir.objects(sp, Rm, T, 1.0, cilw=self.cil_phase(t)), cam=self.camera(t), k=1.0,
                         water=water, focus=focus, stage='miracidio')
@@ -357,7 +358,7 @@ class Scene:
         plates = []
         for i, p in enumerate(mir.plates):
             # prima le placche anteriori (l'apice è attaccato al tessuto della lumaca)
-            td = TL['shed0'] + 0.15 + (TL['shed1'] - TL['shed0'] - 1.6) * (p['tier'] / 4.0) + rng.uniform(0, 0.45)
+            td = TL['shed0'] + 0.075 + (TL['shed1'] - TL['shed0'] - 0.8) * (p['tier'] / 4.0) + rng.uniform(0, 0.225)
             tau = max(0.0, t - td)
             if tau <= 0:
                 plates.append(1.0)
@@ -491,7 +492,7 @@ def _seg_methods():
 
     def _spor_R(self, t):
         sp = self._spor_setup()
-        return sp['R_S'] @ rotation((0, 0, 1), sp['roll'] * ramp(t, TL['spor1'], TL['rx0'] - 0.5))
+        return sp['R_S'] @ rotation((0, 0, 1), sp['roll'] * ramp(t, TL['spor1'], TL['rx0'] - 0.25))
 
     def _spor_um(self, t):
         if t < TL['sg1']:
@@ -531,32 +532,32 @@ def _seg_methods():
         focus = np.zeros(3)
         fade_s = 1.0
         R_red = None
-        if t > TL['sg1'] + 0.6:
+        if t > TL['sg1'] + 0.3:
             rd = self.A.redia()
             if t < TL['rx1']:
                 spn, s_head = self._redia_exit_spine(t)
-                fr = ramp(t, TL['sg1'] + 0.6, TL['sg2'])
+                fr = ramp(t, TL['sg1'] + 0.3, TL['sg2'])
                 objs.append(Obj(rd.young, dict(RD.REDIA_MAT, fade=fr), spine=spn, R=Rs, T=np.zeros(3), S=um_r / k))
                 c_r = Rs @ (um_r * spn[45, 0:3].astype(float))
-                wf = ramp(t, TL['rx0'] + 1.5, TL['rc1'])
+                wf = ramp(t, TL['rx0'] + 0.75, TL['rc1'])
                 focus = wf * c_r
                 R_red = Rs
             else:
                 R1, O = self._red_R1()
                 c1 = um_r * O
                 tt = t - TL['rx1']
-                drift = um_r * 18.0 * (tt - 0.5 * tt * tt / (TL['rc1'] - TL['rx1']))
+                drift = um_r * 36.0 * (tt - 0.5 * tt * tt / (TL['rc1'] - TL['rx1']))
                 c_r = c1 + R1[:, 2] * drift
                 R_red = self._red_R(t)
                 crawl = 0.6 * ramp(t, TL['rx1'], TL['rc1'])
                 spn = RD.spine(t, crawl=crawl, n=91)
-                wf = ramp(t, TL['rx0'] + 1.5, TL['rc1'])
+                wf = ramp(t, TL['rx0'] + 0.75, TL['rc1'])
                 focus = lerp(np.zeros(3), c_r, wf)
                 objs.append(Obj(rd.young, RD.REDIA_MAT, spine=spn, R=R_red, T=(c_r - focus) / k, S=um_r / k))
-                fade_s = 1 - ramp(t, TL['rx1'] + 0.3, TL['rc1'])
+                fade_s = 1 - ramp(t, TL['rx1'] + 0.15, TL['rc1'])
         # carve: il foro nella parete mentre passa la redia
         carve = None
-        if TL['rx0'] <= t <= TL['rx1'] + 0.5:
+        if TL['rx0'] <= t <= TL['rx1'] + 0.25:
             s_head = self._redia_exit_spine(min(t, TL['rx1']))[1]
             sw = sp['s_wall']
             op = ramp(s_head - sw, -10, 4) * (1 - ramp(s_head - sp['L'] - sw, 4, 16))
@@ -598,7 +599,7 @@ def _seg_methods():
 
     def _red_R(self, t):
         R1, _ = self._red_R1()
-        return rlerp(R1, self._red_R0(), ramp(t, TL['rx1'], TL['rx1'] + 6.0))
+        return rlerp(R1, self._red_R0(), ramp(t, TL['rx1'], TL['cx0'] - 0.4))
 
     def _red_um(self, t):
         w = ramp(t, TL['rc1'], TL['rg1'])
@@ -646,36 +647,36 @@ def _seg_methods():
         fade_r = 1.0
         cs = None
         # durante l'uscita della cercaria la redia sta dritta (il poro non si sposta)
-        crawl = 0.6 * (1 - ramp(t, TL['cx0'] - 1.2, TL['cx0']))
+        crawl = 0.6 * (1 - ramp(t, TL['cx0'] - 0.6, TL['cx0']))
         spr = RD.spine(t, crawl=crawl, n=91)
-        if t > TL['rg1'] - 4.0:
+        if t > TL['rg1'] - 2.0:
             cs = self._cerc_setup()
             body, tail = self.A.fluke('cerc'), self.A.tail()
             # la cercaria si sviluppa dentro la redia: cresce con lei fino a quando la redia è matura
             g = um / UM_RED[1]
             sc = UM_CER * g / k
-            fc = ramp(t, TL['rg1'] - 4.0, TL['rg1'] - 0.5)
+            fc = ramp(t, TL['rg1'] - 2.0, TL['rg1'] - 0.25)
             if t < TL['cx1']:
                 spn, s_head = self._cerc_exit_spine(t)
                 Rc, Tc = Rr, np.zeros(3)
                 c_c = Rr @ (UM_CER * g * spn[np.argmin(np.abs(spn[:, 12] + 110)), 0:3].astype(float))
-                focus = ramp(t, TL['cx0'] + 1.5, TL['cc1']) * c_c
+                focus = ramp(t, TL['cx0'] + 0.75, TL['cc1']) * c_c
                 objs.append(Obj(body, dict(PL.FLUKE_MAT, fade=fc), spine=spn, R=Rc, T=(Tc - focus) / k, S=sc))
                 objs.append(Obj(tail, dict(CE.TAIL_MAT, fade=fc), spine=spn, R=Rc, T=(Tc - focus) / k, S=sc))
             else:
                 R1, c1 = self._cer_R1()
                 Rc = self._cer_R(t)
-                amp = ramp(t, TL['cx1'] - 0.3, TL['cc1'])
+                amp = ramp(t, TL['cx1'] - 0.15, TL['cc1'])
                 spn = CE.swim_spine(t - TL['cx1'], amp=amp)
                 # punto di inquadratura: fra corpo e coda
                 fz = np.array([0.0, 0.0, -110.0])
                 c_f = c1 + Rc @ (UM_CER * fz)
-                focus = lerp(np.zeros(3), c_f, ramp(t, TL['cx0'] + 1.5, TL['cc1']))
+                focus = lerp(np.zeros(3), c_f, ramp(t, TL['cx0'] + 0.75, TL['cc1']))
                 objs.append(Obj(body, PL.FLUKE_MAT, spine=spn, R=Rc, T=(c1 - focus) / k, S=sc))
                 objs.append(Obj(tail, CE.TAIL_MAT, spine=spn, R=Rc, T=(c1 - focus) / k, S=sc))
-                fade_r = 1 - ramp(t, TL['cx1'] + 0.2, TL['cc1'])
+                fade_r = 1 - ramp(t, TL['cx1'] + 0.1, TL['cc1'])
         carve = None
-        if cs is not None and TL['cx0'] <= t <= TL['cx1'] + 0.5:
+        if cs is not None and TL['cx0'] <= t <= TL['cx1'] + 0.25:
             s_head = self._cerc_exit_spine(min(t, TL['cx1']))[1]
             op = ramp(s_head - cs['s_pore'], -20, 6) * (1 - ramp(s_head - cs['L'] - cs['s_pore'], 4, 30))
             if op > 0.01:
@@ -707,14 +708,14 @@ def _seg_methods():
         """Di traverso alla camera quando perde la coda."""
         if not hasattr(self, '_cr0'):
             R1, _ = self._cer_R1()
-            Rb = rotation((0, 1, 0), side_yaw(77.0, axis_yaw(R1), 0.25)) @ R0
+            Rb = rotation((0, 1, 0), side_yaw(TL['td0'] + 0.85, axis_yaw(R1), 0.25)) @ R0
             self._cr0 = Rb @ rotation((0, 0, 1), closest_roll(Rb, R1))
         return self._cr0
 
     def _cer_R(self, t):
         R1, _ = self._cer_R1()
-        wob = 0.25 * math.sin(2 * math.pi * t / 23.0) * ramp(t, TL['cx1'], TL['cc1']) * (1 - ramp(t, TL['sw1'] - 2.0, TL['ct1']))
-        return rlerp(R1, self._cer_R0(), ramp(t, TL['cx1'], TL['cx1'] + 6.0)) @ rotation((0, 0, 1), wob)
+        wob = 0.25 * math.sin(2 * math.pi * t / 23.0) * ramp(t, TL['cx1'], TL['cc1']) * (1 - ramp(t, TL['sw1'] - 1.0, TL['ct1']))
+        return rlerp(R1, self._cer_R0(), ramp(t, TL['cx1'], TL['cx1'] + 3.0)) @ rotation((0, 0, 1), wob)
 
     def _seg_cerc(self, t):
         k = self.k_of(t)
@@ -723,7 +724,7 @@ def _seg_methods():
         R = self._cer_R(t)
         # inquadratura: da fra corpo e coda (nuoto) al centro del corpo (cisti)
         fz = lerp(-110.0, 0.0, ramp(t, TL['td0'], TL['ct1']))
-        amp = ramp(t, TL['cx1'] - 0.3, TL['cc1']) * (1 - ramp(t, TL['sw1'] - 0.8, TL['td0']))
+        amp = ramp(t, TL['cx1'] - 0.15, TL['cc1']) * (1 - ramp(t, TL['sw1'] - 0.4, TL['td0']))
         objs = []
         if t < TL['td0']:
             spn = CE.swim_spine(t - TL['cx1'], amp=amp)
@@ -744,12 +745,12 @@ def _seg_methods():
             objs += crossfade(body, self.A.fluke('juv'), wc, mat, spine=spb, R=R, T=T, S=sc)
         # la coda staccata si allontana dimenandosi e sparisce
         tau = t - TL['td0']
-        ft = 1 - ramp(t, TL['td0'] + 1.5, TL['td1'])
+        ft = 1 - ramp(t, TL['td0'] + 0.75, TL['td1'])
         if ft > 0.005:
-            spt = CE.swim_spine(t - TL['cx1'], amp=0.8 * math.exp(-tau / 1.2) * min(1.0, tau / 0.3), freq=4.0)
+            spt = CE.swim_spine(t - TL['cx1'], amp=0.8 * math.exp(-tau / 0.8) * min(1.0, tau / 0.2), freq=4.0)
             ax = np.array([0.3, 1.0, 0.2])
-            Rt, Tt = pivot_move(R, T, sc, (0, 0, CE.Z0 - CE.TAIL_L / 2), rotation(ax, 0.35 * tau),
-                                (0, -14.0 * tau, -60.0 * tau - 25.0 * tau * tau))
+            Rt, Tt = pivot_move(R, T, sc, (0, 0, CE.Z0 - CE.TAIL_L / 2), rotation(ax, 0.7 * tau),
+                                (0, -28.0 * tau, -120.0 * tau - 100.0 * tau * tau))
             objs.append(Obj(tail, dict(CE.TAIL_MAT, fade=ft), spine=spt, R=Rt, T=Tt, S=sc))
         # cisti
         fcy = ramp(t, TL['cy0'], TL['cy1'])
@@ -757,7 +758,7 @@ def _seg_methods():
             Rcy = R @ rotation((1, 0, 0), -math.pi / 2)
             g = 0.88 + 0.12 * fcy
             objs.append(Obj(self.A.cyst(), dict(CE.CYST_MAT, fade=fcy), R=Rcy, T=T, S=sc * g))
-        stage = 'metacercaria' if t > TL['cy1'] - 1.0 else 'cercaria'
+        stage = 'metacercaria' if t > TL['cy1'] - 0.5 else 'cercaria'
         return dict(objs=objs, cam=self.camera(t), k=k, water=1.0, focus=np.zeros(3), stage=stage)
 
     # ------------------------------------------------------------- excistamento
@@ -765,7 +766,7 @@ def _seg_methods():
 
     def _juv_exit_spine(self, t):
         z_plug = 48.0
-        u = ramp(t, TL['ex0'] + 0.9, TL['ex1'])
+        u = ramp(t, TL['ex0'] + 0.45, TL['ex1'])
         u = 0.4 * u + 0.6 * u ** 2
         s0 = 0.55 * 75.0 + 600.0
         s1 = z_plug + 600.0 + 75.0 + 75.0 + 25.0
@@ -789,30 +790,30 @@ def _seg_methods():
         juv = self.A.fluke('juv')
         objs = []
         Rcy = R @ rotation((1, 0, 0), -math.pi / 2)
-        op = ramp(t, TL['ex0'], TL['ex0'] + 1.3)
+        op = ramp(t, TL['ex0'], TL['ex0'] + 0.65)
         carve = (0.0, -49.0, 0.0, 15.0 * op) if op > 0.01 else None
         if t < TL['ex1']:
             spn, zh = self._juv_exit_spine(t)
             # la giovane si vede meglio a metà uscita: l'inquadratura la segue un poco
             c_j = R @ (UM_CER * spn[np.argmin(np.abs(spn[:, 12])), 0:3].astype(float))
-            focus = 0.45 * ramp(t, TL['ex0'] + 2.0, TL['ex1']) * c_j
+            focus = 0.45 * ramp(t, TL['ex0'] + 1.0, TL['ex1']) * c_j
             Tj = (np.zeros(3) - focus) / k
             objs.append(Obj(juv, PL.FLUKE_MAT, spine=spn, R=R, T=Tj, S=sc))
             fade_c = 1.0
         else:
             R1, c1 = self._juv_R1()
             tt = t - TL['ex1']
-            c_j = c1 + R1[:, 2] * UM_CER * 22.0 * (tt - 0.5 * tt * tt / (TL['jc1'] - TL['ex1']))
+            c_j = c1 + R1[:, 2] * UM_CER * 44.0 * (tt - 0.5 * tt * tt / (TL['jc1'] - TL['ex1']))
             Rj = self._juv_R(t)
             focus = lerp(0.45 * c1, c_j, ramp(t, TL['ex1'], TL['jc1']))
             amp = ramp(t, TL['ex1'], TL['jc1'])
             objs.append(Obj(juv, PL.FLUKE_MAT, spine=fluke_spine(t - TL['jc1'], amp=amp), R=Rj, T=(c_j - focus) / k, S=sc))
-            fade_c = 1 - ramp(t, TL['ex1'] + 0.3, TL['jc1'])
+            fade_c = 1 - ramp(t, TL['ex1'] + 0.15, TL['jc1'])
         if fade_c > 0.005:
             objs.append(Obj(self.A.cyst(), dict(CE.CYST_MAT, fade=fade_c), R=Rcy, T=(np.zeros(3) - focus) / k, S=sc,
                             carve=carve))
         return dict(objs=objs, cam=self.camera(t), k=k, water=0.0, focus=focus,
-                    stage='giovane' if t > TL['ex0'] + 2.5 else 'metacercaria')
+                    stage='giovane' if t > TL['ex0'] + 1.25 else 'metacercaria')
 
     # ------------------------------------------------------------- giovane, crescita, adulto, uova
     def _juv_R1(self):
@@ -827,13 +828,13 @@ def _seg_methods():
         """La giovane al centro: di tre quarti."""
         if not hasattr(self, '_jr0'):
             R1, _ = self._juv_R1()
-            Rb = rotation((0, 1, 0), side_yaw(103.0, axis_yaw(R1), 0.35)) @ R0
+            Rb = rotation((0, 1, 0), side_yaw(TL['jc1'] + 1.3, axis_yaw(R1), 0.35)) @ R0
             self._jr0 = Rb @ rotation((0, 0, 1), closest_roll(Rb, R1))
         return self._jr0
 
     def _juv_R(self, t):
         R1, _ = self._juv_R1()
-        return rlerp(R1, self._juv_R0(), ramp(t, TL['ex1'], TL['ex1'] + 5.0))
+        return rlerp(R1, self._juv_R0(), ramp(t, TL['ex1'], TL['ex1'] + 2.5))
 
     def _lay_R(self):
         """L'adulto mentre depone: di traverso alla camera, col ventre (poro genitale) verso di essa."""
@@ -861,7 +862,7 @@ def _seg_methods():
         # l'adulto gira piano nello stesso verso della camera (la vista cambia a metà velocità)
         tm = 0.5 * (TL['eg0'] + TL['eg1'])
         R_lay = rotation((0, 1, 0), 0.5 * 2 * math.pi * TURNS / T_TOTAL * (t - tm)) @ self._lay_R()
-        R = rlerp(self._juv_R(t), R_lay, ramp(t, TL['gr0'] - 1.0, TL['gr3'])) @ rotation((0, 0, 1), wob)
+        R = rlerp(self._juv_R(t), R_lay, ramp(t, TL['gr0'] - 0.5, TL['gr3'])) @ rotation((0, 0, 1), wob)
         amp = 1.0 - 0.5 * ramp(t, TL['gr2'], TL['gr3'])
         sp = fluke_spine(t - TL['jc1'], amp=amp, bend=1.0 + 0.6 * ramp(t, TL['gr2'], TL['gr3']))
         return R, sp
@@ -953,7 +954,7 @@ def _seg_methods():
             Rc, Tc = U.cap_pose(0.0, Re, pos / k, 1.0 / k)
             objs.append(Obj(self.A.cap(), U.CAP_MAT, R=Rc, T=Tc, S=1.0 / k))
             sprites.append((pos / k, 70.0 / k, 1.0))
-        stage = 'giovane' if t < TL['gr1'] else ('adulto' if t > TL['gr3'] - 2.0 else 'crescita')
+        stage = 'giovane' if t < TL['gr1'] else ('adulto' if t > TL['gr3'] - 1.0 else 'crescita')
         return dict(objs=objs, cam=self.camera(t), k=k, water=0.0, focus=np.zeros(3), stage=stage, sprites=sprites)
 
     # ------------------------------------------------------------- zoom su un uovo e ritorno all'inizio
@@ -972,7 +973,7 @@ def _seg_methods():
         p_now = pj0 + vj0 * xe
         a_now = a0 + self.EGG_SPIN * xe
         R_roll = E['rots'][j] @ rotation((1, 0, 0), a_now)
-        R_now = rlerp(R_roll, R_EGG, ramp(t, TL['lp0'] + 1.0, T_TOTAL))
+        R_now = rlerp(R_roll, R_EGG, ramp(t, TL['lp0'] + 0.5, T_TOTAL))
         # posizione sullo schermo (unità del mondo) dell'uovo: da dov'è a lp0 fino al centro
         e = (p_now / k0) * (1 - sstep(x / (0.5 * T_left)))
         focus = p_now - k * e
@@ -980,7 +981,7 @@ def _seg_methods():
         Rc, Tc = U.cap_pose(0.0, R_now, e, 1.0 / k)
         objs.append(Obj(self.A.cap(), U.CAP_MAT, R=Rc, T=Tc, S=1.0 / k))
         sprites = [(e, 70.0 / k, 1.0)]
-        fa = 1 - ramp(t, TL['lp0'] + 0.5, TL['lp0'] + 4.0)
+        fa = 1 - ramp(t, TL['lp0'] + 0.25, TL['lp0'] + 2.0)
         if fa > 0.005:
             ga, gb, w, um, mat = self._fluke_state(t)
             R, sp = self._fluke_pose(t)
@@ -991,7 +992,7 @@ def _seg_methods():
                     Rc, Tc = U.cap_pose(0.0, Re, (pos - focus) / k, 1.0 / k)
                     objs.append(Obj(self.A.cap(), dict(U.CAP_MAT, fade=fa), R=Rc, T=Tc, S=1.0 / k))
                     sprites.append(((pos - focus) / k, 70.0 / k, fa))
-        water = ramp(t, TL['lp0'] + 4.0, T_TOTAL - 1.0)
+        water = ramp(t, TL['lp0'] + 2.0, T_TOTAL - 0.5)
         return dict(objs=objs, cam=self.camera(t), k=k, water=water, focus=focus, sprites=sprites,
                     stage='uovo' if x > 0.5 * T_left else 'adulto')
 
