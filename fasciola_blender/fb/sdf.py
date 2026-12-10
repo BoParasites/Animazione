@@ -196,3 +196,30 @@ def taubin(v, f, iters=10, lam=0.5, mu=-0.53):
             np.add.at(acc, e[:, 0], v[e[:, 1]])
             v += w * (acc / deg[:, None] - v)
     return v
+
+
+def voronoi_cells(centers, inside, lo, hi, h, gap=1.2, smooth=6):
+    """Cellule poliedriche accostate (come le cellule vitelline in un uovo o le cellule di una massa germinale).
+    centers: (n,3); inside(X,Y,Z) → distanza con segno del contenitore (negativa dentro).
+    Ogni cellula è la sua regione di Voronoi ristretta di gap/2 dai vicini; gli spigoli si arrotondano con la
+    levigatura della mesh. Restituisce vertici, facce e l'indice della cellula per vertice."""
+    C = np.asarray(centers, dtype=np.float64)
+    g = Grid(lo, hi, h)
+    sl, X, Y, Z = g.all()
+    P = np.stack(np.broadcast_arrays(X, Y, Z), -1).reshape(-1, 3)
+    d2 = ((P[:, None, :] - C[None, :, :]) ** 2).sum(-1)
+    o = np.argsort(d2, axis=1)[:, :2]
+    i1, i2 = o[:, 0], o[:, 1]
+    a = d2[np.arange(len(P)), i1]
+    b = d2[np.arange(len(P)), i2]
+    sep = np.linalg.norm(C[i1] - C[i2], axis=1)
+    bdist = (b - a) / (2 * np.maximum(sep, 1e-9))        # distanza dal piano che separa le due cellule
+    cell = (0.5 * gap - bdist).reshape(g.d.shape)
+    cont = inside(X, Y, Z)
+    g.d[...] = np.maximum(cell, cont).astype(np.float32)
+    v, f = g.mesh()
+    if smooth:
+        v = taubin(v, f, iters=smooth)
+    # cellula di appartenenza di ogni vertice
+    lab = np.argmin(((v[:, None, :] - C[None, :, :]) ** 2).sum(-1), axis=1)
+    return v, f, lab

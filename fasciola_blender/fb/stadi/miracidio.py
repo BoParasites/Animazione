@@ -133,7 +133,7 @@ def cilia_points(rng, density=0.55, margin=1.0):
     return s[idx], phi[idx]
 
 
-def cilium_template(coll, length=9.0, r0=0.14, r1=0.07, curve=1.6):
+def cilium_template(coll, length=8.0, r0=0.11, r1=0.055, curve=1.4):
     t = np.linspace(0, 1, 9)
     P = np.stack([np.zeros_like(t), curve * t ** 2, length * t], -1)
     R = r0 + (r1 - r0) * t
@@ -155,6 +155,7 @@ def build(coll, parent=None, seed=3, cilia=True, materials=None):
     # attributi utili per i materiali: s lungo il corpo
     sv = np.clip(V[:, 1] / L + 0.5, 0, 1)
     core.set_attr(body.data, 's', sv)
+    core.membrane_layer(body, 1.6, M['epidermide'], 'miracidio · epidermide')
 
     # macchie oculari: due coppe di pigmento fuse a X, dorsali, nel terzo anteriore
     ye = 0.755 * L - L / 2
@@ -231,8 +232,10 @@ def _rz(a):
 
 def make_materials():
     return {
-        'corpo': mat.tissue('miracidio · tessuto', density=0.0035, color=(0.86, 0.86, 0.82),
-                            absorption=(0.85, 0.82, 0.74), granules=(1.3, 1.4), ior=1.37, roughness=0.3),
+        'corpo': mat.tissue('miracidio · tessuto', density=0.003, color=(0.9, 0.88, 0.82),
+                            absorption=(0.88, 0.84, 0.76), granules=(1.3, 1.4), ior=1.37, roughness=0.25),
+        'epidermide': mat.membrane('miracidio · epidermide', density=0.05, color=(0.95, 0.94, 0.9),
+                                   absorption=(0.92, 0.9, 0.86)),
         'ghiandola': mat.organ('miracidio · ghiandole', density=0.016, color=(0.9, 0.88, 0.8),
                                absorption=(0.75, 0.7, 0.6), granules=(0.9, 2.0)),
         'nervi': mat.organ('miracidio · nervi', density=0.006, color=(0.85, 0.85, 0.85),
@@ -240,5 +243,6 @@ def make_materials():
         'germinali': mat.organ('miracidio · cellule germinali', density=0.02, color=(0.92, 0.9, 0.85),
                                absorption=(0.8, 0.76, 0.7), granules=(1.1, 1.2)),
         'pigmento': mat.pigment('miracidio · pigmento'),
-        'ciglia': mat.translucent('miracidio · ciglia', color=(0.92, 0.92, 0.9), transmission=0.4, roughness=0.4),
+        'ciglia': mat.translucent('miracidio · ciglia', color=(0.95, 0.95, 0.92), scatter=0.025, roughness=0.25,
+                                  gloss=0.45),
     }

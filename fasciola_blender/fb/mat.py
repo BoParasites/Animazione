@@ -59,20 +59,91 @@ def _granules(nt, scale_um, contrast, loc=(-600, -300), offset=0.0):
     return mr.outputs['Result']
 
 
-def tissue(name, surface_tint=(0.95, 0.93, 0.88), ior=1.38, roughness=0.25, density=0.004,
+def _clear_surface(nt, tint=(1, 1, 1), ior=1.38, roughness=0.2, gloss=1.0, scatter=0.0,
+                   scatter_color=(1, 1, 1), loc=(0, 200)):
+    """Superficie che lascia passare la luce senza deviarla (anche le ombre: l'interno resta illuminato) e
+    riflette secondo Fresnel: bordi lucidi controluce, come il contorno brillante in campo scuro."""
+    x, y = loc
+    fr = nt.nodes.new('ShaderNodeFresnel')
+    fr.location = (x - 400, y + 150)
+    fr.inputs['IOR'].default_value = ior
+    tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+    tr.location = (x - 400, y)
+    tr.inputs['Color'].default_value = rgb(tint)
+    gl = nt.nodes.new('ShaderNodeBsdfGlossy')
+    gl.location = (x - 400, y - 150)
+    gl.inputs['Roughness'].default_value = roughness
+    gl.inputs['Color'].default_value = (gloss, gloss, gloss, 1)
+    mx = nt.nodes.new('ShaderNodeMixShader')
+    mx.location = (x - 150, y)
+    nt.links.new(fr.outputs['Fac'], mx.inputs['Fac'])
+    nt.links.new(tr.outputs['BSDF'], mx.inputs[1])
+    nt.links.new(gl.outputs['BSDF'], mx.inputs[2])
+    out = mx.outputs['Shader']
+    if scatter > 0:
+        df = nt.nodes.new('ShaderNodeBsdfTranslucent')
+        df.location = (x - 150, y - 200)
+        df.inputs['Color'].default_value = rgb(scatter_color)
+        m2 = nt.nodes.new('ShaderNodeMixShader')
+        m2.location = (x + 50, y)
+        m2.inputs['Fac'].default_value = scatter
+        nt.links.new(out, m2.inputs[1])
+        nt.links.new(df.outputs['BSDF'], m2.inputs[2])
+        out = m2.outputs['Shader']
+    return out
+
+
+def _rim(nt, base, strength, color, wmax=0.35, loc=(250, 350)):
+    """Strato sottile che diffonde (tegumento): visto di taglio lo attraversa un cammino più lungo (∝ 1/cos),
+    quindi i contorni si illuminano. Mescola una diffusione traslucida con peso strength/|cos|."""
+    x, y = loc
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    geo.location = (x - 600, y)
+    dot = nt.nodes.new('ShaderNodeVectorMath')
+    dot.operation = 'DOT_PRODUCT'
+    dot.location = (x - 420, y)
+    nt.links.new(geo.outputs['Normal'], dot.inputs[0])
+    nt.links.new(geo.outputs['Incoming'], dot.inputs[1])
+    ab = nt.nodes.new('ShaderNodeMath')
+    ab.operation = 'ABSOLUTE'
+    ab.location = (x - 260, y)
+    nt.links.new(dot.outputs['Value'], ab.inputs[0])
+    mx = nt.nodes.new('ShaderNodeMath')
+    mx.operation = 'MAXIMUM'
+    mx.location = (x - 120, y)
+    nt.links.new(ab.outputs['Value'], mx.inputs[0])
+    mx.inputs[1].default_value = 0.04
+    dv = nt.nodes.new('ShaderNodeMath')
+    dv.operation = 'DIVIDE'
+    dv.location = (x + 20, y)
+    dv.inputs[0].default_value = strength
+    nt.links.new(mx.outputs['Value'], dv.inputs[1])
+    mn = nt.nodes.new('ShaderNodeMath')
+    mn.operation = 'MINIMUM'
+    mn.location = (x + 160, y)
+    nt.links.new(dv.outputs['Value'], mn.inputs[0])
+    mn.inputs[1].default_value = wmax
+    tl = nt.nodes.new('ShaderNodeBsdfTranslucent')
+    tl.location = (x + 160, y - 150)
+    tl.inputs['Color'].default_value = rgb(color)
+    ms = nt.nodes.new('ShaderNodeMixShader')
+    ms.location = (x + 330, y - 50)
+    nt.links.new(mn.outputs['Value'], ms.inputs['Fac'])
+    nt.links.new(base, ms.inputs[1])
+    nt.links.new(tl.outputs['BSDF'], ms.inputs[2])
+    return ms.outputs['Shader']
+
+
+def tissue(name, surface_tint=(1.0, 1.0, 1.0), ior=1.38, roughness=0.18, density=0.004,
            color=(0.85, 0.82, 0.75), absorption=(0.8, 0.7, 0.55), anisotropy=0.55, granules=None,
-           coat=0.2, emission=None):
-    """Corpo: superficie rifrangente + volume. granules=(dimensione µm, contrasto) aggiunge granulosità."""
+           gloss=1.0, emission=None, coat=None, rim=None):
+    """Corpo: superficie trasparente con riflessi + volume che diffonde. granules=(µm, contrasto).
+    rim=(forza, colore): tegumento che si illumina di taglio (vedi _rim)."""
     m, nt, out = _new(name)
-    b = nt.nodes.new('ShaderNodeBsdfPrincipled')
-    b.location = (200, 200)
-    _set(b, 'Base Color', rgb(surface_tint))
-    _set(b, 'Transmission Weight', 1.0)
-    _set(b, 'Roughness', roughness)
-    _set(b, 'IOR', ior)
-    _set(b, 'Coat Weight', coat)
-    _set(b, 'Coat Roughness', 0.08)
-    nt.links.new(b.outputs['BSDF'], out.inputs['Surface'])
+    srf = _clear_surface(nt, tint=surface_tint, ior=ior, roughness=roughness, gloss=gloss)
+    if rim:
+        srf = _rim(nt, srf, rim[0], rim[1])
+    nt.links.new(srf, out.inputs['Surface'])
     v = nt.nodes.new('ShaderNodeVolumePrincipled')
     v.location = (200, -250)
     _set(v, 'Color', rgb(color))
@@ -125,17 +196,12 @@ def organ(name, density=0.03, color=(0.9, 0.85, 0.7), absorption=(0.6, 0.45, 0.3
     return m
 
 
-def glassy(name, tint=(0.95, 0.9, 0.75), ior=1.45, roughness=0.1, absorption=None, density=0.0, coat=0.0):
-    """Superficie trasparente colorata (guscio dell'uovo, parete della cisti interna, spine)."""
+def glassy(name, tint=(0.95, 0.9, 0.75), ior=1.45, roughness=0.1, absorption=None, density=0.0, coat=None,
+           gloss=1.0):
+    """Parete sottile trasparente e colorata (guscio dell'uovo, cisti interna): filtra la luce che la attraversa."""
     m, nt, out = _new(name)
-    b = nt.nodes.new('ShaderNodeBsdfPrincipled')
-    b.location = (200, 200)
-    _set(b, 'Base Color', rgb(tint))
-    _set(b, 'Transmission Weight', 1.0)
-    _set(b, 'Roughness', roughness)
-    _set(b, 'IOR', ior)
-    _set(b, 'Coat Weight', coat)
-    nt.links.new(b.outputs['BSDF'], out.inputs['Surface'])
+    srf = _clear_surface(nt, tint=tint, ior=ior, roughness=roughness, gloss=gloss)
+    nt.links.new(srf, out.inputs['Surface'])
     if absorption is not None and density > 0:
         v = nt.nodes.new('ShaderNodeVolumeAbsorption')
         v.location = (200, -200)
@@ -158,18 +224,19 @@ def pigment(name, color=(0.06, 0.035, 0.02), roughness=0.55):
     return m
 
 
-def translucent(name, color=(0.9, 0.9, 0.85), transmission=0.6, roughness=0.35, ior=1.4):
-    """Strutture sottili (ciglia, spine piccole): in parte trasparenti, diffondono la luce di taglio."""
+def translucent(name, color=(0.9, 0.9, 0.85), scatter=0.12, roughness=0.3, ior=1.4, tint=(1, 1, 1), gloss=1.0):
+    """Strutture sottili (ciglia, spine): quasi trasparenti, con riflessi e un po' di diffusione."""
     m, nt, out = _new(name)
-    b = nt.nodes.new('ShaderNodeBsdfPrincipled')
-    b.location = (200, 200)
-    _set(b, 'Base Color', rgb(color))
-    _set(b, 'Transmission Weight', transmission)
-    _set(b, 'Roughness', roughness)
-    _set(b, 'IOR', ior)
-    nt.links.new(b.outputs['BSDF'], out.inputs['Surface'])
+    srf = _clear_surface(nt, tint=tint, ior=ior, roughness=roughness, scatter=scatter, scatter_color=color,
+                         gloss=gloss)
+    nt.links.new(srf, out.inputs['Surface'])
     m.diffuse_color = rgb(color)
     return m
+
+
+def membrane(name, density=0.03, color=(0.95, 0.95, 0.92), absorption=(0.9, 0.88, 0.85), anisotropy=0.6):
+    """Strato superficiale più denso (tegumento, epidermide): fa brillare il contorno visto di taglio."""
+    return organ(name, density=density, color=color, absorption=absorption, anisotropy=anisotropy)
 
 
 def wet_tissue(name, color=(0.62, 0.55, 0.46), sss_radius=(400.0, 250.0, 150.0), sss_scale=1.0,

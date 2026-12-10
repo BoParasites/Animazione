@@ -66,21 +66,18 @@ def build(coll, parent=None, embryonated=False, seed=5, materials=None):
     root = core.empty('Uovo embrionato' if embryonated else 'Uovo', coll, parent=parent, size=40)
     (Vb, Fb), (Vc, Fc), sc = shell_meshes()
     shell = core.mesh_object('uovo · guscio', Vb, Fb, coll, parent=root, material=M['guscio'])
-    _solidify(shell, SHELL)
     # l'opercolo ruota attorno a una cerniera sul bordo dorsale dell'apertura
     hinge = np.array([0.0, (sc - 0.5) * LEN, OPER_R])
     Vc = Vc - hinge
     cap = core.mesh_object('uovo · opercolo', Vc, Fc, coll, parent=root, material=M['guscio'])
     cap.location = tuple(hinge)
-    _solidify(cap, SHELL)
 
     inner = np.array([WID / 2 - SHELL - 0.6, LEN / 2 - SHELL - 0.6, WID / 2 - SHELL - 0.6])
     if not embryonated:
-        # massa delle cellule vitelline: un volume solo, con la trama delle cellule nel materiale
-        V, F = core.uv_ellipsoid((0, -1.5, 0), inner * np.array([0.97, 0.96, 0.97]), nu=48, nv=64)
+        # cellule vitelline: poliedri accostati che riempiono l'uovo, con un sottile spazio fra l'una e l'altra
+        c = np.array([3.0, 0.22 * LEN, -2.0])          # cellula uovo (zigote), più chiara, con nucleo
+        V, F = yolk_cells(rng, inner, zygote=(c, 12.5))
         core.mesh_object('uovo · cellule vitelline', V, F, coll, parent=root, material=M['tuorlo'])
-        # cellula uovo (zigote): più chiara, con nucleo
-        c = np.array([3.0, 0.22 * LEN, -2.0])
         V, F = core.uv_ellipsoid(c, (10.5, 11.5, 10.0), nu=20, nv=28)
         core.mesh_object('uovo · cellula uovo', V, F, coll, parent=root, material=M['zigote'])
         V, F = core.uv_ellipsoid(c + np.array([1.0, 1.5, 0.5]), (3.6, 3.8, 3.5), nu=12, nv=16)
@@ -106,11 +103,35 @@ def build(coll, parent=None, embryonated=False, seed=5, materials=None):
     return root
 
 
+def yolk_cells(rng, inner, n=34, zygote=None, h=0.9):
+    """Cellule vitelline come poliedri arrotondati (stima: ~34 cellule di ~20 µm)."""
+    from .. import sdf
+    semi = inner * np.array([0.985, 0.985, 0.985])
+    P = rng.normal(size=(n, 3)) * semi * 0.45
+    P = core.relax_in_ellipsoid(P, semi, iters=80)
+    if zygote is not None:
+        zc, zr = zygote
+        P = P[np.linalg.norm(P - zc, axis=1) > zr + 6.0]
+
+    def inside(X, Y, Z):
+        k0 = np.sqrt((X / semi[0]) ** 2 + (Y / semi[1]) ** 2 + (Z / semi[2]) ** 2)
+        d = (k0 - 1.0) * semi.min()
+        if zygote is not None:
+            zc, zr = zygote
+            dz = zr + 1.0 - np.sqrt((X - zc[0]) ** 2 + (Y - zc[1]) ** 2 + (Z - zc[2]) ** 2)
+            d = np.maximum(d, dz)
+        return d
+    lo = -semi - 2
+    hi = semi + 2
+    v, f, lab = sdf.voronoi_cells(P, inside, lo, hi, h, gap=1.5, smooth=8)
+    return v, f
+
+
 def yolk_material():
     """Volume con la trama delle cellule vitelline (bordi più chiari) e i granuli di tuorlo."""
     import bpy
-    m = mat.organ('uovo · tuorlo', density=0.028, color=(0.95, 0.86, 0.62), absorption=(0.85, 0.66, 0.36),
-                  granules=(1.4, 1.6))
+    m = mat.organ('uovo · tuorlo', density=0.016, color=(0.96, 0.87, 0.6), absorption=(0.86, 0.66, 0.34),
+                  granules=(2.2, 2.5))
     nt = m.node_tree
     vol = [n for n in nt.nodes if n.bl_idname == 'ShaderNodeVolumePrincipled'][0]
     dens_src = vol.inputs['Density'].links[0].from_socket
@@ -128,8 +149,8 @@ def yolk_material():
     mr = nt.nodes.new('ShaderNodeMapRange')
     mr.location = (-700, 300)
     mr.inputs['From Min'].default_value = 0.0
-    mr.inputs['From Max'].default_value = 0.08
-    mr.inputs['To Min'].default_value = 0.35
+    mr.inputs['From Max'].default_value = 0.12
+    mr.inputs['To Min'].default_value = 0.08
     mr.inputs['To Max'].default_value = 1.0
     nt.links.new(vo.outputs['Distance'], mr.inputs['Value'])
     mul = nt.nodes.new('ShaderNodeMath')
@@ -143,8 +164,8 @@ def yolk_material():
 
 def make_materials():
     return {
-        'guscio': mat.glassy('uovo · guscio', tint=(0.97, 0.88, 0.62), ior=1.5, roughness=0.12,
-                             absorption=(0.85, 0.62, 0.3), density=0.18),
+        # guscio sottile (~1 µm): una sola superficie trasparente, color paglia, con riflessi deboli
+        'guscio': mat.glassy('uovo · guscio', tint=(0.97, 0.88, 0.66), ior=1.5, roughness=0.18, gloss=0.5),
         'tuorlo': yolk_material(),
         'zigote': mat.organ('uovo · zigote', density=0.006, color=(0.95, 0.93, 0.88), absorption=(0.9, 0.88, 0.8)),
         'nucleo': mat.organ('uovo · nucleo', density=0.02, color=(0.9, 0.9, 0.9), absorption=(0.75, 0.72, 0.7)),

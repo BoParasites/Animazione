@@ -79,26 +79,35 @@ def camera(sc, coll, name, target, distance, azimuth, elevation, fov_deg=24.0):
     return ob
 
 
-def darkfield_lights(coll, cam_ob, back=4.0, front=0.35, spread_deg=55.0, softness_deg=12.0, tint=(1.0, 0.97, 0.92)):
-    """Due soli dietro il soggetto (a ±spread dall'asse della camera) e un sole debole davanti."""
+def darkfield_lights(coll, cam_ob, back=4.0, front=0.35, spread_deg=55.0, softness_deg=12.0, tint=(1.0, 0.97, 0.92),
+                     n_back=4):
+    """Illuminazione a campo scuro: n_back soli dietro il soggetto, disposti ad anello a spread_deg dall'asse
+    della camera (come il cono cavo di un condensatore), più un sole debole dalla parte della camera."""
     lights = []
-    specs = [('luce dietro sx', back, (-spread_deg, 12.0)), ('luce dietro dx', back * 0.85, (spread_deg, -8.0)),
-             ('luce frontale', front, None)]
-    for name, energy, ang in specs:
-        L = bpy.data.lights.new(name, 'SUN')
-        L.energy = energy
+    for k in range(n_back):
+        L = bpy.data.lights.new('luce dietro %d' % (k + 1), 'SUN')
+        L.energy = back / n_back * 2.0
         L.angle = math.radians(softness_deg)
         L.color = tint
-        ob = bpy.data.objects.new(name, L)
+        ob = bpy.data.objects.new(L.name, L)
         coll.objects.link(ob)
         ob.parent = cam_ob
-        if ang is None:
-            # dall'alto e un po' di lato, dalla parte della camera
-            ob.rotation_euler = (math.radians(-35), math.radians(25), 0)
-        else:
-            yaw, pitch = map(math.radians, ang)
-            # in coordinate della camera la camera guarda -Z: una luce "dietro il soggetto" punta verso +Z
-            ob.rotation_euler = (math.pi + pitch, yaw, 0)
+        az = 2 * math.pi * (k + 0.5) / n_back
+        sp = math.radians(spread_deg)
+        # direzione di propagazione in coordinate della camera: verso la camera (+Z), inclinata di spread
+        d = Vector((math.sin(sp) * math.cos(az), math.sin(sp) * math.sin(az), math.cos(sp)))
+        ob.rotation_euler = (-d).to_track_quat('Z', 'Y').to_euler()
+        ob.visible_camera = False
+        lights.append(ob)
+    if front > 0:
+        L = bpy.data.lights.new('luce frontale', 'SUN')
+        L.energy = front
+        L.angle = math.radians(25.0)
+        L.color = tint
+        ob = bpy.data.objects.new(L.name, L)
+        coll.objects.link(ob)
+        ob.parent = cam_ob
+        ob.rotation_euler = (math.radians(-35), math.radians(25), 0)
         ob.visible_camera = False
         lights.append(ob)
     return lights

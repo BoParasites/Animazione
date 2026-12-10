@@ -33,10 +33,30 @@ def empty(name, coll, parent=None, size=10.0):
     return ob
 
 
-def new_mesh(name, verts, faces, smooth=True):
+def signed_volume(verts, faces):
+    """Volume con segno (positivo se le facce sono orientate verso l'esterno)."""
+    V = np.asarray(verts, dtype=np.float64)
+    tri = []
+    for f in faces:
+        for k in range(1, len(f) - 1):
+            tri.append((f[0], f[k], f[k + 1]))
+    if not tri:
+        return 0.0
+    t = np.asarray(tri)
+    a, b, c = V[t[:, 0]], V[t[:, 1]], V[t[:, 2]]
+    return float(np.einsum('ij,ij->i', a, np.cross(b, c)).sum() / 6.0)
+
+
+def new_mesh(name, verts, faces, smooth=True, orient=True):
+    """Mesh da array. Con orient=True le facce vengono girate verso l'esterno: per i volumi di Cycles conta
+    (con le normali rovesciate l'interno di un organo diventerebbe l'esterno)."""
     verts = np.asarray(verts, dtype=np.float64)
     me = bpy.data.meshes.new(name)
     faces = [list(map(int, f)) for f in faces]
+    if orient and faces:
+        c = verts.mean(0)
+        if signed_volume(verts - c, faces) < 0:
+            faces = [f[::-1] for f in faces]
     me.from_pydata(verts.tolist(), [], faces)
     me.validate(clean_customdata=False)
     me.update()
@@ -379,3 +399,46 @@ def relax_in_ellipsoid(P, semi, iters=40, step=0.25, r=None):
         out = nq > 0.92
         P[out] *= (0.92 / nq[out])[:, None]
     return P
+
+
+def membrane_layer(ob, thickness, material, name=None):
+    """Copia collegata dell'oggetto (stessa mesh) ridotta a uno strato sottile sotto la superficie, con un
+    materiale proprio: il tegumento o l'epidermide, più densi del tessuto interno."""
+    lay = bpy.data.objects.new(name or (ob.name + ' · membrana'), ob.data)
+    for c in ob.users_collection:
+        c.objects.link(lay)
+    lay.parent = ob.parent
+    lay.matrix_parent_inverse = ob.matrix_parent_inverse.copy()
+    lay.location = ob.location
+    lay.rotation_euler = ob.rotation_euler
+    lay.scale = ob.scale
+    if not lay.material_slots:
+        ob.data.materials.append(None)
+    for slot in lay.material_slots:
+        slot.link = 'OBJECT'
+        slot.material = material
+    m = lay.modifiers.new('strato', 'SOLIDIFY')
+    m.thickness = thickness
+    m.offset = -1.0
+    m.use_even_offset = True
+    m.use_rim = True
+    m.use_quality_normals = True
+    return lay
+
+
+def torus_mesh(center, R, r, nu=40, nv=16, Rm=None):
+    """Toro chiuso nel piano XY locale (asse Z), con raggio maggiore R e minore r."""
+    a = np.linspace(0, 2 * np.pi, nu, endpoint=False)
+    b = np.linspace(0, 2 * np.pi, nv, endpoint=False)
+    A, B = np.meshgrid(a, b, indexing='ij')
+    P = np.stack([(R + r * np.cos(B)) * np.cos(A), (R + r * np.cos(B)) * np.sin(A), r * np.sin(B)], -1)
+    P = P.reshape(-1, 3)
+    if Rm is not None:
+        P = P @ np.asarray(Rm).T
+    P = P + np.asarray(center)
+    F = []
+    for i in range(nu):
+        for j in range(nv):
+            i2, j2 = (i + 1) % nu, (j + 1) % nv
+            F.append([i * nv + j, i2 * nv + j, i2 * nv + j2, i * nv + j2])
+    return P, F
