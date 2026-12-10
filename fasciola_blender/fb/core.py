@@ -442,3 +442,168 @@ def torus_mesh(center, R, r, nu=40, nv=16, Rm=None):
             i2, j2 = (i + 1) % nu, (j + 1) % nv
             F.append([i * nv + j, i2 * nv + j, i2 * nv + j2, i * nv + j2])
     return P, F
+
+
+def vertex_normals(V, F):
+    """Normali ai vertici (media pesata per area delle facce triangolari o quadrate)."""
+    V = np.asarray(V, dtype=np.float64)
+    n = np.zeros_like(V)
+    groups = {}
+    for f in F:
+        groups.setdefault(len(f), []).append(f)
+    for m, fs in groups.items():
+        Fa = np.asarray(fs, dtype=np.int64)
+        for k in range(1, m - 1):
+            a, b, c = V[Fa[:, 0]], V[Fa[:, k]], V[Fa[:, k + 1]]
+            fn = np.cross(b - a, c - a)
+            for j in (0, k, k + 1):
+                np.add.at(n, Fa[:, j], fn)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    return n
+
+
+def surface_bumps(V, F, rng, spacing, amp, sharp=2.0, normals=None):
+    """Rilievo a cupole sparse (cellule sotto il tegumento): centri a distanza ~spacing sulla superficie, ogni
+    cupola alta amp·(0,6–1,0) e larga ~0,6·spacing. Restituisce i vertici spostati lungo le normali."""
+    from scipy.spatial import cKDTree
+    V = np.asarray(V, dtype=np.float64)
+    n = vertex_normals(V, F) if normals is None else normals
+    order = rng.permutation(len(V))
+    pts = []
+    tree, n_tree = None, 0
+    for i in order:
+        p = V[i]
+        if tree is not None and tree.query(p)[0] < spacing:
+            continue
+        if len(pts) > n_tree and np.min(np.linalg.norm(np.asarray(pts[n_tree:]) - p, axis=1)) < spacing:
+            continue
+        pts.append(p)
+        if len(pts) - n_tree >= 64:
+            tree, n_tree = cKDTree(np.asarray(pts)), len(pts)
+    pts = np.asarray(pts)
+    h = rng.uniform(0.6, 1.0, len(pts))
+    d, j = cKDTree(pts).query(V)
+    r = 0.6 * spacing
+    b = amp * h[j] * np.clip(1 - (d / r) ** 2, 0, 1) ** sharp
+    return V + n * b[:, None]
+
+
+def xform(V, R=None, t=(0.0, 0.0, 0.0), s=1.0):
+    """Vertici scalati di s, ruotati con la matrice R (3×3) e traslati di t."""
+    V = np.asarray(V, dtype=np.float64) * s
+    if R is not None:
+        V = V @ np.asarray(R, dtype=np.float64).T
+    return V + np.asarray(t, dtype=np.float64)
+
+
+def rot_between(a, b):
+    """Matrice che porta la direzione a sulla direzione b."""
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    a = a / np.linalg.norm(a)
+    b = b / np.linalg.norm(b)
+    v = np.cross(a, b)
+    c = float(a @ b)
+    if np.linalg.norm(v) < 1e-9:
+        if c > 0:
+            return np.eye(3)
+        p = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
+        v = np.cross(a, p)
+        v /= np.linalg.norm(v)
+        return 2 * np.outer(v, v) - np.eye(3)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K * (1 / (1 + c))
+
+
+def rot_axis(axis, angle):
+    axis = np.asarray(axis, dtype=np.float64)
+    axis = axis / np.linalg.norm(axis)
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + math.sin(angle) * K + (1 - math.cos(angle)) * K @ K
+
+
+def linked_copy_tree(root, name, coll, skip=()):
+    """Copia della gerarchia sotto root con i dati condivisi (mesh collegate): stessa geometria, posa e
+    modificatori propri (i valori degli ingressi dei modificatori a nodi vengono copiati)."""
+    from . import gn
+    new_root = empty(name, coll, parent=root.parent, size=root.empty_display_size)
+    new_root.matrix_basis = root.matrix_basis.copy()
+    for k in root.keys():
+        new_root[k] = root[k]
+
+    def copy_children(src, dst):
+        for ch in src.children:
+            if any(s in ch.name for s in skip):
+                continue
+            ob = bpy.data.objects.new(ch.name.split('.')[0] + ' · ' + name, ch.data)
+            link(ob, coll)
+            ob.parent = dst
+            ob.matrix_basis = ch.matrix_basis.copy()
+            ob.hide_render = ch.hide_render
+            for m in ch.modifiers:
+                if m.type != 'NODES':
+                    continue
+                m2 = ob.modifiers.new(m.name, 'NODES')
+                m2.node_group = m.node_group
+                for it in m.node_group.interface.items_tree:
+                    if getattr(it, 'in_out', None) == 'INPUT' and it.socket_type != 'NodeSocketGeometry':
+                        try:
+                            gn.set_input(m2, it.name, gn.get_input(m, it.name))
+                        except Exception:
+                            pass
+            copy_children(ch, ob)
+    copy_children(root, new_root)
+    return new_root
+
+
+def set_transform(ob, R=None, t=(0.0, 0.0, 0.0), s=1.0):
+    """Posa locale dell'oggetto: rotazione R (3×3), traslazione t, scala uniforme s."""
+    from mathutils import Matrix
+    M = Matrix.Translation(t)
+    if R is not None:
+        M = M @ Matrix([list(map(float, r)) for r in np.asarray(R)]).to_4x4()
+    ob.matrix_basis = M @ Matrix.Scale(float(s), 4)
+
+
+def frame_from(y_axis, z_hint=(0.0, 0.0, 1.0)):
+    """Matrice di rotazione con l'asse Y locale lungo y_axis e Z il più vicino possibile a z_hint."""
+    y = np.asarray(y_axis, dtype=np.float64)
+    y /= np.linalg.norm(y)
+    z = np.asarray(z_hint, dtype=np.float64)
+    z = z - (z @ y) * y
+    if np.linalg.norm(z) < 1e-6:
+        z = np.array([1.0, 0, 0]) - y[0] * y
+    z /= np.linalg.norm(z)
+    x = np.cross(y, z)
+    return np.stack([x, y, z], 1)
+
+
+def alleggerisci(objs, max_facce=300000, verbose=True):
+    """Semplifica (Decimate, collasso degli spigoli) le mesh con più di max_facce facce, una volta per mesh: le
+    copie che condividono la mesh ricevono quella nuova. Le superfici di marching cubes hanno triangoli di 1 µm
+    anche dove la forma è liscia: dimezzarle più volte non cambia l'aspetto ma riduce molto il file.
+    Salta gli oggetti con modificatori (onde, istanze), che si calcolano al momento."""
+    fatte = set()
+    for ob in list(objs):
+        if ob.type != 'MESH' or len(ob.modifiers) or ob.data.name in fatte:
+            continue
+        me = ob.data
+        n = len(me.polygons)
+        if n <= max_facce:
+            continue
+        mod = ob.modifiers.new('alleggerisci', 'DECIMATE')
+        mod.decimate_type = 'COLLAPSE'
+        mod.ratio = max_facce / n
+        dg = bpy.context.evaluated_depsgraph_get()
+        ev = ob.evaluated_get(dg)
+        nuova = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=dg)
+        ob.modifiers.remove(mod)
+        nome = me.name
+        for o in bpy.data.objects:
+            if o.data == me:
+                o.data = nuova
+        bpy.data.meshes.remove(me)
+        nuova.name = nome
+        fatte.add(nome)
+        if verbose:
+            print('  %-45s %8d -> %8d facce' % (nome, n, len(nuova.polygons)), flush=True)

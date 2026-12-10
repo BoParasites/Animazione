@@ -146,3 +146,164 @@ def add_instancer(points_ob, inst_ob, scale=1.0, amp=0.0, freq=1.0):
     set_input(m, 'Ampiezza', amp)
     set_input(m, 'Frequenza', freq)
     return m
+
+
+# ----------------------------------------------------------------------------- flessione a onda (code, corpi)
+def wave_bend(n_seg=96):
+    """Piega un corpo allungato lungo il suo asse come una catena inestensibile: la curvatura è un'onda che corre
+    dalla base verso la punta, con ampiezza crescente. L'asse va dalla quota Base verso -Y per Lunghezza µm; ogni
+    sezione resta perpendicolare all'asse piegato (non è un semplice spostamento laterale). La piega è nel piano
+    X-Y (laterale), come il battito della coda della cercaria.
+    Angolo: ampiezza della curvatura in radianti (angolo massimo approssimativo); Fase: radianti; Velocità: rad/s,
+    fa correre l'onda col tempo della scena (fase effettiva = Fase + Velocità · secondi; 2π·3 = tre battiti al
+    secondo); Ricciolo: piega fissa totale in radianti (code arrotolate, vermi che si incurvano)."""
+    name = 'Flessione a onda'
+    ng = bpy.data.node_groups.get(name)
+    if ng is not None:
+        return ng
+    ng = bpy.data.node_groups.new(name, 'GeometryNodeTree')
+    _sock(ng, 'Geometry', 'NodeSocketGeometry')
+    _sock(ng, 'Base', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Lunghezza', 'NodeSocketFloat', default=100.0, minv=1e-3)
+    _sock(ng, 'Angolo', 'NodeSocketFloat', default=0.6)
+    _sock(ng, "Lunghezza d'onda", 'NodeSocketFloat', default=100.0, minv=1e-3)
+    _sock(ng, 'Fase', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Velocità', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Ricciolo', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Inviluppo', 'NodeSocketFloat', default=0.25, minv=0.0, maxv=1.0)
+    _sock(ng, 'Geometry', 'NodeSocketGeometry', in_out='OUTPUT')
+    N = ng.nodes
+    L = ng.links
+
+    def node(kind, x, y, **props):
+        n = N.new(kind)
+        n.location = (x, y)
+        for k, v in props.items():
+            setattr(n, k, v)
+        return n
+
+    def math_(op, a, b=None, x=0, y=0, c=None):
+        n = node('ShaderNodeMath', x, y, operation=op)
+        for i, v in enumerate((a, b, c)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                L.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    gi = node('NodeGroupInput', -2600, 0)
+    go = node('NodeGroupOutput', 1400, 0)
+    Base, Len = gi.outputs['Base'], gi.outputs['Lunghezza']
+
+    # asse a riposo: segmento da (0, Base, 0) a (0, Base - Len, 0), diviso in n_seg tratti
+    p0 = node('ShaderNodeCombineXYZ', -2300, 300)
+    L.new(Base, p0.inputs['Y'])
+    yend = math_('SUBTRACT', Base, Len, -2450, 150)
+    p1 = node('ShaderNodeCombineXYZ', -2300, 150)
+    L.new(yend, p1.inputs['Y'])
+    line = node('GeometryNodeCurvePrimitiveLine', -2100, 250)
+    L.new(p0.outputs['Vector'], line.inputs['Start'])
+    L.new(p1.outputs['Vector'], line.inputs['End'])
+    res = node('GeometryNodeResampleCurve', -1900, 250)
+    res.inputs['Mode'].default_value = 'Count'
+    res.inputs['Count'].default_value = n_seg + 1
+    L.new(line.outputs['Curve'], res.inputs['Curve'])
+
+    # curvatura nei punti dell'asse: k(u) = A·2π/λ · inv(u) · sin(Fase − 2π u/λ) + Ricciolo/Len
+    idx = node('GeometryNodeInputIndex', -2300, -200)
+    ds = math_('DIVIDE', Len, float(n_seg), -2300, -350)
+    u = math_('MULTIPLY', idx.outputs['Index'], ds, -2100, -250)
+    lam = gi.outputs["Lunghezza d'onda"]
+    k = math_('DIVIDE', 2 * math.pi, lam, -2100, -450)
+    ku = math_('MULTIPLY', u, k, -1950, -300)
+    st = node('GeometryNodeInputSceneTime', -2300, -750)
+    fase = math_('MULTIPLY_ADD', gi.outputs['Velocità'], st.outputs['Seconds'], -2100, -750, c=gi.outputs['Fase'])
+    arg = math_('SUBTRACT', fase, ku, -1800, -300)
+    sn = math_('SINE', arg, None, -1650, -300)
+    frac = math_('DIVIDE', u, Len, -1950, -550)
+    inv = node('ShaderNodeMix', -1800, -600)            # inviluppo: Inviluppo alla base, 1 in punta
+    inv.data_type = 'FLOAT'
+    L.new(frac, inv.inputs['Factor'])
+    L.new(gi.outputs['Inviluppo'], inv.inputs[2])
+    inv.inputs[3].default_value = 1.0
+    amp = math_('MULTIPLY', gi.outputs['Angolo'], k, -1650, -450)
+    kap = math_('MULTIPLY', sn, amp, -1500, -350)
+    kap = math_('MULTIPLY', kap, inv.outputs['Result'], -1350, -350)
+    curl = math_('DIVIDE', gi.outputs['Ricciolo'], Len, -1500, -600)
+    kap = math_('ADD', kap, curl, -1200, -400)
+    dth = math_('MULTIPLY', kap, ds, -1050, -400)
+    acc = node('GeometryNodeAccumulateField', -900, -400, data_type='FLOAT', domain='POINT')
+    L.new(dth, acc.inputs['Value'])
+    th = acc.outputs['Trailing']                          # angolo nel punto i = somma dei tratti precedenti
+    sx = math_('SINE', th, None, -700, -300)
+    cy = math_('COSINE', th, None, -700, -450)
+    ncy = math_('MULTIPLY', cy, -1.0, -550, -450)
+    step = node('ShaderNodeCombineXYZ', -400, -350)
+    L.new(sx, step.inputs['X'])
+    L.new(ncy, step.inputs['Y'])
+    stp = node('ShaderNodeVectorMath', -250, -350, operation='SCALE')
+    L.new(step.outputs['Vector'], stp.inputs[0])
+    L.new(ds, stp.inputs['Scale'])
+    acc2 = node('GeometryNodeAccumulateField', -100, -350, data_type='FLOAT_VECTOR', domain='POINT')
+    L.new(stp.outputs['Vector'], acc2.inputs['Value'])
+    pos = node('ShaderNodeVectorMath', 50, -250, operation='ADD')
+    L.new(acc2.outputs['Trailing'], pos.inputs[0])
+    L.new(p0.outputs['Vector'], pos.inputs[1])
+    sp_curve = node('GeometryNodeSetPosition', 200, 100)
+    L.new(res.outputs['Curve'], sp_curve.inputs['Geometry'])
+    L.new(pos.outputs['Vector'], sp_curve.inputs['Position'])
+
+    # ogni vertice va nel punto dell'asse piegato alla sua distanza dalla base, con la sua sezione girata
+    P = node('GeometryNodeInputPosition', -400, 600)
+    sep = node('ShaderNodeSeparateXYZ', -250, 600)
+    L.new(P.outputs['Position'], sep.inputs['Vector'])
+    du = math_('SUBTRACT', Base, sep.outputs['Y'], -50, 700)
+    du = math_('MINIMUM', du, Len, 100, 700)
+    du = math_('MAXIMUM', du, 0.0, 250, 700)
+    smp = node('GeometryNodeSampleCurve', 450, 450, mode='LENGTH', data_type='FLOAT')
+    L.new(sp_curve.outputs['Geometry'], smp.inputs['Curves'])
+    L.new(du, smp.inputs['Length'])
+    st = node('ShaderNodeSeparateXYZ', 650, 350)
+    L.new(smp.outputs['Tangent'], st.inputs['Vector'])
+    nty = math_('MULTIPLY', st.outputs['Y'], -1.0, 800, 350)
+    lat = node('ShaderNodeCombineXYZ', 950, 350)
+    L.new(nty, lat.inputs['X'])
+    L.new(st.outputs['X'], lat.inputs['Y'])
+    latn = node('ShaderNodeVectorMath', 1050, 350, operation='NORMALIZE')
+    L.new(lat.outputs['Vector'], latn.inputs[0])
+    lx = node('ShaderNodeVectorMath', 1150, 450, operation='SCALE')
+    L.new(latn.outputs['Vector'], lx.inputs[0])
+    L.new(sep.outputs['X'], lx.inputs['Scale'])
+    zz = node('ShaderNodeCombineXYZ', 950, 600)
+    L.new(sep.outputs['Z'], zz.inputs['Z'])
+    a1 = node('ShaderNodeVectorMath', 1150, 650, operation='ADD')
+    L.new(smp.outputs['Position'], a1.inputs[0])
+    L.new(zz.outputs['Vector'], a1.inputs[1])
+    a2 = node('ShaderNodeVectorMath', 1250, 550, operation='ADD')
+    L.new(a1.outputs['Vector'], a2.inputs[0])
+    L.new(lx.outputs['Vector'], a2.inputs[1])
+    sel = node('FunctionNodeCompare', 450, 800, data_type='FLOAT', operation='LESS_THAN')
+    L.new(sep.outputs['Y'], sel.inputs['A'])
+    L.new(Base, sel.inputs['B'])
+    spm = node('GeometryNodeSetPosition', 1300, 100)
+    L.new(gi.outputs['Geometry'], spm.inputs['Geometry'])
+    L.new(sel.outputs['Result'], spm.inputs['Selection'])
+    L.new(a2.outputs['Vector'], spm.inputs['Position'])
+    L.new(spm.outputs['Geometry'], go.inputs['Geometry'])
+    return ng
+
+
+def add_wave(ob, base, length, angle=0.6, wavelength=None, phase=0.0, curl=0.0, envelope=0.25, speed=0.0):
+    m = ob.modifiers.new('onda', 'NODES')
+    m.node_group = wave_bend()
+    set_input(m, 'Base', base)
+    set_input(m, 'Lunghezza', length)
+    set_input(m, 'Angolo', angle)
+    set_input(m, "Lunghezza d'onda", wavelength or length)
+    set_input(m, 'Fase', phase)
+    set_input(m, 'Velocità', speed)
+    set_input(m, 'Ricciolo', curl)
+    set_input(m, 'Inviluppo', envelope)
+    return m

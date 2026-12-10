@@ -109,6 +109,20 @@ class Leaf:
         zb = self.z_bot(t, x)
         return 0.5 * (zt + zb) + 0.5 * frac * (zt - zb)
 
+    def depth(self, X, Y, Z):
+        """Profondità approssimata sotto la superficie (positiva dentro, negativa fuori; non è una distanza
+        esatta, ma basta per ritagliare strati e regioni interne)."""
+        t = self.t_of_y(Y)
+        tc = np.clip(t, 0, 1)
+        w = self.w(tc)
+        xa = np.abs(X)
+        d = w - xa
+        d = np.minimum(d, self.z_top(tc, np.minimum(xa, w)) - Z)
+        d = np.minimum(d, Z - self.z_bot(tc, np.minimum(xa, w)))
+        d = np.minimum(d, t * self.L)
+        d = np.minimum(d, (1 - t) * self.L)
+        return d
+
     def perimeter_phi(self, t, n):
         """n angoli phi equidistanti lungo il contorno della sezione t (per gli anelli di spine)."""
         ph = np.linspace(0, 2 * np.pi, 721)
@@ -120,7 +134,7 @@ class Leaf:
 
 # ----------------------------------------------------------------------------- spine del tegumento
 def spine_points(leaf, rng, rings=(), scattered=0, scatter_t=(0.0, 1.0), scatter_density=None,
-                 tilt=0.35, size=(1.0, 1.0), avoid=()):
+                 tilt=0.35, size=(1.0, 1.0), avoid=(), ring_jitter=0.0):
     """Punti, orientamenti e scale delle spine.
     rings: lista di (t, numero di spine) per gli anelli anteriori.
     scattered: numero di spine sparse fra scatter_t; scatter_density(t, phi) → peso relativo.
@@ -128,7 +142,8 @@ def spine_points(leaf, rng, rings=(), scattered=0, scatter_t=(0.0, 1.0), scatter
     T, PH = [], []
     for (t, n) in rings:
         ph = leaf.perimeter_phi(t, n) + rng.uniform(0, 2 * np.pi / max(n, 1))
-        T.append(np.full(n, t))
+        ph = ph + rng.normal(0, 0.25 * 2 * np.pi / max(n, 1), n) * (ring_jitter > 0)
+        T.append(np.full(n, t) + rng.normal(0, ring_jitter, n) if ring_jitter > 0 else np.full(n, t))
         PH.append(ph)
     if scattered:
         k = scattered * 6
@@ -198,9 +213,11 @@ def spine_mesh(length, width, points=1, thickness=None):
 
 
 # ----------------------------------------------------------------------------- crescita dei rami
-def colonize(roots, attractors, step, infl, kill, max_iter=400, fixed=None):
+def colonize(roots, attractors, step, infl, kill, max_iter=400, fixed=None, jitter=0.0, rng=None):
     """Colonizzazione dello spazio in 2D/3D. roots: (k,dim) nodi iniziali (fixed: indici dei nodi del tronco già
-    collegati fra loro, con i loro genitori). Restituisce nodi (n,dim) e genitore di ogni nodo (-1 = radice)."""
+    collegati fra loro, con i loro genitori). jitter: deviazione casuale della direzione di crescita (rami meno
+    dritti). Restituisce nodi (n,dim) e genitore di ogni nodo (-1 = radice)."""
+    rng = rng if rng is not None else np.random.default_rng(0)
     nodes = [np.asarray(r, dtype=np.float64) for r in roots]
     parent = list(fixed) if fixed is not None else [-1] * len(nodes)
     A = np.asarray(attractors, dtype=np.float64)
@@ -226,7 +243,11 @@ def colonize(roots, attractors, step, infl, kill, max_iter=400, fixed=None):
             nd = np.linalg.norm(dvec)
             if nd < 1e-6:
                 continue
-            p = nodes[jj] + step * dvec / nd
+            dvec = dvec / nd
+            if jitter > 0:
+                dvec = dvec + jitter * rng.normal(size=dvec.shape)
+                dvec /= np.linalg.norm(dvec) + 1e-12
+            p = nodes[jj] + step * dvec
             nodes.append(p)
             parent.append(jj)
             new += 1

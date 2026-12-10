@@ -1,0 +1,621 @@
+"""Scena animata del ciclo vitale di Fasciola hepatica: 72 s a 24 fotogrammi al secondo, fondo nero, camera che
+gira lentamente attorno all'organismo, che resta al centro e diventa lo stadio successivo (l'uovo, la sporocisti,
+la redia e la cisti restano indietro). Niente scritte.
+
+Si costruisce sui file di modelli/ (prima eseguire costruisci_modelli.py): gli oggetti della scena sono copie locali
+che si possono animare, mentre mesh, materiali e nodi restano collegati ai file della libreria con percorsi
+relativi. Il file della scena resta piccolo, ma va tenuto accanto alla cartella modelli/.
+
+Uso:
+    blender -b -P anima_ciclo.py -- [--anteprima 640x360] [--campioni 16]
+Salva fasciola_ciclo.blend. Per il film: aprire il file in Blender e fare Render > Render Animation (i fotogrammi
+vanno in fotogrammi/), oppure  blender -b fasciola_ciclo.blend -a
+
+Regia (tempi in secondi, gli stessi della bozza da 72 s):
+  0–6     uovo: dalle cellule vitelline al miracidio formato
+  6–8     si apre l'opercolo, il miracidio esce e lascia indietro l'uovo
+  8–14    il miracidio nuota ruotando sul suo asse
+  14–18   perde le placche ciliate e diventa sporocisti
+  18–22   la sporocisti cresce; dentro maturano le redie
+  22–26   una redia esce dalla parete, la sporocisti resta indietro
+  26–28   la redia cresce (circa 2 mm): dentro, cercarie ed embrioni
+  28–32   una cercaria esce dal poro di nascita
+  32–37   la cercaria nuota battendo la coda
+  37–42   perde la coda, si arrotonda e si chiude nella cisti (metacercaria)
+  42–49   la parete esterna si consuma, la giovane esce dal tappo ventrale; la cisti resta indietro
+  49–61   la giovane cresce fino all'adulto (25 mm): la camera si allontana
+  61–67   uova dal poro genitale
+  67–72   la camera scende su un uovo: il film ricomincia
+"""
+import math
+import os
+import sys
+
+QUI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, QUI)
+
+import bpy  # noqa: E402
+import addon_utils  # noqa: E402
+from mathutils import Matrix, Quaternion, Vector  # noqa: E402
+
+from fb import gn, rig  # noqa: E402
+
+FPS = 24
+T_TOTAL = 72.0
+NF = int(round(T_TOTAL * FPS))
+TURNS = 2
+FILE = os.path.join(QUI, 'fasciola_ciclo.blend')
+
+TL = dict(
+    egg_dev0=0.6, egg_dev1=5.2,
+    cap0=6.15, cap1=6.6,
+    exit0=6.3, exit1=8.2,
+    shed0=14.65, shed1=16.6,
+    spor0=16.3, spor1=17.9, sg2=21.8,
+    rx0=21.9, rx1=24.3, rc1=25.6, rg1=28.3,
+    cx0=28.4, cx1=30.7, cc1=31.9, sw1=37.3,
+    td0=37.65, td1=39.75, ct0=37.9, ct1=40.1, cy0=38.8, cy1=41.5,
+    dig0=44.0, ex0=45.8, ex1=48.8, jc1=50.2,
+    gr0=52.7, gr3=60.7,
+    eg0=63.1, eg1=66.8,
+    lp0=67.0,
+)
+
+# ampiezza dell'inquadratura (µm al centro della scena), interpolata in scala logaritmica
+W_KEYS = [(0.0, 250.0), (TL['spor1'], 260.0), (TL['sg2'], 600.0), (TL['rx0'], 600.0), (TL['rx1'], 640.0),
+          (TL['rc1'], 330.0), (TL['rg1'], 3800.0), (TL['cx1'], 3800.0), (TL['cc1'], 1700.0), (TL['sw1'], 1700.0),
+          (TL['ct1'], 700.0), (TL['cy1'], 520.0), (TL['ex0'], 520.0), (TL['ex1'], 680.0), (TL['jc1'], 580.0),
+          (TL['gr0'], 580.0), (TL['gr3'], 46000.0), (TL['lp0'], 46000.0), (T_TOTAL, 250.0)]
+
+# rotazione comune degli organismi: asse anteriore (+Y del modello) lungo +X del mondo, dorso (+Z) verso +Y,
+# così la camera, che gira attorno all'asse Z, li vede di dorso, di fianco, di fronte e di ventre
+RM = Matrix(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)))
+
+
+# ----------------------------------------------------------------------------------------------- utilità
+def sstep(x):
+    x = min(max(x, 0.0), 1.0)
+    return x * x * (3 - 2 * x)
+
+
+def ramp(t, a, b):
+    return sstep((t - a) / (b - a))
+
+
+def lerp(a, b, w):
+    return a + (b - a) * w
+
+
+def logkeys(keys, t):
+    if t <= keys[0][0]:
+        return keys[0][1]
+    for (t0, v0), (t1, v1) in zip(keys, keys[1:]):
+        if t <= t1:
+            w = ramp(t, t0, t1)
+            return math.exp(lerp(math.log(v0), math.log(v1), w))
+    return keys[-1][1]
+
+
+def fade(t, keys):
+    """keys = [(t, valore), ...]: valore a gradini raccordati (smoothstep) fra le chiavi."""
+    if t <= keys[0][0]:
+        return keys[0][1]
+    for (t0, v0), (t1, v1) in zip(keys, keys[1:]):
+        if t <= t1:
+            return lerp(v0, v1, ramp(t, t0, t1))
+    return keys[-1][1]
+
+
+def mat(R=None, t=(0, 0, 0), s=1.0):
+    M = Matrix.Translation(Vector(t))
+    if R is not None:
+        M = M @ (R.to_4x4() if len(R) == 3 else R)
+    if isinstance(s, (int, float)):
+        return M @ Matrix.Scale(float(s), 4)
+    return M @ Matrix.Diagonal((s[0], s[1], s[2], 1.0))
+
+
+def rot(axis, ang):
+    return Matrix.Rotation(ang, 3, Vector(axis))
+
+
+def frame_from(y, zhint):
+    y = Vector(y).normalized()
+    z = Vector(zhint) - Vector(zhint).dot(y) * y
+    if z.length < 1e-6:
+        z = Vector((0, 0, 1)) - y.z * y
+    z.normalize()
+    x = y.cross(z)
+    return Matrix((x, y, z)).transposed()
+
+
+def catmull(P, u):
+    """Punto su una spline di Catmull-Rom per i punti P (lista di Vector), u in [0, 1]."""
+    n = len(P) - 1
+    x = min(max(u, 0.0), 1.0) * n
+    i = min(int(x), n - 1)
+    f = x - i
+    p0 = P[max(i - 1, 0)]
+    p1, p2 = P[i], P[i + 1]
+    p3 = P[min(i + 2, n)]
+    return 0.5 * ((2 * p1) + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f +
+                  (-p0 + 3 * p1 - 3 * p2 + p3) * f ** 3)
+
+
+# ----------------------------------------------------------------------------------------------- caricamento
+def carica(nome_file, titolo, coll, togli=()):
+    """Collega la collezione del modello e ne fa copie locali degli oggetti (dati collegati). Restituisce un
+    dizionario nome dell'oggetto nella libreria -> oggetto locale."""
+    path = os.path.join(QUI, 'modelli', nome_file + '.blend')
+    with bpy.data.libraries.load(path, link=True, relative=True) as (src, dst):
+        dst.collections = [titolo + ' · modello']
+    lc = dst.collections[0]
+
+    def depth(o):
+        d, p = 0, o.parent
+        while p is not None:
+            d, p = d + 1, p.parent
+        return d
+
+    obs = sorted(lc.all_objects, key=depth)
+    mappa = {}
+    for ob in obs:
+        if any(s in ob.name for s in togli):
+            continue
+        if ob.parent is not None and ob.parent.name not in mappa:
+            continue
+        new = bpy.data.objects.new(ob.name, ob.data)
+        coll.objects.link(new)
+        if ob.type == 'EMPTY':
+            new.empty_display_type = ob.empty_display_type
+            new.empty_display_size = ob.empty_display_size
+        if ob.parent is not None:
+            new.parent = mappa[ob.parent.name]
+            new.matrix_parent_inverse = ob.matrix_parent_inverse.copy()
+        new.matrix_basis = ob.matrix_basis.copy()
+        new.hide_render = ob.hide_render
+        new.hide_viewport = ob.hide_viewport
+        for a in ('visible_camera', 'visible_shadow', 'visible_diffuse', 'visible_glossy',
+                  'visible_transmission', 'visible_volume_scatter'):
+            setattr(new, a, getattr(ob, a))
+        for k in ob.keys():
+            new[k] = ob[k]
+        mappa[ob.name] = new
+    for ob in obs:
+        new = mappa.get(ob.name)
+        if new is None:
+            continue
+        for m in ob.modifiers:
+            m2 = new.modifiers.new(m.name, m.type)
+            if m.type == 'NODES':
+                m2.node_group = m.node_group
+                for it in m.node_group.interface.items_tree:
+                    if getattr(it, 'in_out', None) != 'INPUT' or it.socket_type == 'NodeSocketGeometry':
+                        continue
+                    try:
+                        v = gn.get_input(m, it.name)
+                        if isinstance(v, bpy.types.Object) and v.name in mappa:
+                            v = mappa[v.name]
+                        gn.set_input(m2, it.name, v)
+                    except Exception:
+                        pass
+            else:
+                for p in m.bl_rna.properties:
+                    if p.is_readonly or p.identifier in {'name', 'type'}:
+                        continue
+                    try:
+                        setattr(m2, p.identifier, getattr(m, p.identifier))
+                    except Exception:
+                        pass
+    return mappa
+
+
+def radice(mappa):
+    return [o for o in mappa.values() if o.parent is None and o.type == 'EMPTY'][0]
+
+
+def sel(mappa, *chiavi, escludi=()):
+    return [o for n, o in mappa.items() if o.type != 'EMPTY' and any(k in n for k in chiavi)
+            and not any(e in n for e in escludi)]
+
+
+def tutti(mappa):
+    return [o for o in mappa.values() if o.type != 'EMPTY']
+
+
+def sotto(ob):
+    return [o for o in ob.children_recursive if o.type != 'EMPTY']
+
+
+# ----------------------------------------------------------------------------------------------- animazione
+class Regia:
+    """Raccoglie le funzioni del tempo (posa, svanito, addensa) e alla fine scrive le chiavi, togliendo quelle
+    che l'interpolazione lineare ricostruisce già."""
+
+    def __init__(self):
+        self.pose = {}        # oggetto -> funzione t -> Matrix (matrix_basis)
+        self.props = {}       # (oggetto, nome) -> funzione t -> valore
+
+    def posa(self, ob, fn):
+        self.pose[ob] = fn
+
+    def svanito(self, obs, keys):
+        for ob in obs:
+            self.props[(ob, 'svanito')] = (lambda t, k=keys: fade(t, k))
+
+    def svanito_fn(self, obs, fn):
+        for ob in obs:
+            self.props[(ob, 'svanito')] = fn
+
+    def addensa(self, obs, scala_fn):
+        for ob in obs:
+            self.props[(ob, 'addensa')] = (lambda t, f=scala_fn: 1.0 / max(f(t), 1e-6) - 1.0)
+
+    @staticmethod
+    def _ridotti(vals, eps):
+        keep = [0]
+        for i in range(1, len(vals) - 1):
+            if abs(vals[i] - 0.5 * (vals[i - 1] + vals[i + 1])) > eps or \
+                    (vals[i] != vals[i - 1]) != (vals[i + 1] != vals[i]):
+                keep.append(i)
+        keep.append(len(vals) - 1)
+        return keep
+
+    def scrivi(self):
+        frames = list(range(1, NF + 1))
+        ts = [(f - 1) / FPS for f in frames]
+        nascosti = {ob for (ob, nome) in self.props if ob.hide_render}     # forme da istanziare: restano nascoste
+        for (ob, nome), fn in self.props.items():
+            vals = [float(fn(t)) for t in ts]
+            for i in self._ridotti(vals, 1e-4):
+                ob[nome] = vals[i]
+                ob.keyframe_insert('["%s"]' % nome, frame=frames[i])
+            if nome == 'svanito' and ob not in nascosti:
+                vis = [v < 0.999 for v in vals]
+                prev = None
+                for i, v in enumerate(vis):
+                    if v != prev:
+                        ob.hide_render = not v
+                        ob.keyframe_insert('hide_render', frame=frames[i])
+                        prev = v
+        for ob, fn in self.pose.items():
+            ob.rotation_mode = 'QUATERNION'
+            L, Q, S = [], [], []
+            qprev = None
+            for t in ts:
+                loc, q, s = fn(t).decompose()
+                if qprev is not None and qprev.dot(q) < 0:
+                    q = -q
+                qprev = q
+                L.append(loc)
+                Q.append(q)
+                S.append(s)
+            for path, seq, n in (('location', L, 3), ('rotation_quaternion', Q, 4), ('scale', S, 3)):
+                for c in range(n):
+                    vals = [float(v[c]) for v in seq]
+                    eps = {'location': 1e-3, 'rotation_quaternion': 1e-5, 'scale': 1e-5}[path]
+                    for i in self._ridotti(vals, eps):
+                        getattr(ob, path)[c] = vals[i]
+                        ob.keyframe_insert(path, index=c, frame=frames[i])
+
+
+# ----------------------------------------------------------------------------------------------- scena
+def opzioni():
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    o = {'anteprima': None, 'campioni': 64}
+    i = 0
+    while i < len(argv):
+        if argv[i] == '--anteprima':
+            w, h = argv[i + 1].split('x')
+            o['anteprima'] = (int(w), int(h))
+            i += 1
+        elif argv[i] == '--campioni':
+            o['campioni'] = int(argv[i + 1])
+            i += 1
+        i += 1
+    return o
+
+
+def costruisci(o):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    addon_utils.enable('cycles', default_set=True)
+    prefs = bpy.context.preferences
+    prefs.filepaths.save_version = 0
+    prefs.edit.keyframe_new_interpolation_type = 'LINEAR'
+    sc = bpy.context.scene
+    sc.name = 'Ciclo di Fasciola hepatica'
+    bpy.ops.wm.save_as_mainfile(filepath=FILE)          # serve un percorso per i collegamenti relativi
+    rig.render_settings(sc, samples=o['campioni'], res=(1280, 720))
+    rig.black_world(sc)
+    sc.cycles.volume_bounces = 4
+    sc.render.use_persistent_data = True
+    sc.render.fps = FPS
+    sc.frame_start, sc.frame_end = 1, NF
+    sc.render.image_settings.file_format = 'PNG'
+    sc.render.filepath = '//fotogrammi/f_'
+    R = Regia()
+    C = {}
+
+    def coll(nome):
+        c = bpy.data.collections.new(nome)
+        sc.collection.children.link(c)
+        return c
+
+    # ---------------------------------------------------------------- uovo e miracidio
+    U = carica('01_uovo', 'Uovo', coll('01 uovo'))
+    E = carica('02_uovo_embrionato', 'Uovo embrionato', coll('02 embrione e miracidio'),
+               togli=('uovo · guscio', 'uovo · opercolo'))
+    ru, re_ = radice(U), radice(E)
+    ru.matrix_basis = mat(RM)
+    re_.matrix_basis = mat(RM)
+    R.svanito(sel(U, 'cellule vitelline', 'cellula uovo', 'nucleo'),
+              [(TL['egg_dev0'], 0.0), (TL['egg_dev1'], 1.0)])
+    R.svanito(sel(U, 'guscio', 'opercolo'), [(9.5, 0.0), (12.0, 1.0)])
+    R.svanito(sel(E, 'cuscinetto', 'resti vitellini'),
+              [(TL['egg_dev0'] + 1.5, 1.0), (TL['egg_dev1'], 0.0), (9.5, 0.0), (12.0, 1.0)])
+    # l'opercolo si apre sul suo cardine (l'origine dell'oggetto è sul bordo)
+    oper = U['uovo · opercolo']
+    B0 = oper.matrix_basis.copy()
+    R.posa(oper, lambda t: B0 @ mat(rot((1, 0, 0), 1.75 * ramp(t, TL['cap0'], TL['cap1']))))
+    mir = E['Miracidio']
+    M0 = mir.matrix_basis.copy()
+    p_in = M0.to_translation()
+    s_in = M0.to_scale()[0]
+    M_POS = Vector((0.0, 230.0, 0.0))                     # nel sistema dell'uovo: 230 µm davanti
+
+    def posa_miracidio(t):
+        w = ramp(t, TL['exit0'], TL['exit1'])
+        p = p_in.lerp(M_POS, w)
+        s = lerp(s_in, 1.0, ramp(t, TL['exit0'], TL['exit1'] + 0.8))
+        # nuota ruotando attorno al suo asse (circa un giro ogni 3 s), con l'asse che oscilla appena
+        a = 2 * math.pi / 3.0 * max(0.0, t - TL['exit0']) * (1 - 0.5 * ramp(t, TL['shed0'], TL['spor1']))
+        prec = 0.06 * ramp(t, TL['exit1'], TL['exit1'] + 1.0) * math.sin(2 * math.pi * t / 3.0)
+        Rr = rot((0, 0, 1), prec) @ rot((0, 1, 0), a)
+        return mat(Rr, p, s)
+    R.posa(mir, posa_miracidio)
+    pelle = sel(E, 'epidermide', 'ciglia', 'forma · ciglio')
+    interno = [o for o in sotto(mir) if o not in pelle]
+    for ob in sel(E, 'epidermide', 'ciglia'):
+        B = ob.matrix_basis.copy()
+        R.posa(ob, lambda t, B=B: B @ mat(None, (0, 0, 0), 1.0 + 0.14 * ramp(t, TL['shed0'], TL['shed1'])))
+    nasce = [(TL['egg_dev0'] + 1.5, 1.0), (TL['egg_dev1'], 0.0)]        # l'embrione prende forma nell'uovo
+    R.svanito(pelle, nasce + [(TL['shed0'], 0.0), (TL['shed1'], 1.0)])
+    R.svanito(interno, nasce + [(TL['spor0'], 0.0), (TL['spor1'], 1.0)])
+    C['M'] = RM @ M_POS                                   # posizione del miracidio nel mondo
+
+    # ---------------------------------------------------------------- sporocisti
+    S = carica('04_sporocisti', 'Sporocisti', coll('04 sporocisti'))
+    rs = radice(S)
+
+    def scala_spor(t):
+        return lerp(0.42, 1.0, ramp(t, TL['spor0'], TL['sg2']))
+    R.posa(rs, lambda t: mat(RM, C['M'], scala_spor(t)))
+    R.addensa(tutti(S), scala_spor)
+    r1 = S['sporocisti · redia 1']
+    B1 = r1.matrix_basis.copy()
+    ax1 = B1.to_3x3() @ Vector((0, 1, 0))
+
+    def posa_r1(t):
+        d = 255.0 * ramp(t, TL['rx0'], TL['rx1'])
+        wig = 0.05 * math.sin(2 * math.pi * t / 1.3) * ramp(t, TL['rx0'], TL['rx0'] + 0.5) * \
+            (1 - ramp(t, TL['rx1'], TL['rc1']))
+        return mat(None, ax1 * d) @ B1 @ mat(rot((0, 0, 1), wig))
+    R.posa(r1, posa_r1)
+    parete_s = sel(S, 'parete', 'macchie')
+    cont_s = sel(S, 'redie', 'masse', escludi=('redia 1',))
+    red1 = sotto(r1)
+    R.svanito(parete_s, [(TL['spor0'], 1.0), (TL['spor1'], 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
+    R.svanito(cont_s, [(TL['spor1'], 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
+    R.svanito(red1, [(TL['spor1'], 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 0.9, 1.0)])
+    # posa finale della redia 1 nel mondo
+    W_S = mat(RM, C['M'], 1.0)
+    W_R1 = W_S @ posa_r1(TL['rx1'] + 3.0)
+    C['R1'] = W_R1.to_translation()
+    R_R1 = W_R1.to_3x3().normalized()
+
+    # ---------------------------------------------------------------- redia
+    D = carica('05_redia', 'Redia', coll('05 redia'))
+    rd = radice(D)
+    s_r0 = float(r1.get('lunghezza_um', 150.0)) / 2000.0 * W_R1.to_scale()[0]
+
+    def scala_redia(t):
+        return math.exp(lerp(math.log(s_r0), 0.0, ramp(t, TL['rc1'], TL['rg1'])))
+    R.posa(rd, lambda t: mat(R_R1, C['R1'], scala_redia(t)))
+    R.addensa(tutti(D), scala_redia)
+    c1 = D['redia · cercaria 1']
+    cerc1 = sotto(c1)
+    parete_r = sel(D, 'redia · corpo', 'redia · faringe', 'redia · intestino')
+    cont_r = [o for o in tutti(D) if o not in parete_r and o not in cerc1]
+    R.svanito(parete_r, [(TL['rc1'], 1.0), (TL['rc1'] + 0.9, 0.0), (31.5, 0.0), (33.5, 1.0)])
+    R.svanito(cont_r, [(TL['rc1'] + 0.5, 1.0), (TL['rg1'] - 0.3, 0.0), (31.5, 0.0), (33.5, 1.0)])
+    # la cercaria 1 esce dal poro di nascita (lato -X della redia, all'altezza 0,835 L) e si allinea al mondo
+    C0 = c1.matrix_basis.copy()
+    p0 = C0.to_translation()
+    q0 = C0.to_quaternion()
+    sc0 = C0.to_scale()[0]
+    poro = Vector((-187.6, 670.0, -8.6))
+    path = [p0, Vector((-120.0, 630.0, -6.0)), poro, Vector((-330.0, 700.0, -6.0)), Vector((-560.0, 720.0, 0.0))]
+    W_RD = mat(R_R1, C['R1'], 1.0)
+    q_fin = (W_RD.to_3x3().inverted() @ RM).to_quaternion()
+
+    def posa_c1(t):
+        u = ramp(t, TL['cx0'], TL['cx1'])
+        p = catmull(path, u)
+        tan = catmull(path, min(u + 0.02, 1.0)) - catmull(path, max(u - 0.02, 0.0))
+        q_path = frame_from(tan if tan.length > 1e-6 else Vector((-1, 0, 0)),
+                            C0.to_3x3() @ Vector((0, 0, 1))).to_quaternion()
+        q = q0.slerp(q_path, ramp(t, TL['cx0'], TL['cx0'] + 0.7))
+        q = q.slerp(q_fin, ramp(t, TL['cx1'] - 0.3, TL['cx1'] + 0.5))
+        s = lerp(sc0, 1.0, ramp(t, TL['cx1'], TL['cx1'] + 0.5))
+        return mat(q.to_matrix(), p, s)
+    R.posa(c1, posa_c1)
+    R.svanito(cerc1, [(TL['rc1'] + 0.5, 1.0), (TL['rg1'] - 0.3, 0.0), (TL['cx1'] + 0.5, 0.0),
+                      (TL['cx1'] + 1.2, 1.0)])
+    W_C1 = W_RD @ posa_c1(TL['cx1'] + 0.5)
+    C['C'] = W_C1.to_translation()
+
+    # ---------------------------------------------------------------- cercaria libera
+    K = carica('06_cercaria', 'Cercaria', coll('06 cercaria'))
+    rk = radice(K)
+    for ob in sel(K, 'coda', 'papille'):
+        for m in ob.modifiers:
+            if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
+                gn.set_input(m, 'Velocità', 2 * math.pi * 2.5)       # 2,5 battiti al secondo
+    R.posa(rk, lambda t: mat(RM, C['C'], 1.0) @ mat(rot((0, 0, 1), 0.05 * math.sin(2 * math.pi * 2.5 * t + 2.0))))
+    coda = sel(K, 'coda', 'papille')
+    corpo_k = [o for o in tutti(K) if o not in coda and not o.hide_render]
+    # il corpo si arrotonda attorno a un perno (figlio della radice)
+    perno = bpy.data.objects.new('cercaria · perno del corpo', None)
+    rk.users_collection[0].objects.link(perno)
+    perno.parent = rk
+    for ob in corpo_k:
+        Mw = ob.matrix_basis.copy()
+        ob.parent = perno
+        ob.matrix_parent_inverse = Matrix.Identity(4)
+        ob.matrix_basis = Mw
+    R.posa(perno, lambda t: mat(None, (0, 0, 0), (lerp(1.0, 1.08, ramp(t, TL['ct0'], TL['ct1'])),
+                                                  lerp(1.0, 0.78, ramp(t, TL['ct0'], TL['ct1'])),
+                                                  lerp(1.0, 1.15, ramp(t, TL['ct0'], TL['ct1'])))))
+    base = Vector((0.0, -132.0, 0.0))
+    for ob in coda:
+        B = ob.matrix_basis.copy()
+
+        def posa_coda(t, B=B):
+            w = ramp(t, TL['td0'], TL['td1'])
+            return mat(None, base + Vector((0.0, -260.0 * w, 30.0 * w))) @ \
+                mat(rot((0, 0, 1), 0.7 * w)) @ mat(None, -base) @ B
+        R.posa(ob, posa_coda)
+    R.svanito(coda, [(TL['cx1'] + 0.5, 1.0), (TL['cx1'] + 1.2, 0.0), (TL['td0'] + 1.0, 0.0), (TL['td1'] + 0.6, 1.0)])
+    R.svanito(corpo_k, [(TL['cx1'] + 0.5, 1.0), (TL['cx1'] + 1.2, 0.0), (TL['cy0'] + 1.0, 0.0), (TL['cy1'], 1.0)])
+
+    # ---------------------------------------------------------------- metacercaria
+    Mt = carica('07_metacercaria', 'Metacercaria', coll('07 metacercaria'))
+    rm = radice(Mt)
+    # cupola: asse +Z del modello verso -X del mondo, così il tappo ventrale (alla base) guarda avanti (+X)
+    RC = Matrix(((0.0, 0.0, -1.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    P0 = C['C'] + Vector((62.0, 0.0, 0.0))
+    R.posa(rm, lambda t: mat(RC, P0, lerp(1.3, 1.0, ramp(t, TL['cy0'], TL['cy1']))))
+    R.addensa(tutti(Mt), lambda t: lerp(1.3, 1.0, ramp(t, TL['cy0'], TL['cy1'])))
+    dentro = sotto(Mt['metacercaria · giovane'])
+    esterna = sel(Mt, 'parete esterna')
+    interna = sel(Mt, 'cisti interna')
+    R.svanito(esterna, [(TL['cy0'], 1.0), (TL['cy1'], 0.0), (TL['dig0'], 0.0), (TL['ex0'], 0.55),
+                        (TL['ex1'] + 0.2, 0.55), (TL['jc1'] + 0.8, 1.0)])
+    R.svanito(interna, [(TL['cy0'] + 0.4, 1.0), (TL['cy1'], 0.0), (TL['ex1'] + 0.2, 0.0), (TL['jc1'] + 0.8, 1.0)])
+    R.svanito(dentro, [(TL['cy0'] + 1.0, 1.0), (TL['cy1'], 0.0), (TL['ex0'], 0.0), (TL['ex0'] + 1.0, 1.0)])
+    plug = P0 + Vector((-16.0, 0.0, 0.0))
+
+    # ---------------------------------------------------------------- giovane e adulto
+    G = carica('08_giovane', 'Giovane (NEJ)', coll('08 giovane'))
+    rg = radice(G)
+    J = plug + Vector((330.0, 0.0, 0.0))
+    C['J'] = J
+
+    def taglia(t):                                       # lunghezza del verme (µm) durante la crescita
+        return math.exp(lerp(math.log(290.0), math.log(25000.0), ramp(t, TL['gr0'], TL['gr3'])))
+
+    def posa_giovane(t):
+        w = ramp(t, TL['ex0'], TL['ex1'])
+        p = (plug + Vector((-60.0, 0.0, 0.0))).lerp(J, w)
+        wob = 0.08 * math.sin(2 * math.pi * t / 2.2) * ramp(t, TL['ex0'] + 0.5, TL['ex1'])
+        return mat(RM @ rot((0, 0, 1), wob), p, taglia(t) / 290.0)
+    R.posa(rg, posa_giovane)
+    R.addensa(tutti(G), lambda t: taglia(t) / 290.0)
+    R.svanito(tutti(G), [(TL['ex0'], 1.0), (TL['ex0'] + 0.8, 0.0), (55.4, 0.0), (57.2, 1.0)])
+
+    A = carica('09_adulto', 'Adulto', coll('09 adulto'))
+    ra = radice(A)
+    R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / 25000.0)))
+    R.addensa(tutti(A), lambda t: min(1.0, taglia(t) / 25000.0))
+    R.svanito(tutti(A), [(55.0, 1.0), (56.8, 0.0), (68.5, 0.0), (71.0, 1.0)])
+
+    # ---------------------------------------------------------------- uova dal poro genitale
+    PG = J + RM @ Vector((0.0, 8700.0, -401.0))
+    N_UOVA = 9
+    scelto = 4
+    EF = PG + Vector((700.0, -1700.0, 350.0))           # dove si ferma l'uovo su cui scende la camera
+    C['EF'] = EF
+    import random
+    rnd = random.Random(7)
+    for k in range(N_UOVA):
+        Uk = carica('01_uovo', 'Uovo', coll('10 uova') if k == 0 else bpy.data.collections['10 uova'])
+        rk_ = radice(Uk)
+        t0 = TL['eg0'] + k * (TL['eg1'] - TL['eg0']) / N_UOVA
+        q_r = Quaternion(Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))).normalized(),
+                         rnd.uniform(0, math.pi))
+        if k == scelto:
+            dest = EF
+        else:
+            ang = 2 * math.pi * k / N_UOVA
+            dest = PG + Vector((900.0 * math.cos(ang) + rnd.uniform(-300, 300), -1500.0 - rnd.uniform(0, 1500),
+                                900.0 * math.sin(ang)))
+
+        def posa_uovo(t, t0=t0, dest=dest, q_r=q_r, k=k):
+            u = ramp(t, t0, (T_TOTAL - 1.0) if k == scelto else t0 + 4.5)
+            p = PG.lerp(dest, 1 - (1 - u) ** 2)
+            q = q_r.slerp(RM.to_quaternion(), ramp(t, TL['lp0'], T_TOTAL - 1.0)) if k == scelto else q_r
+            return mat(q.to_matrix(), p, 1.0)
+        R.posa(rk_, posa_uovo)
+        if k == scelto:
+            R.svanito(tutti(Uk), [(t0, 1.0), (t0 + 0.3, 0.0)])
+        else:
+            R.svanito(tutti(Uk), [(t0, 1.0), (t0 + 0.3, 0.0), (70.0, 0.0), (71.5, 1.0)])
+
+    # ---------------------------------------------------------------- camera
+    cams = bpy.data.collections.new('Camera e luci')
+    sc.collection.children.link(cams)
+    cam_data = bpy.data.cameras.new('Camera')
+    cam_data.sensor_fit = 'VERTICAL'
+    cam_data.angle_y = math.radians(24.0)
+    cam = bpy.data.objects.new('Camera', cam_data)
+    cams.objects.link(cam)
+    sc.camera = cam
+    rig.darkfield_lights(cams, cam)
+    hfov_t = math.tan(math.radians(24.0) / 2) * 16 / 9
+    W_END = W_KEYS[-1][1]
+    W_LP = logkeys(W_KEYS, TL['lp0'])
+
+    FOCUS = [(0.0, Vector((0, 0, 0))), (6.5, Vector((0, 0, 0))), (9.0, C['M']), (TL['rx1'], C['M']),
+             (TL['rc1'], C['R1']), (TL['cx1'], C['R1']), (TL['cc1'], C['C']), (TL['ex0'], C['C']),
+             (TL['jc1'], C['J']), (TL['lp0'], C['J'])]
+
+    def focus(t):
+        if t >= TL['lp0']:
+            # la camera scende verso l'uovo: il punto mira si sposta in proporzione all'inquadratura
+            w = (logkeys(W_KEYS, t) - W_END) / (W_LP - W_END)
+            return C['EF'] + (C['J'] - C['EF']) * w
+        for (t0, a), (t1, b) in zip(FOCUS, FOCUS[1:]):
+            if t <= t1:
+                return a.lerp(b, ramp(t, t0, t1))
+        return FOCUS[-1][1]
+
+    def posa_camera(t):
+        th = 0.55 + 2 * math.pi * TURNS * t / T_TOTAL
+        el = 0.30 + 0.08 * math.sin(2 * math.pi * t / (T_TOTAL / 2) + 0.4)
+        d = logkeys(W_KEYS, t) / (2 * hfov_t)
+        f = focus(t)
+        pos = f + d * Vector((math.cos(el) * math.cos(th), math.cos(el) * math.sin(th), math.sin(el)))
+        q = (f - pos).to_track_quat('-Z', 'Y')
+        return mat(q.to_matrix(), pos, 1.0)
+    R.posa(cam, posa_camera)
+
+    # piani di ritaglio della camera: seguono la distanza
+    for f in range(1, NF + 1, 6):
+        t = (f - 1) / FPS
+        d = logkeys(W_KEYS, t) / (2 * hfov_t)
+        cam_data.clip_start = d * 0.02
+        cam_data.clip_end = d * 40.0
+        cam_data.keyframe_insert('clip_start', frame=f)
+        cam_data.keyframe_insert('clip_end', frame=f)
+
+    R.scrivi()
+    sc.frame_set(1)
+    if o['anteprima']:
+        sc.render.resolution_x, sc.render.resolution_y = o['anteprima']
+    bpy.ops.wm.save_as_mainfile(filepath=FILE, compress=True, relative_remap=True)
+    print('salvato', FILE, '%.1f MB' % (os.path.getsize(FILE) / 1e6))
+    return sc
+
+
+if __name__ == '__main__':
+    costruisci(opzioni())

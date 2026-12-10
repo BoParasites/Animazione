@@ -198,28 +198,62 @@ def taubin(v, f, iters=10, lam=0.5, mu=-0.53):
     return v
 
 
+def voronoi_field(centers, X, Y, Z, gap=1.2, chunk=2_000_000):
+    """Campo con segno delle cellule di Voronoi (negativo dentro una cellula, a gap/2 dal piano che la separa
+    dalla vicina più prossima)."""
+    from scipy.spatial import cKDTree
+    C = np.asarray(centers, dtype=np.float64)
+    tree = cKDTree(C)
+    X, Y, Z = np.broadcast_arrays(X, Y, Z)
+    shape = X.shape
+    Xf, Yf, Zf = X.reshape(-1), Y.reshape(-1), Z.reshape(-1)
+    cell = np.empty(Xf.shape, dtype=np.float32)
+    for a in range(0, len(Xf), chunk):
+        P = np.stack([Xf[a:a + chunk], Yf[a:a + chunk], Zf[a:a + chunk]], -1)
+        d, j = tree.query(P, k=2)
+        sep = np.linalg.norm(C[j[:, 0]] - C[j[:, 1]], axis=1)
+        bdist = (d[:, 1] ** 2 - d[:, 0] ** 2) / (2 * np.maximum(sep, 1e-9))
+        cell[a:a + chunk] = 0.5 * gap - bdist
+    return cell.reshape(shape), tree
+
+
 def voronoi_cells(centers, inside, lo, hi, h, gap=1.2, smooth=6):
     """Cellule poliedriche accostate (come le cellule vitelline in un uovo o le cellule di una massa germinale).
     centers: (n,3); inside(X,Y,Z) → distanza con segno del contenitore (negativa dentro).
     Ogni cellula è la sua regione di Voronoi ristretta di gap/2 dai vicini; gli spigoli si arrotondano con la
     levigatura della mesh. Restituisce vertici, facce e l'indice della cellula per vertice."""
-    C = np.asarray(centers, dtype=np.float64)
     g = Grid(lo, hi, h)
     sl, X, Y, Z = g.all()
-    P = np.stack(np.broadcast_arrays(X, Y, Z), -1).reshape(-1, 3)
-    d2 = ((P[:, None, :] - C[None, :, :]) ** 2).sum(-1)
-    o = np.argsort(d2, axis=1)[:, :2]
-    i1, i2 = o[:, 0], o[:, 1]
-    a = d2[np.arange(len(P)), i1]
-    b = d2[np.arange(len(P)), i2]
-    sep = np.linalg.norm(C[i1] - C[i2], axis=1)
-    bdist = (b - a) / (2 * np.maximum(sep, 1e-9))        # distanza dal piano che separa le due cellule
-    cell = (0.5 * gap - bdist).reshape(g.d.shape)
-    cont = inside(X, Y, Z)
+    cell, tree = voronoi_field(centers, X, Y, Z, gap)
+    cont = inside(*np.broadcast_arrays(X, Y, Z))
     g.d[...] = np.maximum(cell, cont).astype(np.float32)
     v, f = g.mesh()
     if smooth:
         v = taubin(v, f, iters=smooth)
-    # cellula di appartenenza di ogni vertice
-    lab = np.argmin(((v[:, None, :] - C[None, :, :]) ** 2).sum(-1), axis=1)
+    lab = tree.query(v)[1] if len(v) else np.zeros(0, int)
     return v, f, lab
+
+
+def dart_throw(region, X, Y, Z, n_max, r_min, rng, margin=0.0, oversample=40):
+    """Punti sparsi a distanza minima r_min dentro una regione data come campo su una griglia (negativo dentro,
+    con almeno margin di profondità)."""
+    from scipy.spatial import cKDTree
+    X, Y, Z = np.broadcast_arrays(X, Y, Z)
+    ok = np.nonzero(region.reshape(-1) < -margin)[0]
+    if len(ok) == 0:
+        return np.zeros((0, 3))
+    pick = rng.choice(ok, size=min(len(ok), n_max * oversample), replace=False)
+    cand = np.stack([X.reshape(-1)[pick], Y.reshape(-1)[pick], Z.reshape(-1)[pick]], -1)
+    pts = []
+    tree, n_tree = None, 0
+    for p in cand:
+        if tree is not None and tree.query(p)[0] < r_min:
+            continue
+        if len(pts) > n_tree and np.min(np.linalg.norm(np.asarray(pts[n_tree:]) - p, axis=1)) < r_min:
+            continue
+        pts.append(p)
+        if len(pts) >= n_max:
+            break
+        if len(pts) - n_tree >= 64:
+            tree, n_tree = cKDTree(np.asarray(pts)), len(pts)
+    return np.asarray(pts)

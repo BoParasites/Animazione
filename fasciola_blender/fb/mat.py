@@ -6,6 +6,10 @@ rifrazioni doppie. Densità in 1/µm: una densità d su uno spessore s dà una p
 """
 import bpy
 
+# Gli organismi sono in acqua: conta l'indice relativo (tessuto ~1,38 / acqua 1,333 ≈ 1,04), quindi i riflessi
+# sono deboli tranne di taglio. Gli indici passati alle funzioni sono assoluti; qui si dividono per l'acqua.
+WATER = 1.333
+
 
 def _set(node, name, value):
     s = node.inputs.get(name)
@@ -59,6 +63,96 @@ def _granules(nt, scale_um, contrast, loc=(-600, -300), offset=0.0):
     return mr.outputs['Result']
 
 
+def _cells(nt, size_um, floor, loc=(-600, 200), offset=0.0):
+    """Trama di cellule accostate (Voronoi, distanza dal bordo): 1 dentro le cellule, floor sulle pareti."""
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    tc.location = (loc[0] - 400, loc[1])
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.location = (loc[0] - 200, loc[1])
+    k = 1.0 / size_um
+    mp.inputs['Scale'].default_value = (k, k, k)
+    mp.inputs['Location'].default_value = (offset, -offset, 0.5 * offset)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    vo = nt.nodes.new('ShaderNodeTexVoronoi')
+    vo.location = loc
+    vo.feature = 'DISTANCE_TO_EDGE'
+    nt.links.new(mp.outputs['Vector'], vo.inputs['Vector'])
+    mr = nt.nodes.new('ShaderNodeMapRange')
+    mr.location = (loc[0] + 200, loc[1])
+    mr.inputs['From Min'].default_value = 0.0
+    mr.inputs['From Max'].default_value = 0.12
+    mr.inputs['To Min'].default_value = floor
+    mr.inputs['To Max'].default_value = 1.0
+    nt.links.new(vo.outputs['Distance'], mr.inputs['Value'])
+    return mr.outputs['Result']
+
+
+def _mottle(nt, size_um, amount, loc=(-600, 600), offset=0.0):
+    """Chiazze a scala cellulare: ogni cella di Voronoi ha una densità a caso in [1-amount, 1+amount]."""
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    tc.location = (loc[0] - 400, loc[1])
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.location = (loc[0] - 200, loc[1])
+    k = 1.0 / size_um
+    mp.inputs['Scale'].default_value = (k, k, k)
+    mp.inputs['Location'].default_value = (0.37 * offset, 1.1 * offset, -offset)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    vo = nt.nodes.new('ShaderNodeTexVoronoi')
+    vo.location = loc
+    vo.feature = 'F1'
+    nt.links.new(mp.outputs['Vector'], vo.inputs['Vector'])
+    sep = nt.nodes.new('ShaderNodeSeparateColor')
+    sep.location = (loc[0] + 180, loc[1])
+    nt.links.new(vo.outputs['Color'], sep.inputs['Color'])
+    mr = nt.nodes.new('ShaderNodeMapRange')
+    mr.location = (loc[0] + 360, loc[1])
+    mr.inputs['To Min'].default_value = 1.0 - amount
+    mr.inputs['To Max'].default_value = 1.0 + amount
+    nt.links.new(sep.outputs[0], mr.inputs['Value'])
+    return mr.outputs['Result']
+
+
+def _density(nt, vol, density, granules=None, cells=None, offset=0.0, mottle=None):
+    """Densità del volume: costante, oppure modulata da granuli (granules=(µm, contrasto)), da una trama di
+    cellule (cells=(µm, densità relativa sulle pareti)) e da chiazze (mottle=(µm, ampiezza))."""
+    src = None
+    if granules:
+        g = _granules(nt, granules[0], granules[1], offset=offset)
+        mul = nt.nodes.new('ShaderNodeMath')
+        mul.location = (0, -300)
+        mul.operation = 'MULTIPLY_ADD'
+        nt.links.new(g, mul.inputs[0])
+        mul.inputs[1].default_value = density
+        mul.inputs[2].default_value = density
+        src = mul.outputs['Value']
+    if cells:
+        c = _cells(nt, cells[0], cells[1], offset=offset + 1.3)
+        mul = nt.nodes.new('ShaderNodeMath')
+        mul.location = (0, -100)
+        mul.operation = 'MULTIPLY'
+        nt.links.new(c, mul.inputs[0])
+        if src is None:
+            mul.inputs[1].default_value = density
+        else:
+            nt.links.new(src, mul.inputs[1])
+        src = mul.outputs['Value']
+    if mottle:
+        c = _mottle(nt, mottle[0], mottle[1], offset=offset + 2.1)
+        mul = nt.nodes.new('ShaderNodeMath')
+        mul.location = (0, 100)
+        mul.operation = 'MULTIPLY'
+        nt.links.new(c, mul.inputs[0])
+        if src is None:
+            mul.inputs[1].default_value = density
+        else:
+            nt.links.new(src, mul.inputs[1])
+        src = mul.outputs['Value']
+    if src is None:
+        _set(vol, 'Density', density)
+    else:
+        nt.links.new(src, vol.inputs['Density'])
+
+
 def _clear_surface(nt, tint=(1, 1, 1), ior=1.38, roughness=0.2, gloss=1.0, scatter=0.0,
                    scatter_color=(1, 1, 1), loc=(0, 200)):
     """Superficie che lascia passare la luce senza deviarla (anche le ombre: l'interno resta illuminato) e
@@ -66,7 +160,7 @@ def _clear_surface(nt, tint=(1, 1, 1), ior=1.38, roughness=0.2, gloss=1.0, scatt
     x, y = loc
     fr = nt.nodes.new('ShaderNodeFresnel')
     fr.location = (x - 400, y + 150)
-    fr.inputs['IOR'].default_value = ior
+    fr.inputs['IOR'].default_value = max(1.001, ior / WATER)
     tr = nt.nodes.new('ShaderNodeBsdfTransparent')
     tr.location = (x - 400, y)
     tr.inputs['Color'].default_value = rgb(tint)
@@ -136,13 +230,13 @@ def _rim(nt, base, strength, color, wmax=0.35, loc=(250, 350)):
 
 def tissue(name, surface_tint=(1.0, 1.0, 1.0), ior=1.38, roughness=0.18, density=0.004,
            color=(0.85, 0.82, 0.75), absorption=(0.8, 0.7, 0.55), anisotropy=0.55, granules=None,
-           gloss=1.0, emission=None, coat=None, rim=None):
+           gloss=1.0, emission=None, coat=None, rim=None, cells=None, mottle=None):
     """Corpo: superficie trasparente con riflessi + volume che diffonde. granules=(µm, contrasto).
-    rim=(forza, colore): tegumento che si illumina di taglio (vedi _rim)."""
+    rim=(forza, colore[, peso massimo]): tegumento che si illumina di taglio (vedi _rim)."""
     m, nt, out = _new(name)
     srf = _clear_surface(nt, tint=surface_tint, ior=ior, roughness=roughness, gloss=gloss)
     if rim:
-        srf = _rim(nt, srf, rim[0], rim[1])
+        srf = _rim(nt, srf, rim[0], rim[1], *rim[2:3])
     nt.links.new(srf, out.inputs['Surface'])
     v = nt.nodes.new('ShaderNodeVolumePrincipled')
     v.location = (200, -250)
@@ -152,25 +246,15 @@ def tissue(name, surface_tint=(1.0, 1.0, 1.0), ior=1.38, roughness=0.18, density
     if emission:
         _set(v, 'Emission Color', rgb(emission[0]))
         _set(v, 'Emission Strength', emission[1])
-    if granules:
-        g = _granules(nt, granules[0], granules[1])
-        mul = nt.nodes.new('ShaderNodeMath')
-        mul.location = (0, -300)
-        mul.operation = 'MULTIPLY_ADD'
-        nt.links.new(g, mul.inputs[0])
-        mul.inputs[1].default_value = density
-        mul.inputs[2].default_value = density
-        nt.links.new(mul.outputs['Value'], v.inputs['Density'])
-    else:
-        _set(v, 'Density', density)
+    _density(nt, v, density, granules, cells, mottle=mottle)
     nt.links.new(v.outputs['Volume'], out.inputs['Volume'])
     m.diffuse_color = rgb(color)
     return m
 
 
 def organ(name, density=0.03, color=(0.9, 0.85, 0.7), absorption=(0.6, 0.45, 0.3), anisotropy=0.4,
-          granules=None, emission=None):
-    """Organo interno: solo volume."""
+          granules=None, emission=None, cells=None, mottle=None):
+    """Organo interno: solo volume. granules=(µm, contrasto); cells=(µm, densità relativa sulle pareti)."""
     m, nt, out = _new(name)
     v = nt.nodes.new('ShaderNodeVolumePrincipled')
     v.location = (200, -200)
@@ -180,17 +264,7 @@ def organ(name, density=0.03, color=(0.9, 0.85, 0.7), absorption=(0.6, 0.45, 0.3
     if emission:
         _set(v, 'Emission Color', rgb(emission[0]))
         _set(v, 'Emission Strength', emission[1])
-    if granules:
-        g = _granules(nt, granules[0], granules[1], offset=3.7)
-        mul = nt.nodes.new('ShaderNodeMath')
-        mul.location = (0, -300)
-        mul.operation = 'MULTIPLY_ADD'
-        nt.links.new(g, mul.inputs[0])
-        mul.inputs[1].default_value = density
-        mul.inputs[2].default_value = density
-        nt.links.new(mul.outputs['Value'], v.inputs['Density'])
-    else:
-        _set(v, 'Density', density)
+    _density(nt, v, density, granules, cells, offset=3.7, mottle=mottle)
     nt.links.new(v.outputs['Volume'], out.inputs['Volume'])
     m.diffuse_color = rgb(color)
     return m
