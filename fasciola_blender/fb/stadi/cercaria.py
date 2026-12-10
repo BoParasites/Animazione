@@ -1,199 +1,242 @@
 """Cercaria (gimnocefala) che nuota.
 
-Dati: parte anteriore del corpo con piccole depressioni regolari, ciascuna con una spina; coda senza spine con
-pieghe dorsolaterali (Køie et al. 1977); la coda batte nel piano laterale a ~8 Hz, ha due creste laterali che
-fanno da bordo d'attacco e una fila di 32 papille sensoriali sulla linea medio-ventrale (Bennett 2001); il corpo
-è pieno di ghiandole cistogene granulose che producono la parete della cisti, per questo da vivo appare scuro e
-opaco, con le ventose più chiare (fonti nel README).
+Dal video di riferimento (Bennett & Barlow 2021, Ridgeway Research, 2:17–2:25), dove la cercaria nuota sotto il
+microscopio: il corpo è un disco bruno, opaco e granuloso, appena più lungo che largo (misurato 103 × 94 px nel
+fotogramma 2:17,5), visto di taglio è sottile e un po' incurvato a coppa (111 × 44 px a 2:24,5); al centro c'è
+una zona più chiara ad anello attorno alla ventosa ventrale; la coda è lunga, spessa alla base (circa 0,3 volte
+la larghezza del corpo), rosata e traslucida, con una striscia chiara lungo l'asse, e batte in onde a S ampie
+(circa un'onda intera lungo la coda). La coda misurata sul fotogramma 2:17,5 è lunga almeno 3,5 volte il corpo,
+ma la punta è sfocata e incerta: uso 3,5 volte.
 
-Stime mie: corpo 280 × 210 µm, spessore 85 µm; coda 560 µm, larga ~50 µm alla base (il video di riferimento
-indica un corpo di 250–350 µm); posizione e dimensione di ventose, faringe e ciechi; spessore dello strato di
-ghiandole (~30 µm sul dorso, ~14 µm sul ventre) e dimensione delle cellule (~15 µm); spine di 1,3 µm.
+Dati dalle fonti (nel README): il corpo è pieno di ghiandole cistogene granulose che producono la parete della
+cisti, per questo da vivo appare scuro e opaco (Køie et al. 1977); la coda batte nel piano laterale, ha due creste
+laterali basse che fanno da bordo d'attacco e una fila di 32 papille sensoriali sulla linea medio-ventrale
+(Bennett 2001).
+
+Stime mie: corpo 280 µm (il video indica 250–350 µm), larghezza 250 µm, spessore 80 µm; coda 980 µm, larga
+~92 µm alla base; incurvatura a coppa; colori e grana del corpo.
 
 La coda si piega con il gruppo di nodi "Flessione a onda" (modificatore "onda"): per farla battere si dà una
 Velocità in rad/s (2π · frequenza), che fa correre l'onda col tempo della scena, oppure si anima la Fase.
 """
 import numpy as np
 
-from .. import core, gn, mat, sdf
-from .verme import Leaf, spine_mesh, spine_points
+from .. import core, gn, mat
+from .verme import Leaf
 
 L = 280.0
-TAIL = 560.0
+TAIL = 3.5 * L                    # 980 µm
 TAIL_BASE = -L / 2 + 8.0          # la coda entra di 8 µm nel corpo
-TAIL_R = 25.0                     # raggio alla base
+TAIL_R = 46.0                     # raggio alla base: 0,37 volte la larghezza del corpo
+LUCI = {"back": 3.0, "front": 2.5}   # corpo opaco: serve luce dal davanti; la coda resta in controluce
+T_VS = 0.47                       # ventosa ventrale
+CUP_X = 0.0016                    # incurvatura a coppa (µm⁻¹): i margini laterali scendono verso il ventre
+CUP_Y = 0.0004
 
 
 def make_leaf():
     leaf = Leaf(L,
-                halfwidth=[(0, 0.0), (0.01, 0.1), (0.05, 0.2), (0.12, 0.28), (0.25, 0.345), (0.42, 0.375),
-                           (0.55, 0.372), (0.7, 0.34), (0.82, 0.285), (0.91, 0.215), (0.96, 0.15), (0.99, 0.075),
+                halfwidth=[(0, 0.0), (0.01, 0.12), (0.05, 0.25), (0.12, 0.34), (0.25, 0.41), (0.42, 0.445),
+                           (0.55, 0.445), (0.7, 0.425), (0.82, 0.38), (0.91, 0.3), (0.96, 0.21), (0.99, 0.11),
                            (1.0, 0.0)],
-                thickness=[(0, 0.0), (0.01, 0.09), (0.06, 0.2), (0.2, 0.28), (0.5, 0.305), (0.8, 0.275),
-                           (0.95, 0.2), (0.99, 0.1), (1.0, 0.0)],
+                thickness=[(0, 0.0), (0.01, 0.08), (0.06, 0.17), (0.2, 0.25), (0.5, 0.285), (0.8, 0.26),
+                           (0.95, 0.17), (0.99, 0.08), (1.0, 0.0)],
                 dorsal=0.56, edge_exp=1.0)
-    leaf.add_sucker(0.925, 0.0, 25.0, 9.0, 4.0)       # ventosa orale
-    leaf.add_sucker(0.47, 0.0, 28.0, 10.0, 6.0)       # ventosa ventrale
+    leaf.add_sucker(0.925, 0.0, 26.0, 8.0, 4.0)       # ventosa orale
+    leaf.add_sucker(T_VS, 0.0, 34.0, 11.0, 7.0)       # ventosa ventrale
     return leaf
 
 
+def coppa(V):
+    """Incurva il corpo a coppa (ventre concavo): z diminuisce col quadrato della distanza dal centro."""
+    V = V.copy()
+    V[:, 2] -= CUP_X * V[:, 0] ** 2 + CUP_Y * V[:, 1] ** 2
+    return V
+
+
 def tail_radius(s):
-    """s = 0 alla base (attacco al corpo), 1 in punta."""
+    """s = 0 alla base (attacco al corpo), 1 in punta: spessa per metà della lunghezza, poi si assottiglia."""
     s = np.asarray(s, dtype=np.float64)
-    r = TAIL_R * (1 - 0.78 * s ** 1.15)
-    r = r * np.sqrt(np.clip((1 - s) / 0.02, 0, 1))                  # punta arrotondata
-    r = r * (1 - 0.12 * np.exp(-((s - 0.025) / 0.02) ** 2))           # leggera strozzatura all'attacco
+    r = TAIL_R * (1 - 0.8 * s ** 2.0)
+    r = r * np.sqrt(np.clip((1 - s) / 0.015, 0, 1))                 # punta arrotondata
+    r = r * (1 - 0.15 * np.exp(-((s - 0.02) / 0.016) ** 2))          # strozzatura all'attacco
     return np.clip(r, 0.0, None)
 
 
-def tail_mesh(nu=220, nv=40):
-    """Coda dritta lungo -Y (la piega la dà il modificatore): sezione quasi tonda con due creste laterali basse."""
+def tail_mesh(nu=300, nv=48, scale=1.0, ridge_h=0.32):
+    """Coda dritta lungo -Y (la piega la dà il modificatore): sezione appena schiacciata con due creste laterali.
+    scale < 1 dà il fascio muscolare assiale, dentro la coda, senza creste."""
     s = core.cos_spacing(nu)                           # 0 attacco, 1 punta
     phi = np.linspace(0, 2 * np.pi, nv, endpoint=False)
     S, PH = np.meshgrid(s, phi, indexing='ij')
-    r = tail_radius(S)
+    r = tail_radius(S) * scale
     r = r * (0.35 + 0.65 * np.sqrt(np.clip(S / 0.012, 0, 1)))       # base chiusa dentro il corpo
     dphi = np.minimum(np.abs(np.angle(np.exp(1j * PH))), np.abs(np.angle(np.exp(1j * (PH - np.pi)))))
-    ridge = 0.16 * np.exp(-(dphi / 0.22) ** 2) * np.clip(np.sin(np.pi * S) * 1.6, 0, 1)
+    ridge = ridge_h * np.exp(-(dphi / 0.2) ** 2) * np.clip(np.sin(np.pi * S) * 1.6, 0, 1)
     x = r * (1 + ridge) * np.cos(PH)
-    z = r * 0.9 * np.sin(PH)
+    z = r * 0.86 * np.sin(PH) + tail_z0()
     y = TAIL_BASE - S * TAIL
     return core.loft_grid(np.stack([x, y, z], -1))
 
 
-TP = 0.84          # faringe
-TB = 0.68          # biforcazione dell'intestino
+def tail_z0():
+    """Quota dell'asse della coda: segue la coppa del corpo al polo posteriore."""
+    return -CUP_Y * TAIL_BASE ** 2
 
 
-def gut_paths(leaf):
-    """Esofago e due ciechi: lista di (punti, raggio)."""
-    out = [(np.array([[0, leaf.y(TP - 0.03), leaf.mid_z(TP - 0.03, 0)], [0, leaf.y(TB), leaf.mid_z(TB, 0, 0.2)]]),
-            3.5)]
-    for sgn in (-1, 1):
-        ts = np.linspace(TB, 0.12, 24)
-        xs = sgn * 0.4 * leaf.w(ts) * np.clip((TB - ts) / 0.07, 0, 1) ** 0.5
-        zs = leaf.mid_z(ts, xs, 0.1)
-        out.append((core.smooth_path(np.stack([xs, leaf.y(ts), zs], -1), 50), 6.0))
-    return out
-
-
-def cystogenous_cells(leaf, rng, h=1.0, spacing=13.0, dorsal=40.0, ventral=16.0):
-    """Ghiandole cistogene: cellule poliedriche accostate che riempiono il parenchima, fitte sul dorso e ai lati,
-    in uno strato più sottile sul ventre; lasciano libere le ventose, la faringe, l'intestino e la vescica."""
-    from scipy.spatial import cKDTree
-    tt = np.linspace(0, 1, 200)
-    wmax = float(leaf.w(tt).max())
-    zmax = float(leaf.z_top(tt, 0).max())
-    zmin = float(leaf.z_bot(tt, 0).min())
-    lo = np.array([-wmax - 3, leaf.y0 - 3, zmin - 3])
-    hi = np.array([wmax + 3, leaf.y0 + L + 3, zmax + 3])
-    g = sdf.Grid(lo, hi, h)
-    sl, X, Y, Z = g.all()
-    X, Y, Z = np.broadcast_arrays(X, Y, Z)
-    D = leaf.depth(X, Y, Z)
-    t = np.clip(leaf.t_of_y(Y), 0, 1)
-    zmid = leaf.mid_z(t, np.minimum(np.abs(X), leaf.w(t)))
-    thick = np.where(Z < zmid, ventral, dorsal)
-    d = np.maximum(2.5 - D, D - thick)
-    for (ts, xs, R, depth, rim, side) in leaf.suckers:          # ventose
-        ys = float(leaf.y(ts))
-        r = np.sqrt((X - xs) ** 2 + (Y - ys) ** 2)
-        zc = float(leaf.mid_z(ts, xs, 0.4))
-        d = np.maximum(d, -np.maximum(r - (R + 4.0), Z - zc))
-    yp = float(leaf.y(TP))                                        # faringe
-    ph = np.sqrt((X / 17.0) ** 2 + ((Y - yp) / 19.0) ** 2 + ((Z - float(leaf.mid_z(TP, 0))) / 17.0) ** 2) - 1
-    d = np.maximum(d, -ph * 14.0)
-    for P, r in gut_paths(leaf):                                  # intestino
-        seg = core.smooth_path(P, max(4, int(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())))
-        dist = cKDTree(seg).query(np.stack([X.reshape(-1), Y.reshape(-1), Z.reshape(-1)], -1),
-                                  distance_upper_bound=r + 8)[0].reshape(X.shape)
-        d = np.maximum(d, (r + 2.5) - np.minimum(dist, 1e3))
-    yb = float(leaf.y(0.05))                                      # vescica escretrice
-    ves = np.sqrt((X / 19.0) ** 2 + ((Y - yb) / 16.0) ** 2 + ((Z - float(leaf.mid_z(0.05, 0))) / 16.0) ** 2) - 1
-    d = np.maximum(d, -ves * 14.0)
-    C = sdf.dart_throw(d, X, Y, Z, 4000, spacing, rng, margin=2.0)
-    cell, _ = sdf.voronoi_field(C, X, Y, Z, gap=1.3)
-    g.d[sl] = np.maximum(cell, d).astype(np.float32)
-    v, f = g.mesh()
-    v = sdf.taubin(v, f, iters=6)
-    return v, f, len(C)
-
-
-def build(coll, parent=None, seed=17, spines=True, tail=True, materials=None, name='Cercaria',
-          tail_angle=0.55, tail_phase=1.3):
+def build(coll, parent=None, seed=17, spines=False, tail=True, materials=None, name='Cercaria',
+          tail_angle=1.7, tail_phase=1.3):
+    """spines è tenuto per compatibilità: le spine (1,3 µm) a queste distanze non si vedono e non si fanno più."""
     rng = np.random.default_rng(seed)
     M = materials or make_materials()
     leaf = make_leaf()
     root = core.empty(name, coll, parent=parent, size=80)
     V, F = leaf.mesh(nu=240, nv=288)
-    V = core.surface_bumps(V, F, rng, spacing=10.0, amp=0.9)      # le cellule sollevano appena il tegumento
+    V = core.surface_bumps(V, F, rng, spacing=16.0, amp=0.6)      # le ghiandole sollevano appena il tegumento
+    V = coppa(V)
     core.mesh_object('cercaria · corpo', V, F, coll, parent=root, material=M['corpo'])
-
-    # ghiandole cistogene
-    V, F, n = cystogenous_cells(leaf, rng)
-    ob = core.mesh_object('cercaria · ghiandole cistogene', V, F, coll, parent=root, material=M['cistogene'])
-    ob['cellule'] = n
-
-    # ventose (anelli muscolari), faringe, esofago e ciechi
-    parts = []
-    for (ts, xs, R, depth, rim, side) in leaf.suckers:
-        y = float(leaf.y(ts))
-        zb = float(leaf.z_bot(ts, xs))
-        parts.append(core.torus_mesh((xs, y, zb + 0.36 * R + 2.0), 0.6 * R, 0.36 * R))
-    V, F = core.join_arrays(parts)
-    core.mesh_object('cercaria · ventose', V, F, coll, parent=root, material=M['muscolo'])
-    V, F = core.uv_ellipsoid((0, float(leaf.y(TP)), float(leaf.mid_z(TP, 0))), (10.0, 12.0, 10.0), nu=14, nv=20)
-    core.mesh_object('cercaria · faringe', V, F, coll, parent=root, material=M['muscolo'])
-    V, F = core.join_arrays([core.tube(P, r, nv=12) for P, r in gut_paths(leaf)])
-    core.mesh_object('cercaria · intestino', V, F, coll, parent=root, material=M['intestino'])
-
-    # vescica escretrice, al polo posteriore
-    V, F = core.uv_ellipsoid((0, float(leaf.y(0.05)), float(leaf.mid_z(0.05, 0))), (13.0, 9.0, 10.0), nu=12, nv=16)
-    core.mesh_object('cercaria · vescica escretrice', V, F, coll, parent=root, material=M['vescica'])
 
     if tail:
         y_edge = leaf.y0                                     # bordo posteriore del corpo: da qui la coda si piega
         bend_len = y_edge - (TAIL_BASE - TAIL)
+        onda = dict(angle=tail_angle, wavelength=0.8 * TAIL, phase=tail_phase)
         V, F = tail_mesh()
         ob = core.mesh_object('cercaria · coda', V, F, coll, parent=root, material=M['coda'])
-        gn.add_wave(ob, y_edge, bend_len, angle=tail_angle, wavelength=0.95 * TAIL, phase=tail_phase)
+        gn.add_wave(ob, y_edge, bend_len, **onda)
+        V, F = tail_mesh(nu=240, nv=20, scale=0.62, ridge_h=0.0)
+        ob = core.mesh_object('cercaria · coda · fascio assiale', V, F, coll, parent=root, material=M['asse'])
+        gn.add_wave(ob, y_edge, bend_len, **onda)
         # 32 papille sensoriali sulla linea medio-ventrale della coda
         s = np.linspace(0.06, 0.9, 32)
-        pts = [core.uv_ellipsoid((0, TAIL_BASE - si * TAIL, -0.9 * float(tail_radius(si)) + 0.5), (1.7, 1.7, 1.3),
-                                 nu=6, nv=8) for si in s]
+        pts = [core.uv_ellipsoid((0, TAIL_BASE - si * TAIL, tail_z0() - 0.86 * float(tail_radius(si)) + 0.8),
+                                 (2.4, 2.4, 1.8), nu=6, nv=8) for si in s]
         V, F = core.join_arrays(pts)
-        ob = core.mesh_object('cercaria · papille della coda', V, F, coll, parent=root, material=M['muscolo'])
-        gn.add_wave(ob, y_edge, bend_len, angle=tail_angle, wavelength=0.95 * TAIL, phase=tail_phase)
-
-    if spines:
-        tV, tF = spine_mesh(1.3, 0.8, points=1)
-        tmpl = core.mesh_object('forma · spina della cercaria', tV, tF, coll, smooth=False, material=M['spine'])
-        tmpl.location = (-500, 0, 0)
-        tmpl.hide_render = True
-        rings = [(t, 70) for t in np.linspace(0.5, 0.975, 60)]
-        p, rot, scl, ph, _ = spine_points(leaf, rng, rings=rings,
-                                          avoid=[(s[0], s[1], s[2] * 0.5) for s in leaf.suckers], size=(0.8, 1.1))
-        pc = core.point_cloud('cercaria · spine', coll, p, parent=root, rot=rot, scl=scl, ph=ph)
-        gn.add_instancer(pc, tmpl)
+        ob = core.mesh_object('cercaria · papille della coda', V, F, coll, parent=root, material=M['papille'])
+        gn.add_wave(ob, y_edge, bend_len, **onda)
     root['lunghezza_corpo_um'] = L
     root['lunghezza_coda_um'] = TAIL
+    root['base_coda_y'] = TAIL_BASE
     return root, leaf
+
+
+def materiale_corpo(name='cercaria · corpo'):
+    """Corpo opaco: diffusione sotto la superficie, colore bruno a chiazze e a granuli (ghiandole cistogene),
+    anello più chiaro attorno alla ventosa ventrale; il rilievo dei granuli va nel nodo Bump."""
+    m, nt, out = mat._new(name)
+    N = nt.nodes
+    tc = N.new('ShaderNodeTexCoord')
+    tc.location = (-1400, 0)
+
+    def mapping(k, off, loc):
+        mp = N.new('ShaderNodeMapping')
+        mp.location = loc
+        mp.inputs['Scale'].default_value = (k, k, k)
+        mp.inputs['Location'].default_value = off
+        nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+        return mp.outputs['Vector']
+
+    nz = N.new('ShaderNodeTexNoise')                 # chiazze larghe
+    nz.location = (-1000, 300)
+    nz.inputs['Detail'].default_value = 1.5
+    nz.inputs['Roughness'].default_value = 0.55
+    nt.links.new(mapping(1 / 45.0, (3.1, 1.7, 0.4), (-1200, 300)), nz.inputs['Vector'])
+    ramp = N.new('ShaderNodeValToRGB')
+    ramp.location = (-800, 300)
+    el = ramp.color_ramp.elements
+    el[0].position, el[0].color = 0.3, (0.085, 0.045, 0.026, 1)
+    el[1].position, el[1].color = 0.72, (0.28, 0.17, 0.1, 1)
+    mid = el.new(0.5)
+    mid.color = (0.165, 0.095, 0.052, 1)
+    nt.links.new(nz.outputs['Fac'], ramp.inputs['Fac'])
+
+    vo = N.new('ShaderNodeTexVoronoi')               # granuli delle ghiandole cistogene (~5 µm)
+    vo.location = (-1000, -100)
+    vo.feature = 'F1'
+    nt.links.new(mapping(1 / 5.0, (0.0, 0.0, 0.0), (-1200, -100)), vo.inputs['Vector'])
+    gr = N.new('ShaderNodeMapRange')
+    gr.location = (-800, -100)
+    gr.inputs['From Min'].default_value = 0.0
+    gr.inputs['From Max'].default_value = 0.7
+    gr.inputs['To Min'].default_value = 1.02
+    gr.inputs['To Max'].default_value = 0.95
+    nt.links.new(vo.outputs['Distance'], gr.inputs['Value'])
+
+    # anello chiaro attorno alla ventosa ventrale: distanza nel piano xy dal suo centro
+    yvs = -L / 2 + T_VS * L
+    sub = N.new('ShaderNodeVectorMath')
+    sub.location = (-1000, -400)
+    sub.operation = 'MULTIPLY'
+    sub.inputs[1].default_value = (1.0, 1.0, 0.0)
+    nt.links.new(tc.outputs['Object'], sub.inputs[0])
+    dist = N.new('ShaderNodeVectorMath')
+    dist.location = (-850, -400)
+    dist.operation = 'DISTANCE'
+    dist.inputs[1].default_value = (0.0, yvs, 0.0)
+    nt.links.new(sub.outputs['Vector'], dist.inputs[0])
+    a = mat_math(nt, 'SUBTRACT', dist.outputs['Value'], 62.0, (-700, -400))
+    a = mat_math(nt, 'DIVIDE', a, 18.0, (-550, -400))
+    a = mat_math(nt, 'POWER', a, 2.0, (-400, -400))
+    a = mat_math(nt, 'MULTIPLY', a, -1.0, (-250, -400))
+    a = mat_math(nt, 'EXPONENT', a, None, (-100, -400))
+
+    col = N.new('ShaderNodeMix')                     # chiazze × granuli
+    col.location = (-500, 200)
+    col.data_type = 'RGBA'
+    col.blend_type = 'MULTIPLY'
+    col.inputs['Factor'].default_value = 1.0
+    nt.links.new(ramp.outputs['Color'], col.inputs[6])
+    nt.links.new(gr.outputs['Result'], col.inputs[7])
+    pale = N.new('ShaderNodeMix')                    # + anello chiaro
+    pale.location = (-250, 200)
+    pale.data_type = 'RGBA'
+    pale.blend_type = 'MIX'
+    fac = mat_math(nt, 'MULTIPLY', a, 0.55, (-100, -250))
+    nt.links.new(fac, pale.inputs['Factor'])
+    nt.links.new(col.outputs[2], pale.inputs[6])
+    pale.inputs[7].default_value = (0.38, 0.25, 0.15, 1.0)
+
+    b = N.new('ShaderNodeBsdfPrincipled')
+    b.location = (200, 200)
+    nt.links.new(pale.outputs[2], b.inputs['Base Color'])
+    mat._set(b, 'Subsurface Weight', 1.0)
+    mat._set(b, 'Subsurface Radius', (0.9, 0.55, 0.38))
+    mat._set(b, 'Subsurface Scale', 15.0)            # µm: le ghiandole fanno passare poca luce
+    mat._set(b, 'Roughness', 0.45)
+    mat._set(b, 'IOR', 1.4)
+    mat._set(b, 'Coat Weight', 0.3)
+    mat._set(b, 'Coat Roughness', 0.15)
+    bump = N.new('ShaderNodeBump')
+    bump.location = (0, -200)
+    bump.inputs['Strength'].default_value = 0.04
+    bump.inputs['Distance'].default_value = 2.0
+    nt.links.new(gr.outputs['Result'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    nt.links.new(b.outputs['BSDF'], out.inputs['Surface'])
+    m.diffuse_color = (0.3, 0.18, 0.08, 1.0)
+    return m
+
+
+def mat_math(nt, op, a, b, loc):
+    n = nt.nodes.new('ShaderNodeMath')
+    n.operation = op
+    n.location = loc
+    for i, v in enumerate((a, b)):
+        if v is None:
+            continue
+        if isinstance(v, (int, float)):
+            n.inputs[i].default_value = v
+        else:
+            nt.links.new(v, n.inputs[i])
+    return n.outputs[0]
 
 
 def make_materials():
     return {
-        'corpo': mat.tissue('cercaria · tessuto', density=0.0012, color=(0.9, 0.88, 0.82), roughness=0.3,
-                            gloss=0.55, absorption=(0.85, 0.8, 0.7), granules=(3.0, 4.0),
-                            rim=(0.02, (0.95, 0.93, 0.88), 0.45)),
-        'cistogene': mat.organ('cercaria · ghiandole cistogene', density=0.0035, color=(0.86, 0.74, 0.54),
-                               absorption=(0.62, 0.48, 0.28), granules=(2.6, 6.0), mottle=(12.0, 0.85)),
-        'muscolo': mat.organ('cercaria · muscolo', density=0.02, color=(0.93, 0.91, 0.87),
-                             absorption=(0.85, 0.8, 0.75)),
-        'intestino': mat.organ('cercaria · intestino', density=0.008, color=(0.88, 0.85, 0.78),
-                               absorption=(0.8, 0.75, 0.65)),
-        'vescica': mat.organ('cercaria · vescica', density=0.002, color=(0.9, 0.9, 0.9), absorption=(0.95, 0.95, 0.95)),
-        'coda': mat.tissue('cercaria · coda', density=0.003, color=(0.92, 0.91, 0.88), roughness=0.3, gloss=0.55,
-                           absorption=(0.9, 0.88, 0.84), granules=(3.0, 4.0), mottle=(9.0, 0.5),
-                           rim=(0.03, (0.95, 0.94, 0.9), 0.6)),
-        'spine': mat.translucent('cercaria · spine', color=(0.96, 0.94, 0.86), scatter=0.15, roughness=0.2),
+        'corpo': materiale_corpo(),
+        'coda': mat.tissue('cercaria · coda', density=0.01, color=(0.98, 0.7, 0.68), roughness=0.4, gloss=0.08,
+                           absorption=(0.997, 0.94, 0.94), granules=(3.0, 3.0), mottle=(9.0, 0.5)),
+        'asse': mat.organ('cercaria · fascio assiale della coda', density=0.009, color=(0.99, 0.9, 0.88),
+                          absorption=(0.98, 0.95, 0.94), granules=(2.0, 2.0)),
+        'papille': mat.organ('cercaria · papille', density=0.02, color=(0.95, 0.93, 0.9),
+                             absorption=(0.9, 0.86, 0.82)),
     }

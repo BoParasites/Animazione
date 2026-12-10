@@ -58,10 +58,11 @@ def squeeze_inside(P, margin):
 
 # contenuto (coordinate della redia, µm)
 MATURE = [  # centro, asse anteriore, scala, ricciolo della coda, fase
-    ((-55.0, 430.0, 10.0), (-0.22, 1.0, 0.0), 0.9, 0.8, 0.4),
-    ((65.0, 60.0, -15.0), (0.12, 1.0, 0.1), 0.85, -0.9, 2.1),
-    ((-40.0, -400.0, 20.0), (0.1, 1.0, -0.15), 0.8, 2.0, 4.0),
-    ((60.0, -560.0, -40.0), (-0.1, -1.0, 0.2), 0.75, -1.6, 5.3),
+    # le code (3,5 volte il corpo) stanno distese lungo l'asse della redia, appena ondulate
+    ((-55.0, 430.0, 10.0), (-0.1, 1.0, 0.0), 0.9, 0.25, 0.4),
+    ((65.0, 170.0, -25.0), (0.06, 1.0, 0.08), 0.85, -0.3, 2.1),
+    ((-45.0, -640.0, 30.0), (0.05, -1.0, -0.06), 0.8, 0.3, 4.0),
+    ((70.0, -300.0, -60.0), (-0.05, -1.0, 0.1), 0.75, -0.25, 5.3),
 ]
 YOUNG = [((95.0, 380.0, 60.0), (0.1, 1.0, 0.2), (1.0, 0.0, 0.0), 110.0, 0.35),
          ((-70.0, -720.0, -40.0), (0.2, -1.0, 0.1), (0.0, 0.0, 1.0), 140.0, 0.5)]
@@ -145,7 +146,7 @@ def build(coll, parent=None, seed=5, materials=None, name='Redia', contents=True
             m = ob.modifiers.get('onda')
             if m is not None:
                 gn.set_input(m, 'Ricciolo', sign * abs(cu))
-                gn.set_input(m, 'Angolo', 0.25)
+                gn.set_input(m, 'Angolo', 0.18)
                 gn.set_input(m, 'Fase', ph)
 
     # cercarie giovani, embrioni e masse germinali
