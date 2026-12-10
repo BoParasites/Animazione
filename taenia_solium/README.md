@@ -34,10 +34,16 @@ Ci sono due versioni con la stessa regia:
   - rostello a cupola;
   - 13 uncini grandi (0,16 mm) e 13 piccoli (0,12 mm) in due corone alternate. Il manico resta
     sotto il tegumento, mentre lama e guardia escono dal bordo del rostello e piegano all'indietro.
+- **Proglottidi carnose, non nastro piatto**: spessore circa 1/4–1/5 della larghezza (stima dalle foto
+  di esemplari freschi), sezione a lente con margini sottili. Lungo il verme passano onde di contrazione:
+  dove si accorcia le proglottidi diventano corte, larghe e più grosse, dove si stringe lunghe e strette.
+  Ogni proglottide ha un tono leggermente diverso e le facce hanno avvallamenti irregolari, così
+  la superficie non sembra stampata.
 - **Tessuto**:
   - diffusione sottosuperficiale (random walk) con il percorso medio in scala reale (decimi di millimetro);
-  - velo umido lucido;
-  - grana fine ancorata al tessuto (non "scivola" quando il verme si muove).
+  - velo umido lucido, a chiazze (più bagnato in alcuni punti, più opaco in altri);
+  - micro-rugosità del tegumento: solchi fini e grana, più fitti in senso trasversale;
+  - grana e colore ancorati al tessuto (non "scivolano" quando il verme si muove).
 - **Groviglio simulato** (`pila.py`): il nastro viene lasciato cadere e si ammassa da solo. È una
   simulazione fisica: gravità, collisioni del nastro con se stesso con lo spessore reale delle
   proglottidi, attrito da tessuto umido e flessione morbida (le gravide si piegano su luci di pochi
@@ -52,8 +58,9 @@ Ci sono due versioni con la stessa regia:
   lungo la normale, di frazioni di millimetro. Restano poche compenetrazioni sotto ~0,3 mm.
 - **Movimento**: il mucchio è fermo (come si è posato). Si muovono solo la testa e il collo, che si
   sollevano da terra e oscillano piano.
-- **Camera**: profondità di campo da macrofotografia (più corta man mano che ci si avvicina)
-  e sfocatura di movimento della camera.
+- **Camera**: profondità di campo da macrofotografia (più corta man mano che ci si avvicina).
+  La sfocatura di movimento è spenta: con la camera che segue la testa, Cycles sfocava la testa stessa
+  (`--mb` la riaccende).
 
 ### Ricostruire
 
@@ -70,16 +77,16 @@ python3.13 -m venv bl
 Fotogrammi di prova in `blender/out/` (tempi in secondi):
 
 ```bash
-./bl/bin/python blender/scena.py --anteprima 0,16,29.5 --res 1280x720 --campioni 32
+./bl/bin/python blender/scena.py --anteprima 0,16,29.5 --res 1280x720 --campioni 48
 ```
 
 Render completo e video. Se si interrompe, rilanciandolo riparte dai fotogrammi mancanti:
 
 ```bash
-./bl/bin/python blender/scena.py --video taenia_solium_cycles.mp4 --campioni 32
+./bl/bin/python blender/scena.py --video taenia_solium_cycles.mp4
 ```
 
-Altre opzioni: `--fotogrammi a:b` (solo un intervallo), `--res LxA`, `--nomb` (senza sfocatura di movimento),
+Altre opzioni: `--fotogrammi a:b` (solo un intervallo), `--res LxA`, `--mb` (con sfocatura di movimento, sconsigliata: vedi sopra), `--campioni N` (default 48),
 `--blend file.blend` (salva la scena per aprirla in Blender). La geometria dello scolice e l'atlante vengono
 calcolati una volta e messi in `blender/cache/`.
 Su una CPU a 4 core un fotogramma 1080p a 32 campioni ha richiesto 40–240 s (mediana ~100 s; i più lenti
@@ -93,7 +100,10 @@ sono i primi piani sullo scolice, con il groviglio sfocato dietro): il video int
 - **Ventose**: non ho trovato un diametro di riferimento. Le dimensioni (~0,44 mm all'esterno,
   apertura ~0,26 mm) sono proporzionate a occhio.
 - **Collo**: 6 mm. Ho trovato solo una fonte non verificata (5–10 mm), quindi il valore è **indicativo**.
-- **Spessore delle proglottidi** (fino a ~0,75 mm nelle gravide): stima. Le fonti danno lunghezza e larghezza, non ho trovato misure dello spessore.
+- **Spessore delle proglottidi** (~1,3 mm nelle gravide, di più dove sono contratte): stima a occhio dalle foto
+  di esemplari freschi. Le fonti danno lunghezza e larghezza, non ho trovato misure dello spessore.
+- **Diffusione sottosuperficiale**: per contenere i tempi è calcolata solo dove l'immagine è a fuoco. Nelle zone
+  molto sfocate è sostituita da una tinta equivalente (misurata), quindi lì il tessuto è un'approssimazione.
 - **Organi**: la disposizione è schematica. Serve a dare la giusta "grana" vista per trasparenza, non è una tavola anatomica.
 - **Larghezza e lunghezza delle proglottidi**: curve morbide fra pochi valori di letteratura.
 - **Groviglio**: la fisica è plausibile, ma i parametri sono stime (rigidezza ~10 kPa da tessuto molle,
