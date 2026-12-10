@@ -51,7 +51,7 @@ class RuffledLeaf(Leaf):
     (8–10 per lato nel video, 3:43), diversi sui due lati; il contorno in pianta ondeggia con le pieghe. Dietro la
     ventosa ventrale il corpo fa pieghe ad arco (gli archi chiari del video sono creste, non disegni)."""
 
-    def __init__(self, *a, waves=8.5, amp=0.028, scallop=0.018, crespa=0.0, archi=0.011, seed=0, **k):
+    def __init__(self, *a, waves=8.5, amp=0.023, scallop=0.007, crespa=0.0, archi=0.011, seed=0, **k):
         super().__init__(*a, **k)
         rng = np.random.default_rng(seed)
         self.waves = waves
@@ -88,7 +88,7 @@ class RuffledLeaf(Leaf):
         P[..., 2] += self.amp * self.L * dz * edge * body
         # il contorno in pianta: un lembo piegato si accorcia, e il bordo fa un festone sfasato rispetto alla piega
         # più lobi piccoli fra un lembo e l'altro: il contorno del video non è liscio
-        lobi = np.sin(2.3 * fase + 3 * self.ph[0, 2] * (1 - 2 * side)) * 0.45
+        lobi = np.sin(2.3 * fase + 3 * self.ph[0, 2] * (1 - 2 * side)) * 0.2
         P[..., 0] *= 1.0 + self.scallop * (np.sin(fase + 1.2) + lobi) * edge ** 1.5 * body
         if self.crespa:
             orlo = np.clip((u - 0.85) / 0.15, 0, 1) ** 2 * body
