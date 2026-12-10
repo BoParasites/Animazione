@@ -1,0 +1,414 @@
+/*
+ * scontro.c - variante della copertina: due scolici che si fronteggiano
+ * apice contro apice (a sinistra T. saginata, a destra T. solium), con i
+ * corpi che scendono ad arco e una scintilla nel punto di contatto.
+ *
+ * L'anatomia dello scolice (corpo, ventose, rostello, uncini, rilievo) e'
+ * quella di scolice.c, incluso qui sotto; questo file aggiunge la scena:
+ * due istanze orientate, il collo liscio e lo strobilo a nastro piatto con
+ * le proglottidi (corte e larghe vicino al collo, poi sempre piu' lunghe,
+ * col margine posteriore che sporge sopra la successiva), la luce della
+ * scintilla e il G-buffer della scena intera. La resa la fa componi_scontro.py.
+ *
+ * Uso:    ./scontro W H out.bin
+ * Output: come scolice.c (stessi canali 0-17), piu'
+ *   18 luce diretta della scintilla (con ombra)   19 spessore verso la scintilla
+ *   e un file out.bin.txt con la posizione della scintilla sull'immagine
+ *   (frazioni di larghezza e altezza).
+ */
+#define main scolice_main
+#include "scolice.c"
+#undef main
+
+#define NCS 20
+
+/* ------------------------------------------------------------ scena */
+typedef struct {
+    int sp;          /* 0 = solium (rostello e uncini), 1 = saginata */
+    v3 c;            /* centro dello scolice */
+    v3 ex, ey, ez;   /* assi locali nel mondo (ey verso l'apice) */
+} Head;
+static Head HD[2];
+
+#define TN 240
+typedef struct {
+    v3 p[TN], t[TN], e1[TN], e2[TN];
+    float s[TN];
+    int n;
+    v3 gc[TN / 10 + 1];
+    float gr[TN / 10 + 1];
+} Tube;
+static Tube TB[2];
+static v3 SPARK;
+
+static inline v3 to_head(const Head *h, v3 p) {
+    v3 q = sub(p, h->c);
+    return V(dot(q, h->ex), dot(q, h->ey), dot(q, h->ez));
+}
+static inline v3 dir_to_head(const Head *h, v3 d) { return V(dot(d, h->ex), dot(d, h->ey), dot(d, h->ez)); }
+
+/* asse verso l'apice a, poi rotazione attorno all'asse (roll) */
+static void make_head(Head *h, int sp, v3 apex, v3 a, float roll) {
+    h->sp = sp;
+    h->ey = nrm(a);
+    v3 z0 = nrm(sub(V(0, 0, 1), mul(h->ey, dot(V(0, 0, 1), h->ey))));
+    v3 x0 = cross(h->ey, z0);
+    h->ex = add(mul(x0, cosf(roll)), mul(z0, sinf(roll)));
+    h->ez = cross(h->ex, h->ey);
+    float top = sp == 0 ? ROST_C.y + ROST_B : TOP_Y;
+    h->c = sub(apex, mul(h->ey, top));
+}
+
+/* sezione del nastro lungo l'ascissa curvilinea s (dall'attacco del collo):
+ * semiassi w (larghezza) e th (spessore) */
+static const float S_NECK = 1.45f;
+static inline void tube_shape(float s, float *w, float *th) {
+    float n = sstep(0.f, 0.45f, s);
+    float r = NECK_R + (0.15f - NECK_R) * n;                 /* collo liscio, molto piu' stretto della testa */
+    float u = fmaxf(s - S_NECK, 0.f);
+    float g = sstep(-0.4f, 0.8f, s - S_NECK);
+    *w = r + 0.05f * g + 0.17f * sstep(0.2f, 2.5f, u);      /* lo strobilo si allarga piano */
+    *th = r - 0.10f * g;                                     /* e si appiattisce a nastro */
+}
+/* proglottidi: lunghezza che cresce allontanandosi dal collo */
+static const float PL0 = 0.032f, PK = 0.80f;
+static inline float prog_phase(float s) {
+    float u = s - S_NECK;
+    if (u <= 0.f) return -1.f;
+    return (1.f - expf(-PK * u)) / (PK * PL0);
+}
+
+static void build_tube(Tube *tb, v3 p0, v3 d0, v3 p3, float straight) {
+    /* tratto dritto lungo l'asse del collo, poi Bezier fino alla verticale,
+     * poi dritto verso il basso fuori dall'inquadratura */
+    v3 a = add(p0, mul(d0, straight));
+    v3 b1 = add(a, mul(d0, 0.75f)), b2 = add(p3, V(0.f, 0.85f, 0.f));
+    enum { NS = 2000 };
+    static v3 P[NS];
+    int k = 0;
+    for (int i = 0; i < 100; i++) P[k++] = add(p0, mul(d0, straight * i / 100.f));
+    for (int i = 0; i < 1400; i++) {
+        float t = i / 1399.f, m = 1.f - t;
+        P[k++] = add(add(mul(a, m * m * m), mul(b1, 3 * m * m * t)), add(mul(b2, 3 * m * t * t), mul(p3, t * t * t)));
+    }
+    for (int i = 1; i < 500; i++) P[k++] = add(p3, V(0.f, -4.f * i / 499.f, 0.f));
+    /* ricampiona ad ascissa curvilinea uniforme */
+    float L[NS];
+    L[0] = 0.f;
+    for (int i = 1; i < k; i++) L[i] = L[i - 1] + len(sub(P[i], P[i - 1]));
+    tb->n = TN;
+    int j = 0;
+    for (int i = 0; i < TN; i++) {
+        float s = L[k - 1] * i / (TN - 1);
+        while (j < k - 2 && L[j + 1] < s) j++;
+        float f = (s - L[j]) / fmaxf(L[j + 1] - L[j], 1e-6f);
+        tb->p[i] = add(P[j], mul(sub(P[j + 1], P[j]), f));
+        tb->s[i] = s;
+    }
+    for (int i = 0; i < TN; i++) {
+        v3 t = sub(tb->p[i < TN - 1 ? i + 1 : i], tb->p[i > 0 ? i - 1 : i]);
+        tb->t[i] = nrm(t);
+        /* faccia piatta verso la camera: spessore lungo z, ortogonale alla tangente */
+        v3 e2 = sub(V(0, 0, 1), mul(tb->t[i], tb->t[i].z));
+        tb->e2[i] = nrm(e2);
+        tb->e1[i] = cross(tb->t[i], tb->e2[i]);
+    }
+    for (int g = 0; g * 10 < TN - 1; g++) {
+        int i0 = g * 10, i1 = i0 + 10 < TN - 1 ? i0 + 10 : TN - 1;
+        v3 c = mul(add(tb->p[i0], tb->p[i1]), 0.5f);
+        float r = 0.f, w, th;
+        for (int i = i0; i <= i1; i++) {
+            tube_shape(tb->s[i], &w, &th);
+            r = fmaxf(r, len(sub(tb->p[i], c)) + fmaxf(w, th) * 1.1f + 0.02f);
+        }
+        tb->gc[g] = c;
+        tb->gr[g] = r;
+    }
+}
+
+/* distanza dal nastro; *sp = ascissa curvilinea del punto piu' vicino */
+static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
+    float best = 1e9f;
+    int bi = -1;
+    float bh = 0.f;
+    int ng = (TN - 1 + 9) / 10;
+    for (int g = 0; g < ng; g++) {
+        if (len(sub(p, tb->gc[g])) - tb->gr[g] > best) continue;
+        int i0 = g * 10, i1 = i0 + 10 < TN - 1 ? i0 + 10 : TN - 1;
+        for (int i = i0; i < i1; i++) {
+            v3 ab = sub(tb->p[i + 1], tb->p[i]), ap = sub(p, tb->p[i]);
+            float h = clampf(dot(ap, ab) / dot(ab, ab), 0.f, 1.f);
+            float d = len(sub(ap, mul(ab, h)));
+            if (d < best) { best = d; bi = i; bh = h; }
+        }
+    }
+    if (bi < 0) return 1e9f;
+    if (best > 0.9f) { if (sp) *sp = 0.f; return best - 0.6f; }
+    float s = tb->s[bi] + (tb->s[bi + 1] - tb->s[bi]) * bh;
+    v3 c = add(tb->p[bi], mul(sub(tb->p[bi + 1], tb->p[bi]), bh));
+    v3 e1 = nrm(add(tb->e1[bi], mul(sub(tb->e1[bi + 1], tb->e1[bi]), bh)));
+    v3 e2 = nrm(add(tb->e2[bi], mul(sub(tb->e2[bi + 1], tb->e2[bi]), bh)));
+    v3 q = sub(p, c);
+    float x = dot(q, e1), y = dot(q, e2);
+    float w, th;
+    tube_shape(s, &w, &th);
+    /* proglottidi: ciascuna si allarga verso il margine posteriore, che
+     * sporge sopra l'inizio della successiva */
+    float ph = prog_phase(s), lip = 0.f;
+    int idx = 0;
+    if (ph > 0.f) {
+        idx = (int)floorf(ph);
+        float f = ph - idx;
+        float amp = sstep(0.f, 0.5f, s - S_NECK);
+        lip = amp * (0.055f * sstep(0.f, 0.9f, f) - 0.055f * sstep(0.9f, 1.f, f));
+        w *= 0.96f + lip;
+        th *= 0.97f + 0.5f * lip;
+    }
+    float k0 = sqrtf((x / w) * (x / w) + (y / th) * (y / th));
+    float k1 = sqrtf((x / (w * w)) * (x / (w * w)) + (y / (th * th)) * (y / (th * th)));
+    float d = k0 * (k0 - 1.f) / fmaxf(k1, 1e-6f);
+    /* il nastro e' aperto alle estremita': tappi piatti (quello iniziale sta
+     * dentro la testa, quello finale fuori dall'inquadratura) */
+    if (bi == 0) d = fmaxf(d, -dot(q, tb->t[0]));
+    if (bi == TN - 2) d = fmaxf(d, dot(q, tb->t[TN - 1]));
+    if (nz && d < 0.03f) {
+        d += 0.0030f * (vnoise(mul(p, 24.f)) - 0.5f) + 0.0010f * (vnoise(mul(p, 80.f)) - 0.5f) +
+             0.00045f * (vnoise(mul(p, 230.f)) - 0.5f);
+        /* pieghe trasversali fini del tegumento */
+        d += 0.0003f * sinf(s * 260.f + 4.f * vnoise(mul(p, 12.f)));
+        /* poro genitale sul margine, alternato in modo irregolare, nelle
+         * proglottidi piu' grandi */
+        if (ph > 0.f && w > 0.33f) {
+            float side = hash3(idx, 7, 3) > 0.5f ? 1.f : -1.f;
+            float f = ph - idx, seg = PL0 * expf(PK * (s - S_NECK));
+            float ds = (f - 0.55f) * seg;
+            float dx = x - side * w * 0.97f;
+            d += 0.010f * expf(-(dx * dx + ds * ds + y * y * 0.3f) / (0.018f * 0.018f));
+        }
+    }
+    if (sp) *sp = s;
+    return d;
+}
+
+/* parti: 0 nastro sx, 1 testa sx, 2 nastro dx, 3 testa dx */
+typedef struct { int part; float s, ht; } Hit;
+
+static float sd_head(const Head *h, v3 pw, int nz, float *ht) {
+    v3 p = to_head(h, pw);
+    float r = len(p);
+    if (r > 1.0f) return r - 0.9f;
+    float d = sd_body(p, 0);
+    /* il collo del modello singolo e' tagliato: continua il nastro */
+    d = smax(d, -(p.y + 0.70f), 0.04f);
+    if (h->sp == 0) d = smin(d, sd_rost(p), 0.06f);
+    if (nz && d < 0.03f) d += detail(p);
+    if (h->sp == 0) {
+        float t = 0.f;
+        float dh = sd_hooks_t(p, &t);
+        if (nz && dh < 0.01f) dh += hook_detail(p);
+        if (ht) *ht = dh < d ? t : -1.f;
+        d = smin(d, dh, 0.010f);
+    }
+    return d;
+}
+
+static float scene(v3 p, int nz, Hit *hit) {
+    float best = 1e9f;
+    for (int k = 0; k < 2; k++) {
+        float s = 0.f, t = -1.f;
+        float dt = sd_tube(&TB[k], p, nz, &s);
+        float dh = sd_head(&HD[k], p, nz, &t);
+        float d = smin(dh, dt, 0.10f);
+        if (d < best) {
+            best = d;
+            if (hit) { hit->part = dh < dt ? 2 * k + 1 : 2 * k; hit->s = s; hit->ht = t; }
+        }
+    }
+    return best;
+}
+static inline float smap(v3 p) { return scene(p, 1, 0); }
+static inline float smap0(v3 p) { return scene(p, 0, 0); }
+
+static v3 s_normal(v3 p) {
+    const float e = 0.0004f;
+    v3 k1 = V(1, -1, -1), k2 = V(-1, -1, 1), k3 = V(-1, 1, -1), k4 = V(1, 1, 1);
+    v3 n = add(add(mul(k1, smap(add(p, mul(k1, e)))), mul(k2, smap(add(p, mul(k2, e))))),
+               add(mul(k3, smap(add(p, mul(k3, e)))), mul(k4, smap(add(p, mul(k4, e))))));
+    return nrm(n);
+}
+static float s_ao(v3 p, v3 n) {
+    float occ = 0.f, sca = 1.f;
+    for (int i = 0; i < 6; i++) {
+        float h = 0.006f + 0.028f * i;
+        occ += (h - smap(add(p, mul(n, h)))) * sca;
+        sca *= 0.8f;
+    }
+    return clampf(1.f - 3.0f * occ, 0.f, 1.f);
+}
+static float s_shadow(v3 ro, v3 rd, float k, float jit, float tmax) {
+    float res = 1.f, t = 0.012f + 0.012f * jit, ph = 1e10f;
+    for (int i = 0; i < 260 && t < tmax; i++) {
+        v3 p = add(ro, mul(rd, t));
+        if (fabsf(p.x) > 2.6f || fabsf(p.z) > 1.6f || p.y > 1.6f) break;
+        float h = smap0(p);
+        float y = h * h / (2.f * ph), d = sqrtf(fmaxf(h * h - y * y, 0.f));
+        res = fminf(res, k * d / fmaxf(1e-4f, t - y));
+        ph = h;
+        if (res < 0.001f) break;
+        t += clampf(h, 0.002f, 0.08f) * (0.75f + 0.25f * jit);
+    }
+    res = clampf(res, 0.f, 1.f);
+    return res * res * (3.f - 2.f * res);
+}
+static float s_chord(v3 p, v3 n, v3 L) {
+    if (dot(n, L) > 0.3f) return 0.f;
+    v3 q = sub(p, mul(n, 0.004f));
+    float t = 0.f;
+    for (int i = 0; i < 80; i++) {
+        float d = smap0(add(q, mul(L, t)));
+        if (d > 0.f) break;
+        t += fmaxf(-d, 0.003f);
+        if (t > 0.6f) break;
+    }
+    return fminf(t, 0.6f);
+}
+static float s_embedded(const Head *h, v3 pw, v3 rdw) {
+    v3 p = to_head(h, pw), r = dir_to_head(h, rdw);
+    if (len(sub(p, ROST_C)) > SH_MAX + 0.05f) return 0.f;
+    float v = 0.f;
+    for (int k = 1; k <= 14; k++) {
+        float dep = 0.004f * k;
+        float dh = sd_hooks(add(p, mul(r, dep)));
+        v = fmaxf(v, sstep(0.003f, -0.003f, dh) * expf(-dep / 0.022f));
+    }
+    return v;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 4) {
+        fprintf(stderr, "uso: %s W H out.bin\n", argv[0]);
+        return 1;
+    }
+    int W = atoi(argv[1]), H = atoi(argv[2]);
+    SP = 1;   /* sd_body senza rostello: lo aggiunge sd_head dove serve */
+    init();
+
+    /* le due teste: assi verso il centro, un po' in su e verso la camera;
+     * tra gli apici resta uno spiraglio dove scocca la scintilla */
+    const float gap = 0.16f;
+    make_head(&HD[0], 1, V(-gap, 0.20f, 0.05f), V(0.80f, 0.10f, 0.58f), 0.50f);
+    make_head(&HD[1], 0, V(gap, 0.20f, 0.05f), V(-0.72f, 0.12f, 0.68f), -0.50f);
+    SPARK = V(0.f, 0.20f, 0.08f);
+    for (int k = 0; k < 2; k++) {
+        const Head *h = &HD[k];
+        v3 p0 = add(h->c, mul(h->ey, -0.25f));
+        float sx = k == 0 ? -1.f : 1.f;
+        build_tube(&TB[k], p0, mul(h->ey, -1.f), V(sx * 1.15f, -1.35f, -0.25f), 0.35f);
+    }
+
+    /* camera frontale, appena dall'alto */
+    const char *ev = getenv("ELEV"), *fv = getenv("FOV"), *ty = getenv("TGTY");
+    const float elev = (ev ? atof(ev) : 6.f) * (float)M_PI / 180.f, dist = 9.f;
+    const float fov = (fv ? atof(fv) : 14.5f) * (float)M_PI / 180.f;
+    v3 ta = V(0.f, ty ? atof(ty) : -0.05f, 0.f);
+    v3 ro = V(0.f, ta.y + dist * sinf(elev), dist * cosf(elev));
+    v3 fw = nrm(sub(ta, ro));
+    v3 rt = nrm(cross(fw, V(0, 1, 0)));
+    v3 up = cross(rt, fw);
+    float tf = tanf(0.5f * fov), asp = (float)W / H;
+
+    /* luci (direzioni verso la luce): due key da dietro in alto, fill frontale */
+    v3 L[3] = {nrm(V(-0.75f, 0.60f, -0.25f)), nrm(V(0.75f, 0.60f, -0.25f)), nrm(V(0.f, 0.45f, 0.90f))};
+    /* il riempimento frontale e' una luce grande: ombre molto morbide */
+    float shk[3] = {3.f, 3.f, 1.6f};
+
+    float *buf = calloc((size_t)W * H * NCS, sizeof(float));
+    v3 bmin = V(-2.6f, -6.f, -1.6f), bmax = V(2.6f, 1.6f, 1.6f);
+
+#pragma omp parallel for schedule(dynamic, 2)
+    for (int j = 0; j < H; j++) {
+        for (int i = 0; i < W; i++) {
+            float sx = (2.f * (i + 0.5f) / W - 1.f) * tf * asp;
+            float sy = (1.f - 2.f * (j + 0.5f) / H) * tf;
+            v3 rd = nrm(add(fw, add(mul(rt, sx), mul(up, sy))));
+            float *o = buf + ((size_t)j * W + i) * NCS;
+            float t0, t1;
+            if (!box_hit(ro, rd, bmin, bmax, &t0, &t1)) continue;
+            float t = t0;
+            int hit = 0;
+            for (int s = 0; s < 900 && t < t1; s++) {
+                float d = smap(add(ro, mul(rd, t)));
+                if (d < 0.0003f) { hit = 1; break; }
+                t += d * (d < 0.03f ? 0.45f : 0.85f);
+            }
+            if (!hit) continue;
+            v3 p = add(ro, mul(rd, t));
+            v3 n = s_normal(p);
+            v3 ps = add(p, mul(n, 0.006f));
+            float jit = hash3(i, j, 7);
+            Hit hi = {0, 0.f, -1.f};
+            scene(p, 1, &hi);
+            o[0] = 1.f;
+            o[1] = n.x; o[2] = n.y; o[3] = n.z;
+            o[4] = s_ao(p, n);
+            for (int k = 0; k < 3; k++)
+                o[5 + k] = dot(n, L[k]) > -0.2f ? s_shadow(ps, L[k], shk[k], jit, 4.f) : 0.f;
+            float hookw = 0.f, cav = 0.f, dep = 0.f;
+            if (hi.part == 1 || hi.part == 3) {
+                const Head *h = &HD[hi.part == 1 ? 0 : 1];
+                v3 pl = to_head(h, p);
+                if (h->sp == 0) hookw = sstep(0.004f, -0.004f, sd_hooks(pl) - sd_body(pl, 1));
+                for (int k = 0; k < 4; k++) {
+                    float in = fmaxf(sstep(0.012f, -0.002f, sd_dish(pl, k)), sstep(0.010f, -0.002f, sd_aperture(pl, k)));
+                    cav = fmaxf(cav, in);
+                    dep = fmaxf(dep, in * clampf((RIM_r * SUCK_S[k] - dot(sub(pl, SUCK_C[k]), SUCK_N[k])) / 0.13f, 0.f, 1.f));
+                }
+                o[12] = 0.65f * vnoise(mul(pl, 7.f)) + 0.35f * vnoise(mul(pl, 19.f));
+                o[16] = (h->sp == 0 && hookw < 0.5f) ? s_embedded(h, p, rd) : 0.f;
+                o[17] = hookw > 0.f ? fmaxf(hi.ht, 0.f) : 0.f;
+            } else {
+                o[12] = 0.65f * vnoise(mul(p, 7.f)) + 0.35f * vnoise(mul(p, 19.f));
+            }
+            o[8] = hookw;
+            o[9] = cav;
+            /* canale 10: distanza lungo il corpo dall'attacco del collo, in
+             * negativo (0 sulla testa), per spegnere il nastro verso il basso */
+            o[10] = (hi.part == 0 || hi.part == 2) ? -hi.s : 0.f;
+            o[11] = dep;
+            o[13] = t;
+            o[14] = s_chord(p, n, L[0]);
+            o[15] = s_chord(p, n, L[1]);
+            /* scintilla: luce puntiforme calda, con ombra e trasparenza */
+            v3 ls = sub(SPARK, p);
+            float dl = len(ls);
+            ls = mul(ls, 1.f / dl);
+            float ndl = dot(n, ls);
+            o[18] = ndl > -0.2f ? fmaxf(ndl, 0.f) * s_shadow(ps, ls, 6.f, jit, dl - 0.02f) / (1.f + dl * dl / 0.04f) : 0.f;
+            o[19] = dl < 0.9f ? s_chord(p, n, ls) : 0.6f;
+        }
+    }
+
+    FILE *f = fopen(argv[3], "wb");
+    int hdr[3] = {W, H, NCS};
+    fwrite(hdr, sizeof(int), 3, f);
+    float meta[12];
+    for (int k = 0; k < 3; k++) { meta[3 * k] = L[k].x; meta[3 * k + 1] = L[k].y; meta[3 * k + 2] = L[k].z; }
+    meta[9] = elev;
+    meta[10] = fov;
+    meta[11] = dist;
+    fwrite(meta, sizeof(float), 12, f);
+    fwrite(buf, sizeof(float), (size_t)W * H * NCS, f);
+    fclose(f);
+    free(buf);
+
+    /* posizione della scintilla sull'immagine */
+    v3 q = sub(SPARK, ro);
+    float zc = dot(q, fw);
+    float u = dot(q, rt) / zc / (tf * asp), v = dot(q, up) / zc / tf;
+    char name[1024];
+    snprintf(name, sizeof name, "%s.txt", argv[3]);
+    FILE *g = fopen(name, "w");
+    fprintf(g, "%f %f\n", 0.5f * (u + 1.f), 0.5f * (1.f - v));
+    fclose(g);
+    return 0;
+}
