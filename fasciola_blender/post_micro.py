@@ -25,7 +25,7 @@ from scipy import ndimage as nd
 
 ALONE = {'09_adulto': 0.25}
 # nel film (cartella fotogrammi/) l'alone cambia col tempo: quasi nullo mentre si vede l'adulto (secondi)
-ALONE_FILM = [(0.0, 1.0), (53.0, 1.0), (56.0, 0.25), (69.0, 0.25), (71.0, 1.0), (72.0, 1.0)]
+ALONE_FILM = [(0.0, 1.0), (57.0, 1.0), (59.8, 0.25), (69.0, 0.25), (71.0, 1.0), (72.0, 1.0)]
 
 
 def velatura(shape, seme, scala):

@@ -59,7 +59,7 @@ TL = dict(
     cx0=28.4, cx1=30.7, cc1=31.9, sw1=37.3,
     td0=37.65, td1=39.75, ct0=37.9, ct1=40.1, cy0=38.8, cy1=41.5,
     dig0=44.0, ex0=45.8, ex1=48.8, jc1=50.2,
-    gr0=52.7, gr3=60.7,
+    gr0=52.7, gr3=60.7, mu0=53.4, mu1=57.6, xf0=57.0, xf1=59.8,
     eg0=63.1, eg1=66.8,
     dive0=63.0, dive1=66.5, trk1=69.5, lp0=67.0,
 )
@@ -74,15 +74,15 @@ W_KEYS = [(0.0, 250.0), (6.2, 250.0), (7.6, 380.0), (9.6, 265.0), (TL['spor1'], 
 
 # luci (energia dei soli): controluce totale e luce frontale; gli stadi opachi vogliono luce dal davanti
 LUCE_DIETRO = [(0.0, 4.0), (TL['cx1'], 4.0), (TL['cc1'], 3.0), (TL['dig0'], 3.0), (TL['ex0'], 4.0), (TL['gr0'], 4.0),
-               (56.0, 1.1), (TL['dive1'], 1.1), (70.0, 4.0), (T_TOTAL, 4.0)]
+               (TL['xf0'], 4.0), (TL['xf1'], 1.1), (TL['dive1'], 1.1), (70.0, 4.0), (T_TOTAL, 4.0)]
 LUCE_DAVANTI = [(0.0, 0.35), (TL['cx1'], 0.35), (TL['cc1'], 2.2), (TL['dig0'], 2.2), (TL['ex0'], 0.6),
-                (TL['gr0'], 0.6), (56.0, 1.45), (TL['dive1'], 1.45), (70.0, 0.35), (T_TOTAL, 0.35)]
+                (TL['gr0'], 0.6), (TL['xf0'], 0.6), (TL['xf1'], 1.45), (TL['dive1'], 1.45), (70.0, 0.35), (T_TOTAL, 0.35)]
 # luce radente (sole agganciato alla camera, vedi rig.luce_radente): solo sull'adulto, ne mostra le pieghe
-LUCE_RADENTE = [(0.0, 0.0), (54.0, 0.0), (56.0, 1.35), (TL['dive1'], 1.35), (70.0, 0.0), (T_TOTAL, 0.0)]
+LUCE_RADENTE = [(0.0, 0.0), (TL['xf0'], 0.0), (TL['xf1'], 1.35), (TL['dive1'], 1.35), (70.0, 0.0), (T_TOTAL, 0.0)]
 # profondità di campo: raggio dell'apertura in frazioni della larghezza inquadrata (vedi anima_stadi.fuoco);
 # più piccolo per gli stadi opachi e grandi, che altrimenti sarebbero quasi tutti sfocati
 APERTURA = [(0.0, 0.045), (TL['cx1'], 0.045), (TL['cc1'], 0.026), (TL['ex0'], 0.026), (TL['jc1'], 0.04),
-            (TL['gr0'], 0.04), (56.0, 0.026), (TL['dive0'], 0.026), (TL['dive1'], 0.03), (70.0, 0.045),
+            (TL['gr0'], 0.04), (TL['xf0'], 0.04), (TL['xf1'], 0.026), (TL['dive0'], 0.026), (TL['dive1'], 0.03), (70.0, 0.045),
             (T_TOTAL, 0.045)]
 
 # elevazione della camera (radianti sopra l'orizzonte): più alta per i vermi piatti, che dall'alto mostrano la
@@ -276,6 +276,58 @@ def tutti(mappa):
 
 def sotto(ob):
     return [o for o in ob.children_recursive if o.type != 'EMPTY']
+
+
+def muta_in_adulto(G, L_G, L_A):
+    """La giovane cresce cambiando forma: chiave di forma 'adulta' sul corpo, dall'intestino e dai granuli.
+
+    Il corpo della giovane e quello dell'adulto sono la stessa superficie parametrica (t lungo il corpo, phi
+    attorno alla sezione, verme.Leaf): con la stessa griglia (220×144) il vertice i è lo stesso punto (t, phi)
+    nei due vermi, e la chiave porta ogni punto dove sta nell'adulto, scalato alla lunghezza della giovane. Il
+    corpo si allarga dietro, fa le spalle e il cono, si appiattisce e piega il margine. Intestino e granuli,
+    dentro, seguono la stessa deformazione (larghezza e spessore della sezione alla stessa t); i granuli si
+    spostano senza deformarsi. La chiave va da 0 a 1 fra TL['mu0'] e TL['mu1']."""
+    from fb.stadi import adulto as m_ad, giovane as m_gi
+    lg = m_gi.make_leaf()
+    la = m_ad.make_leaf(3)                 # stesso seme di modelli/09_adulto (costruisci_modelli)
+    s = L_G / L_A
+
+    def campo(P):
+        t = np.clip(lg.t_of_y(P[:, 1]), 0.003, 0.997)
+        sx = np.clip(s * la.w(t) / lg.w(t), 0.3, 4.0)
+        sz = np.clip(s * la.T(t) / lg.T(t), 0.2, 3.0)
+        return np.stack([P[:, 0] * sx, P[:, 1], P[:, 2] * sz], -1)
+
+    def chiave(ob, V):
+        ob.data = ob.data.copy()               # i dati collegati dalla libreria non prendono chiavi di forma
+        ob.shape_key_add(name='Basis', from_mix=False)
+        kb = ob.shape_key_add(name='adulta', from_mix=False)
+        kb.data.foreach_set('co', np.ascontiguousarray(V, dtype=np.float32).ravel())
+        for t, v in ((TL['mu0'], 0.0), (TL['mu1'], 1.0)):
+            kb.value = v
+            kb.keyframe_insert('value', frame=int(round(t * FPS)) + 1)
+
+    def vertici(ob):
+        V = np.empty(len(ob.data.vertices) * 3, dtype=np.float64)
+        ob.data.vertices.foreach_get('co', V)
+        return V.reshape(-1, 3)
+
+    for nome, ob in G.items():
+        if ob.type != 'MESH':
+            continue
+        if 'corpo' in nome:
+            V, _ = la.mesh(nu=220, nv=144)
+            assert len(V) == len(ob.data.vertices), 'la griglia del corpo della giovane è cambiata'
+            chiave(ob, V * s)
+        elif 'intestino' in nome:
+            chiave(ob, campo(vertici(ob)))
+        elif 'granuli' in nome:
+            P = vertici(ob)
+            n = 150                             # giovane.granules: 130 nelle fasce + 20 sparsi, uguali
+            if len(P) % n == 0:
+                P = P.reshape(n, -1, 3)
+                c = P.mean(1)
+                chiave(ob, (P + (campo(c) - c)[:, None, :]).reshape(-1, 3))
 
 
 # ----------------------------------------------------------------------------------------------- animazione
@@ -673,7 +725,15 @@ def costruisci(o):
         return mat(RM @ rot((0, 0, 1), wob), p, (k / math.sqrt(a), k * a, k / math.sqrt(a)))
     R.posa(rg, posa_giovane)
     R.addensa(tutti(G), lambda t: taglia(t) / L_G)
-    R.svanito(tutti(G), [(TL['ex0'], 1.0), (TL['ex0'] + 0.8, 0.0), (55.4, 0.0), (57.2, 1.0)])
+    muta_in_adulto(G, L_G, L_A)
+    # la giovane cresce cambiando forma (vedi muta_in_adulto); quando la forma è quella dell'adulto il corpo
+    # diventa opaco: l'adulto compare sopra di lei e lei svanisce. Spine, ventose e faringe della giovane non
+    # seguono la forma e se ne vanno prima
+    R.svanito(sel(G, 'spine'), [(TL['ex0'], 1.0), (TL['ex0'] + 0.8, 0.0), (TL['mu0'], 0.0), (TL['mu0'] + 1.5, 1.0)])
+    R.svanito(sel(G, 'ventose', 'faringe'), [(TL['ex0'], 1.0), (TL['ex0'] + 0.8, 0.0), (TL['mu0'] + 0.5, 0.0),
+                                              (TL['mu0'] + 2.5, 1.0)])
+    R.svanito(sel(G, 'corpo', 'intestino', 'granuli'), [(TL['ex0'], 1.0), (TL['ex0'] + 0.8, 0.0),
+                                                        (TL['xf0'] + 1.4, 0.0), (TL['xf1'], 1.0)])
     # il corpo si piega a onde lente mentre esce e striscia; smette crescendo (Velocità costante: la fase corre
     # col tempo, si anima solo l'ampiezza)
     for ob in tutti(G):
@@ -684,6 +744,8 @@ def costruisci(o):
                            (1.0 - ramp(t, TL['gr0'], TL['gr0'] + 3.0)))
 
     n1_a, n2_a, nb_a = rumore(91, 2.0), rumore(92, 2.0), rumore(93, 1.8)
+    # le contrazioni dell'adulto partono quando la giovane è svanita: prima le due forme devono coincidere
+    vivo = (lambda t: ramp(t, TL['xf1'] - 0.4, TL['xf1'] + 1.6))
     fc_a = integrale(lambda t: 2 * math.pi / 5.0 * (1.0 + 0.3 * n1_a(t)), T_TOTAL)
     fi_a = integrale(lambda t: 2 * math.pi / 4.0 * (1.0 + 0.3 * n2_a(t)), T_TOTAL)
     for ob in [o for o in tutti(A) if o.parent == ra and o.type == 'MESH' and not o.hide_render
@@ -693,14 +755,16 @@ def costruisci(o):
                            **{'Inizio allungamento': 0.31 * L_A, 'Raccordo': 0.05 * L_A})
         R.ingresso(ob, mo, 'Fase peristalsi', fc_a)
         R.ingresso(ob, mo, 'Fase increspatura', fi_a)
-        R.ingresso(ob, mo, 'Allungamento', lambda t: 0.04 + 0.2 * math.sin(fc_a(t)))
+        R.ingresso(ob, mo, 'Allungamento', lambda t: vivo(t) * (0.04 + 0.2 * math.sin(fc_a(t))))
+        R.ingresso(ob, mo, 'Peristalsi', lambda t: 0.03 * vivo(t))
+        R.ingresso(ob, mo, 'Increspatura', lambda t: 0.007 * L_A * vivo(t))
         ond = gn.add_wave(ob, 0.15 * L_A, 0.7 * L_A, angle=0.0, wavelength=2.6 * L_A, phase=math.pi, envelope=1.0)
         if len(ob.modifiers) > 2:
             ob.modifiers.move(len(ob.modifiers) - 1, 1)    # dopo le contrazioni, prima delle istanze (spine)
-        R.ingresso(ob, ond, 'Angolo', lambda t: 0.12 * nb_a(t))
-    R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / L_A)) @ mat(rot((0, 0, 1), 0.05 * nb_a(t))))
+        R.ingresso(ob, ond, 'Angolo', lambda t: 0.12 * nb_a(t) * vivo(t))
+    R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / L_A)) @ mat(rot((0, 0, 1), 0.05 * nb_a(t) * vivo(t))))
     R.addensa(tutti(A), lambda t: min(1.0, taglia(t) / L_A))
-    R.svanito(tutti(A), [(55.0, 1.0), (56.8, 0.0), (TL['lp0'], 0.0), (TL['trk1'], 1.0)])
+    R.svanito(tutti(A), [(TL['xf0'], 1.0), (TL['xf0'] + 2.4, 0.0), (TL['lp0'], 0.0), (TL['trk1'], 1.0)])
 
     # ---------------------------------------------------------------- uova dal poro genitale
     PG = J + RM @ Vector(ra.get('poro_genitale', (0.0, 0.85 * L_A - L_A / 2, -400.0)))

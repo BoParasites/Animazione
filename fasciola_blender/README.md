@@ -5,22 +5,21 @@ riferimento; una scena animata di 72 s che li collega come la bozza (`fasciola_c
 camera che gira lentamente attorno all'organismo, che resta al centro e diventa lo stadio successivo. Nessuna
 scritta.
 
-Stato: i modelli e le clip degli stadi sono la versione attuale. Il film `../fasciola_ciclo_blender.mp4` e
-`fasciola_ciclo.blend` sono ancora quelli fatti con i modelli precedenti: vanno rifatti quando gli stadi vanno
-bene.
+Stato: modelli, clip degli stadi e scena animata sono la versione attuale. Il film `../fasciola_ciclo_blender.mp4`
+è un'anteprima veloce (640×360, 4 campioni) per giudicare la sequenza; il render definitivo si fa dopo.
 
 | File | Cosa contiene |
 |---|---|
 | `modelli/01_uovo.blend` … `09_adulto.blend` | un modello per file, con camera, luci e impostazioni di Cycles |
 | `anteprime/*.png` | un'immagine per modello (1280×720, 48 campioni) |
 | `fasciola_ciclo.blend` | la scena animata (1728 fotogrammi a 24 fps); collega le mesh dai file di `modelli/` |
-| `../fasciola_ciclo_blender.mp4` | il film renderizzato da questa scena, in qualità di anteprima (960×540, 8 campioni) |
+| `../fasciola_ciclo_blender.mp4` | il film renderizzato da questa scena, in qualità di anteprima (640×360, 4 campioni, con la post-produzione) |
 | `stadi_uno_per_uno.mp4` | le nove clip una dopo l'altra (960×540, 8 campioni, 5 s ciascuna, con la post-produzione) |
 | `costruisci_modelli.py` | rigenera `modelli/` e `anteprime/` |
 | `anima_stadi.py` | una scena per stadio (`clip/NN_stadio.blend`, non salvata nel repository) con movimento, profondità di campo e detriti sospesi; con `--render` i fotogrammi |
 | `post_micro.py` | post-produzione dei fotogrammi di una clip: morbidezza, alone, aberrazione cromatica, vignettatura, grana |
 | `anima_ciclo.py` | rigenera `fasciola_ciclo.blend` |
-| `fb/` | il codice: geometria (`core`, `sdf`), nodi geometrici (`gn`), materiali (`mat`, `controlli`), luci e camera (`rig`), un modulo per stadio (`stadi/`) |
+| `fb/` | il codice: geometria (`core`, `sdf`), nodi geometrici (`gn`), materiali (`mat`, `controlli`), luci e camera (`rig`), rumore liscio per il movimento (`moto`), un modulo per stadio (`stadi/`) |
 
 ![anteprime](anteprime/09_adulto.png)
 
@@ -35,9 +34,11 @@ precedenti non è detto. Il rendering è Cycles; la scena usa solo la CPU, ma in
   Animation; i fotogrammi PNG vanno in `fotogrammi/`. Da terminale: `blender -b fasciola_ciclo.blend -a`.
 
 Tempi misurati qui, su CPU (4 core): anteprima dell'adulto a 1280×720 e 48 campioni 99 s (memoria massima
-0,8 GB), redia circa 1 minuto, cercaria meno di un minuto. Per il film, a 960×540 con 8 campioni (il video di
-anteprima): 1728 fotogrammi in 5 h 49 min, in media 12,1 s a fotogramma, da 2 s (uovo piccolo nel finale) a
-circa 60 s (cercaria e metacercaria insieme, attorno a 41 s); memoria massima circa 1,2 GB. Il file è impostato a 1280×720 e
+0,8 GB), redia circa 1 minuto, cercaria meno di un minuto. Per il film con i modelli attuali, a 640×360 con 4
+campioni (il video di anteprima): 1728 fotogrammi in 1 h 1 min, in media 2,1 s a fotogramma, più circa 9 minuti
+di post-produzione e codifica. Con i modelli precedenti, a 960×540 e 8 campioni, erano state 5 h 49 min (da 2 s
+a circa 60 s a fotogramma, il massimo attorno a 41 s, cercaria e metacercaria insieme); memoria massima circa
+1,2 GB. Il file è impostato a 1280×720 e
 64 campioni: non l'ho renderizzato così; in proporzione ai pixel e ai campioni sarebbero circa 14 volte tanto,
 quindi per tutti i 1728 fotogrammi serve una GPU o un render farm, oppure meno campioni (il denoiser
 OpenImageDenoise è attivo: con 8 campioni a 960×540 il risultato era quasi uguale a quello con 16).
@@ -137,17 +138,22 @@ seguendo un uovo. L'ultimo fotogramma precede il primo, quindi il film si può r
 | 32–37 | la cercaria nuota battendo la coda |
 | 37–42 | la coda si stacca e si allontana, il corpo si arrotonda, si forma la cisti bruna con l'alone di fibrille |
 | 42–49 | il guscio scuro sparisce (digestione) e resta la cisti interna trasparente; la giovane esce contratta dal tappo, si distende e si piega a onde; la cisti resta indietro |
-| 49–61 | la giovane, che si allunga e si accorcia, cresce fino all'adulto di 22 mm; la camera si allontana |
+| 49–53 | la giovane si allunga e si accorcia, poi comincia a crescere; la camera si allontana |
+| 53–58 | crescendo cambia forma: si allarga dietro, fa le spalle e il cono, si appiattisce e piega il margine |
+| 57–60 | il corpo diventa opaco e color crema (le ghiandole vitelline e l'utero lo riempiono): è l'adulto di 22 mm |
 | 61–63 | l'adulto intero |
 | 63–67 | la camera scende sul poro genitale, da cui escono le uova |
 | 67–72 | la camera segue un uovo e l'adulto resta indietro: l'ultimo fotogramma precede il primo |
 
 Limiti, detti chiaramente:
 
-- I passaggi fra stadi sono dissolvenze fra modelli diversi nello stesso punto, non deformazioni di una sola
-  mesh: la "crescita" della giovane fino all'adulto è un ingrandimento con dissolvenza.
-- La coda batte a 2,5 Hz invece dei ~8 Hz reali: a 24 fotogrammi al secondo 8 Hz darebbe tre fotogrammi per
-  battito.
+- La giovane diventa adulto deformandosi davvero: corpo, intestino e granuli hanno una chiave di forma con la
+  sagoma dell'adulto (stessa superficie parametrica, stessa griglia; `muta_in_adulto` in `anima_ciclo.py`).
+  Solo il cambio da trasparente a opaco è una dissolvenza (2,4 s), quando le due forme coincidono. Gli altri
+  passaggi (miracidio → sporocisti, cercaria → cisti) sono ancora dissolvenze fra modelli diversi nello stesso
+  punto.
+- La coda batte a circa 4 Hz (con un rumore del 30 %) invece dei ~8 Hz reali: a 24 fotogrammi al secondo 8 Hz
+  darebbe tre fotogrammi per battito.
 - Il nuoto è una posa animata (rotazione del miracidio, oscillazione della cercaria), non una simulazione.
 - Le uscite (redia, cercaria, giovane) seguono un percorso; la parete non si apre davvero al passaggio.
 
