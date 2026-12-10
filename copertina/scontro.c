@@ -62,19 +62,59 @@ static void make_head(Head *h, int sp, v3 apex, v3 a, float roll) {
 
 /* sezione del nastro lungo l'ascissa curvilinea s (dall'attacco del collo):
  * semiassi w (larghezza) e th (spessore) */
-static const float S_NECK = 0.95f;
+/* il collo e' lungo: le proglottidi cominciano fuori dall'inquadratura */
+static const float S_NECK = 4.6f;
 static inline void tube_shape(float s, float *w, float *th) {
-    /* sotto le ventose lo scolice si restringe in fretta ma senza scalino
-     * nel collo, sottile e appena appiattito */
-    float c = 1.f - sstep(0.f, 0.60f, s);
-    float r = 0.118f + 0.150f * c;
-    /* l'inizio del nastro sta ben dentro la testa: lì e' piu' stretto, cosi'
-     * il bordo del tappo non affiora come una cresta */
-    r *= 0.55f + 0.45f * sstep(-0.05f, 0.13f, s);
+    /* dietro le ventose lo scolice si stringe in una breve strozzatura, poi
+     * il collo, gia' un po' schiacciato, si allarga e si appiattisce piano
+     * per tutta la sua lunghezza */
+    float c = 1.f - sstep(0.f, 0.42f, s);
+    float x = s - 0.32f, ramp = 0.5f * (x + sqrtf(x * x + 0.03f));
+    float r = 0.150f + 0.125f * c;
+    r *= 0.55f + 0.45f * sstep(-0.05f, 0.13f, s);    /* inizio ben dentro la testa */
     float u = fmaxf(s - S_NECK, 0.f);
     float g = sstep(-0.15f, 0.55f, s - S_NECK);
-    *w = r * (1.f + 0.10f * (1.f - c)) + 0.20f * sstep(0.f, 1.7f, u);  /* lo strobilo si allarga */
-    *th = r * (1.f - 0.15f * (1.f - c)) - 0.055f * g;                  /* e si fa nastro */
+    *w = r + 0.056f * ramp + 0.20f * sstep(0.f, 1.7f, u);
+    *th = r * (0.86f + 0.14f * c) - 0.030f * sstep(0.3f, 2.6f, s) - 0.04f * g;
+}
+
+/* bolle rotonde sparse del tegumento: cupole su centri casuali in 3D, una
+ * per cella, presenti con probabilita' dens */
+static float tub_bumps(v3 p, float dens) {
+    const float cs = 0.090f;
+    float qx = p.x / cs, qy = p.y / cs, qz = p.z / cs;
+    int ix = (int)floorf(qx), iy = (int)floorf(qy), iz = (int)floorf(qz);
+    float b = 0.f;
+    for (int k = -1; k <= 1; k++)
+        for (int j = -1; j <= 1; j++)
+            for (int i = -1; i <= 1; i++) {
+                int a = ix + i, bb = iy + j, cc = iz + k;
+                if (hash3(a, bb, cc + 7919) > dens) continue;
+                float cx = a + hash3(a, bb, cc + 101), cy = bb + hash3(a, bb, cc + 202), cz = cc + hash3(a, bb, cc + 303);
+                float rr = 0.30f + 0.14f * hash3(a, bb, cc + 404);
+                float dx = qx - cx, dy = qy - cy, dz = qz - cz;
+                float t = 1.f - (dx * dx + dy * dy + dz * dz) / (rr * rr);
+                if (t > 0.f) b = fmaxf(b, t * t * (3.f - 2.f * t) * (0.6f + 0.4f * hash3(a, bb, cc + 505)));
+            }
+    return b;
+}
+
+/* tegumento screpolato: solchi sottili lungo i bordi delle celle di Voronoi */
+static float tub_cracks(v3 p) {
+    const float cs = 0.055f;
+    float qx = p.x / cs, qy = p.y / cs, qz = p.z / cs;
+    int ix = (int)floorf(qx), iy = (int)floorf(qy), iz = (int)floorf(qz);
+    float f1 = 9.f, f2 = 9.f;
+    for (int k = -1; k <= 1; k++)
+        for (int j = -1; j <= 1; j++)
+            for (int i = -1; i <= 1; i++) {
+                int a = ix + i, bb = iy + j, cc = iz + k;
+                float cx = a + hash3(a, bb, cc + 611), cy = bb + hash3(a, bb, cc + 722), cz = cc + hash3(a, bb, cc + 833);
+                float dx = qx - cx, dy = qy - cy, dz = qz - cz;
+                float dd = sqrtf(dx * dx + dy * dy + dz * dz);
+                if (dd < f1) { f2 = f1; f1 = dd; } else if (dd < f2) f2 = dd;
+            }
+    return 1.f - sstep(0.f, 0.10f, f2 - f1);
 }
 /* proglottidi: lunghezza che cresce allontanandosi dal collo */
 static const float PL0 = 0.030f, PK = 0.90f;
@@ -158,7 +198,7 @@ static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
     th *= 1.f + 0.05f * sinf(4.9f * s + 1.3f + sd);
     x -= 0.012f * sinf(2.3f * s + sd) * sstep(0.2f, 1.0f, s);
     /* il nastro ruota piano attorno al proprio asse dritto */
-    float tw = (tb == &TB[0] ? 0.42f : -0.36f) * sstep(0.5f, 2.6f, s);
+    float tw = (tb == &TB[0] ? 0.30f : -0.26f) * sstep(0.5f, 3.0f, s);
     float ct = cosf(tw), st = sinf(tw);
     float xr = ct * x + st * y;
     y = -st * x + ct * y;
@@ -190,17 +230,31 @@ static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
     float fz = 1.f - sstep(0.03f, 0.15f, d);
     if (nz && d < 0.15f) {
         float d0 = d;
-        /* tegumento rugoso come quello della testa, che si distende nel
-         * collo e quasi sparisce sulle proglottidi, lisce e tese */
-        float rug = 1.f - 0.55f * sstep(0.15f, 0.7f, s) - 0.37f * sstep(S_NECK - 0.1f, S_NECK + 0.4f, s);
-        d += rug * 0.0045f * (vnoise(mul(p, 14.f)) - 0.5f) + 0.0008f * (vnoise(mul(p, 80.f)) - 0.5f) +
-             0.00040f * (vnoise(mul(p, 230.f)) - 0.5f);
+        /* vicino allo scolice il collo e' liscio, con pieghe morbide; piu'
+         * in la' compaiono bolle rotonde sparse e poi il tegumento si screpola */
+        float rug = 1.f - 0.65f * sstep(0.10f, 0.55f, s);
+        d += rug * 0.0045f * (vnoise(mul(p, 14.f)) - 0.5f) + 0.0007f * (vnoise(mul(p, 80.f)) - 0.5f) +
+             0.00035f * (vnoise(mul(p, 230.f)) - 0.5f);
         float e = 2.f * vnoise(mul(add(p, V(1.3f, 4.1f, 0.7f)), 20.f)) - 1.f;
         d += rug * 0.0045f * (1.f - (sqrtf(e * e + 0.04f) - 0.2f) / 0.82f);
-        /* rughe trasversali fini del collo, che si contrae */
+        /* piega longitudinale profonda vicino allo scolice, che divide il
+         * collo in due cordoni e si spiana allontanandosi, piu' qualche
+         * piega minore parallela */
+        float xn = x / w;
+        float fold = sstep(0.12f, 0.35f, s) * (1.f - sstep(0.9f, 2.0f, s));
+        float gx = (xn - 0.12f - 0.05f * sinf(3.1f * s + sd)) / 0.16f;
+        d += 0.022f * fold * expf(-gx * gx);
+        d += 0.0035f * fold * sinf(xn * 11.f + 2.f * vnoise(mul(p, 5.f)) + sd);
+        /* rughe trasversali fini dove il collo si attacca */
         float wv = 0.4f + 0.6f * vnoise(mul(p, 7.f));
-        d += wv * 0.0011f * sinf(s * 190.f + 4.f * vnoise(mul(p, 9.f))) *
-             sstep(0.35f, 0.6f, s) * (1.f - sstep(S_NECK - 0.15f, S_NECK + 0.15f, s));
+        d += wv * 0.0011f * sinf(s * 190.f + 4.f * vnoise(mul(p, 9.f))) * sstep(0.25f, 0.45f, s) *
+             (1.f - sstep(0.6f, 0.9f, s));
+        if (d0 < 0.03f && s > 0.5f) {
+            float dens = 0.12f + 0.40f * sstep(0.7f, 2.2f, s);
+            d -= 0.0105f * tub_bumps(p, dens) * sstep(0.5f, 0.9f, s);
+            float ck = sstep(1.5f, 2.4f, s);
+            if (ck > 0.f) d += 0.0028f * ck * tub_cracks(p);
+        }
         /* poro genitale sul margine, alternato in modo irregolare, nelle
          * proglottidi piu' grandi */
         if (ph > 0.f && w > 0.33f) {
@@ -292,6 +346,11 @@ static float s_shadow(v3 ro, v3 rd, float k, float jit, float tmax) {
 static float s_chord(v3 p, v3 n, v3 L) {
     if (dot(n, L) > 0.3f) return 0.f;
     v3 q = sub(p, mul(n, 0.004f));
+    /* sulle bolle del collo il punto puo' stare fuori dalla superficie senza
+     * rilievo: lo si riporta dentro, altrimenti la corda risulta nulla e la
+     * bolla si accende come trasparente */
+    float d0 = smap0(q);
+    if (d0 > 0.f) q = sub(q, mul(n, fminf(d0, 0.03f) + 0.003f));
     float t = 0.f;
     for (int i = 0; i < 80; i++) {
         float d = smap0(add(q, mul(L, t)));

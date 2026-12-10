@@ -142,7 +142,7 @@ def main():
     ap.add_argument("--work", type=float, default=2.0)
     ap.add_argument("--exposure", type=float, default=0.50)
     ap.add_argument("--sss", type=float, default=1.0)
-    ap.add_argument("--dof", type=float, default=1.3)
+    ap.add_argument("--dof", type=float, default=1.0)
     ap.add_argument("--spark", type=float, default=1.5, help="intensita' della luce della scintilla")
     ap.add_argument("--grain", type=float, default=0.012)
     ap.add_argument("--sharpen", type=float, default=0.35)
