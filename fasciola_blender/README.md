@@ -44,9 +44,14 @@ stesso fotogramma: 66 s senza, 13 s con, e fra le due immagini una differenza me
 - 1 unità di Blender = 1 µm (la scena mostra le lunghezze in µm). Nei modelli +Y è davanti, +Z è il dorso.
 - Fondo nero e luce "a campo scuro": quattro soli dietro l'organismo, ad anello a 55° dall'asse della camera, più
   una luce frontale debole. Arriva all'obiettivo solo la luce deviata dall'organismo, come al microscopio in
-  campo scuro. Le luci sono figlie della camera.
-- I tessuti sono volumi (Principled Volume) dentro superfici trasparenti con riflessi di Fresnel calcolati
-  rispetto all'acqua; granuli, cellule e chiazze sono trame procedurali in coordinate dell'oggetto.
+  campo scuro. Le luci sono figlie della camera. Gli stadi opachi (corpo della cercaria, cisti, adulto) al buio
+  del campo scuro sarebbero neri: per loro la luce frontale sale e il controluce scende (nei modelli la variabile
+  `LUCI` del modulo; nella scena le chiavi `LUCE_DIETRO` e `LUCE_DAVANTI` in `anima_ciclo.py`).
+- I tessuti trasparenti sono volumi (Principled Volume) dentro superfici trasparenti con riflessi di Fresnel
+  calcolati rispetto all'acqua; granuli, cellule e chiazze sono trame procedurali in coordinate dell'oggetto.
+- I tessuti opachi (adulto, corpo della cercaria, guscio della cisti) sono superfici Principled con diffusione
+  sotto la superficie (subsurface); l'adulto ha colori e rilievi dipinti in due immagini generate dal codice e
+  salvate dentro il file .blend.
 
 ## Controlli per animare
 
@@ -74,18 +79,23 @@ cercaria libera (0,55 e 0) con la stessa fase, così nel cambio di modello le du
 
 ## Gli stadi
 
-Ogni modulo in `fb/stadi/` dice in testa quali misure vengono dalle fonti e quali sono stime mie. In breve:
+Ogni modulo in `fb/stadi/` dice in testa quali misure vengono dalle fonti, che cosa è preso dal video di
+riferimento e quali sono stime mie. Il video è *Life cycle of the Liver Fluke (Fasciola hepatica)* (Bennett &
+Barlow 2021, Ridgeway Research, <https://youtu.be/CV5liUm5it4>): l'ho usato solo per guardare forme, colori,
+proporzioni e movimenti, misurando sagome e colori sui fotogrammi; nessuna sua immagine è dentro i modelli o il
+film. Sporocisti e redie nel video non ci sono (si vedono solo i miracidi che si attaccano alla lumaca): per quei
+due stadi restano le fonti scritte. In breve:
 
-| Stadio | Dalle fonti | Stime mie |
-|---|---|---|
-| Uovo | ellissoidale, opercolato, 130–150 × 60–90 µm (qui 142 × 80); cuscinetto viscoso sotto l'opercolo prima della schiusa | spessore del guscio, diametro dell'opercolo, numero e forma delle cellule vitelline |
-| Miracidio | 136 × 74 µm; placche ciliate, papilla apicale, due macchie oculari fuse, ghiandole, cellule germinali | profilo, lunghezza e densità delle ciglia, dimensioni degli organi |
-| Sporocisti | sacco a parete sottile nato dal sincizio fra le placche; resti delle macchie oculari; redie che escono dal giorno 11 a 20 °C | lunghezza ~330 µm, parete ~8 µm, numero e dimensione delle redie interne |
-| Redia | prima generazione fino a ~3 mm, figlie ~1 mm; collare a 0,14 L dalla punta; faringe con lume ~49 µm; poro di nascita, procrusculi, intestino scuro | lunghezza 2 mm, forma dei procrusculi, contenuto (4 cercarie quasi mature, 2 giovani, 3 embrioni, 8 masse germinali) |
-| Cercaria | corpo pieno di ghiandole cistogene; spine sulla parte anteriore; coda senza spine con creste laterali e 32 papille sulla linea ventrale; battito laterale a ~8 Hz | corpo 280 × 210 µm, coda 560 µm, posizione delle ventose, dimensione delle cellule (~13 µm) |
-| Metacercaria | parete esterna spessa, color cuoio, dai granuli delle ghiandole cistogene; cisti interna; tappo ventrale | diametro ~250 µm, spessori delle pareti, giovane ripiegata dentro |
-| Giovane (NEJ) | spine semplici, ~3000, ad anelli davanti alla ventosa ventrale; intestino a due rami | 290 × 116 µm, spessore 49 µm, dimensione delle spine |
-| Adulto | foglia con cono cefalico e spalle; ciechi ramificati; testicoli ramificati uno dietro l'altro; ovario davanti, da un lato; vitellarie laterali; utero corto pieno di uova; spine a più punte | 25 × 10,4 × 1,25 mm, ventose 1,0 e 1,6 mm; rami di ciechi, testicoli e ovario generati da un algoritmo di crescita (space colonization), non copiati da un esemplare; ~4000 follicoli, ~3000 uova nell'utero, ~31000 spine (un adulto vero ne ha di più) |
+| Stadio | Dal video | Dalle fonti | Stime mie |
+|---|---|---|---|
+| Uovo | ambrato, circa 1,8:1, opercolo a un polo; il miracidio esce strizzandosi dall'opercolo aperto | ellissoidale, opercolato, 130–150 × 60–90 µm (qui 142 × 80); cuscinetto viscoso sotto l'opercolo prima della schiusa | spessore del guscio, diametro dell'opercolo, numero e forma delle cellule vitelline |
+| Miracidio | allungato (circa 2,3:1), più largo davanti, papilla conica; macchia oculare a X scura; ciglia appena visibili | lunghezza 136 µm; placche ciliate, papilla apicale, due macchie oculari fuse, ghiandole, cellule germinali | larghezza 59 µm (dal video; la fonte dà 74), lunghezza (4,5 µm) e densità delle ciglia, dimensioni degli organi |
+| Sporocisti | — | sacco a parete sottile nato dal sincizio fra le placche; resti delle macchie oculari; redie che escono dal giorno 11 a 20 °C | lunghezza ~330 µm, parete ~8 µm, numero e dimensione delle redie interne |
+| Redia | — | prima generazione fino a ~3 mm, figlie ~1 mm; collare a 0,14 L dalla punta; faringe con lume ~49 µm; poro di nascita, procrusculi, intestino scuro | lunghezza 2 mm, forma dei procrusculi, contenuto (4 cercarie quasi mature con la coda distesa, 2 giovani, 3 embrioni, 8 masse germinali) |
+| Cercaria | corpo a disco bruno, opaco e granuloso, con un anello più chiaro attorno alla ventosa ventrale; coda lunga almeno 3,5 volte il corpo, spessa (0,3 della larghezza del corpo), rosata, traslucida, con una striscia chiara assiale, a onde a S ampie | corpo pieno di ghiandole cistogene; coda con creste laterali e 32 papille sulla linea ventrale; battito laterale | corpo 280 × 250 × 80 µm a coppa, coda 980 µm larga 92 µm alla base, colori |
+| Metacercaria | sfera bruno scura con un alone chiaro sfrangiato; dopo la digestione resta una sfera trasparente a parete doppia, con la giovane ripiegata e piena di granuli rifrangenti | parete esterna spessa, color cuoio, di fibrille dai granuli delle ghiandole cistogene; cisti interna; tappo ventrale | guscio 230 µm, alone fino a 290 µm, cisti interna 190 µm con parete di 10 µm, giovane all'80 % ripiegata |
+| Giovane (NEJ) | allungata e molto contrattile (da 2:1 a 6:1), testa arrotondata, traslucida, granuli rotondi rifrangenti in due fasce | spine semplici, ~3000, ad anelli davanti alla ventosa ventrale; intestino a due rami; movimento con le ventose e onde peristaltiche | 330 × 80 µm a riposo, 150 granuli, spine di 2,2 µm |
+| Adulto | foglia larga (lunga 1,5 volte la larghezza, misurata sulla sagoma), più larga a 0,69 della lunghezza dalla coda; opaca, crema-gialla davanti e rosata-bruna dietro; cono corto e chiaro fra spalle arrotondate; margini increspati; macchia rosso-bruna (utero) alla base del cono; archi chiari dietro la ventosa ventrale; linea mediana bianca nella metà posteriore | foglia con cono cefalico e spalle; utero corto pieno di uova dietro la ventosa ventrale; spine | 22 mm di lunghezza; colori, rilievi e increspature dipinti (immagini generate dal codice, non prese dal video); organi interni non modellati, perché l'adulto vivo è opaco |
 
 Le mesh fatte con marching cubes sono semplificate a 300 000 facce al massimo per oggetto (Decimate), per tenere i
 file sotto i 50 MB: alla risoluzione delle anteprime non si vede differenza.
@@ -111,9 +121,9 @@ seguendo un uovo. L'ultimo fotogramma precede il primo, quindi il film si può r
 | 26–28 | la redia cresce fino a 2 mm, piena di cercarie ed embrioni |
 | 28–32 | la camera si avvicina al poro di nascita: ne esce una cercaria, che comincia a battere la coda |
 | 32–37 | la cercaria nuota battendo la coda |
-| 37–42 | la coda si stacca e si allontana, il corpo si arrotonda, si forma la cisti |
-| 42–49 | la parete esterna si assottiglia, la giovane esce dal tappo ventrale; la cisti resta indietro |
-| 49–61 | la giovane cresce fino all'adulto di 25 mm; la camera si allontana |
+| 37–42 | la coda si stacca e si allontana, il corpo si arrotonda, si forma la cisti bruna con l'alone di fibrille |
+| 42–49 | il guscio scuro sparisce (digestione) e resta la cisti interna trasparente; la giovane esce contratta dal tappo, si distende e si piega a onde; la cisti resta indietro |
+| 49–61 | la giovane, che si allunga e si accorcia, cresce fino all'adulto di 22 mm; la camera si allontana |
 | 61–63 | l'adulto intero |
 | 63–67 | la camera scende sul poro genitale, da cui escono le uova |
 | 67–72 | la camera segue un uovo e l'adulto resta indietro: l'ultimo fotogramma precede il primo |
@@ -166,6 +176,10 @@ Articoli (PubMed). Dove il titolo non è riportato, fra parentesi c'è per che c
   *Saudi J Biol Sci* 17(3):247–251. <https://doi.org/10.1016/j.sjbs.2010.04.010>
 - Schmidt J (1998). Glycan vesicle formation in vitellocytes and hatching vacuoles in eggs of *Echinostoma
   caproni* and *Fasciola hepatica*. *Tissue Cell* 30(4):416–426. <https://doi.org/10.1016/s0040-8166(98)80056-6>
+
+Video di riferimento: Bennett CE, Barlow J (2021). *Life cycle of the Liver Fluke (Fasciola hepatica)*.
+Ridgeway Research. <https://youtu.be/CV5liUm5it4> (forme, colori, proporzioni e movimenti di tutti gli stadi
+tranne sporocisti e redia).
 
 Pagine web e manuali: CDC DPDx, Fascioliasis (<https://www.cdc.gov/dpdx/fascioliasis/index.html>) per le misure
 di uovo e adulto; l'anatomia generale dell'adulto (posizione degli organi) è quella dei manuali di

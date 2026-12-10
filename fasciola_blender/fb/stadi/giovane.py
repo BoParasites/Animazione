@@ -97,8 +97,10 @@ def build(coll, parent=None, seed=11, spines=True, materials=None, name='Giovane
         pc = core.point_cloud('giovane · spine', coll, p, parent=root, rot=rot, scl=scl, ph=ph)
         gn.add_instancer(pc, tmpl)
     for ob in root.children:
-        if ob.type == 'MESH' and not ob.name.startswith('forma') and not ob.modifiers:   # non le spine (istanze)
+        if ob.type == 'MESH' and not ob.name.startswith('forma'):
             gn.add_wave(ob, L / 2, L, angle=0.0, wavelength=1.2 * L)
+            if len(ob.modifiers) > 1:             # spine: prima si piegano i punti, poi si mettono le istanze
+                ob.modifiers.move(len(ob.modifiers) - 1, 0)
     root['lunghezza_um'] = L
     return root, leaf
 

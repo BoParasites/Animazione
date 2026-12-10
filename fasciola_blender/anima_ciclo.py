@@ -71,6 +71,12 @@ W_KEYS = [(0.0, 250.0), (6.2, 250.0), (7.6, 380.0), (9.6, 265.0), (TL['spor1'], 
           (TL['gr0'], 580.0), (TL['gr3'], 46000.0), (TL['dive0'], 46000.0), (TL['dive1'], 8000.0), (71.0, 250.0),
           (T_TOTAL, 250.0)]
 
+# luci (energia dei soli): controluce totale e luce frontale; gli stadi opachi vogliono luce dal davanti
+LUCE_DIETRO = [(0.0, 4.0), (TL['cx1'], 4.0), (TL['cc1'], 3.0), (TL['dig0'], 3.0), (TL['ex0'], 4.0), (TL['gr0'], 4.0),
+               (56.0, 1.2), (TL['dive1'], 1.2), (70.0, 4.0), (T_TOTAL, 4.0)]
+LUCE_DAVANTI = [(0.0, 0.35), (TL['cx1'], 0.35), (TL['cc1'], 2.2), (TL['dig0'], 2.2), (TL['ex0'], 0.6),
+                (TL['gr0'], 0.6), (56.0, 4.0), (TL['dive1'], 4.0), (70.0, 0.35), (T_TOTAL, 0.35)]
+
 # elevazione della camera (radianti sopra l'orizzonte): più alta per i vermi piatti, che dall'alto mostrano la
 # forma a foglia; nella discesa passa sotto l'adulto per vedere la faccia ventrale e il poro genitale, poi torna
 # al valore iniziale per chiudere l'anello
@@ -569,10 +575,11 @@ def costruisci(o):
         ob.parent = perno
         ob.matrix_parent_inverse = Matrix.Identity(4)
         ob.matrix_basis = Mw
-    R.posa(perno, lambda t: mat(None, (0, 0, 0), (lerp(1.0, 1.08, ramp(t, TL['ct0'], TL['ct1'])),
-                                                  lerp(1.0, 0.78, ramp(t, TL['ct0'], TL['ct1'])),
-                                                  lerp(1.0, 1.15, ramp(t, TL['ct0'], TL['ct1'])))))
-    base = Vector((0.0, -132.0, 0.0))
+    # il disco (280 × 250 × 80 µm) si contrae verso la sfera della cisti (230 µm): più corto, più spesso
+    R.posa(perno, lambda t: mat(None, (0, 0, 0), (lerp(1.0, 0.94, ramp(t, TL['ct0'], TL['ct1'])),
+                                                  lerp(1.0, 0.84, ramp(t, TL['ct0'], TL['ct1'])),
+                                                  lerp(1.0, 1.9, ramp(t, TL['ct0'], TL['ct1'])))))
+    base = Vector((0.0, float(rk.get('base_coda_y', -132.0)), 0.0))
     for ob in coda:
         B = ob.matrix_basis.copy()
 
@@ -587,50 +594,71 @@ def costruisci(o):
     # ---------------------------------------------------------------- metacercaria
     Mt = carica('07_metacercaria', 'Metacercaria', coll('07 metacercaria'))
     rm = radice(Mt)
-    # cupola: asse +Z del modello verso -X del mondo, così il tappo ventrale (alla base) guarda avanti (+X)
+    # sfera con l'origine al centro, dove si arrotonda il corpo della cercaria; il tappo (da cui esce la giovane)
+    # è a -Z del modello, che qui va a +X del mondo: la giovane esce in avanti
     RC = Matrix(((0.0, 0.0, -1.0), (0.0, -1.0, 0.0), (-1.0, 0.0, 0.0)))
-    P0 = C['C'] + Vector((62.0, 0.0, 0.0))
-    R.posa(rm, lambda t: mat(RC, P0, lerp(1.3, 1.0, ramp(t, TL['cy0'], TL['cy1']))))
-    R.addensa(tutti(Mt), lambda t: lerp(1.3, 1.0, ramp(t, TL['cy0'], TL['cy1'])))
+    P0 = C['C'].copy()
+    R.posa(rm, lambda t: mat(RC, P0, lerp(1.15, 1.0, ramp(t, TL['cy0'], TL['cy1']))))
+    R.addensa(tutti(Mt), lambda t: lerp(1.15, 1.0, ramp(t, TL['cy0'], TL['cy1'])))
     dentro = sotto(Mt['metacercaria · giovane'])
-    esterna = sel(Mt, 'parete esterna')
+    esterna = sel(Mt, 'parete esterna')                  # guscio bruno, alone e velo di fibrille
     interna = sel(Mt, 'cisti interna')
-    R.svanito(esterna, [(TL['cy0'], 1.0), (TL['cy1'], 0.0), (TL['dig0'], 0.0), (TL['ex0'], 0.55),
-                        (TL['ex1'] + 0.2, 0.55), (TL['jc1'] + 0.8, 1.0)])
+    # come nel video: dopo la digestione il guscio scuro se ne va e resta la cisti interna trasparente, con la
+    # giovane ripiegata dentro; poi la giovane esce dal tappo e la cisti vuota svanisce
+    R.svanito(esterna, [(TL['cy0'], 1.0), (TL['cy1'], 0.0), (TL['dig0'], 0.0), (TL['dig0'] + 1.0, 1.0)])
     R.svanito(interna, [(TL['cy0'] + 0.4, 1.0), (TL['cy1'], 0.0), (TL['ex1'] + 0.2, 0.0), (TL['jc1'] + 0.8, 1.0)])
     R.svanito(dentro, [(TL['cy0'] + 1.0, 1.0), (TL['cy1'], 0.0), (TL['ex0'], 0.0), (TL['ex0'] + 1.0, 1.0)])
-    plug = P0 + Vector((-16.0, 0.0, 0.0))
+    plug = P0 + RC @ Vector(rm.get('tappo', (0.0, 0.0, -95.0)))
 
     # ---------------------------------------------------------------- giovane e adulto
     G = carica('08_giovane', 'Giovane (NEJ)', coll('08 giovane'))
     rg = radice(G)
+    A = carica('09_adulto', 'Adulto', coll('09 adulto'))
+    ra = radice(A)
+    L_G = float(rg.get('lunghezza_um', 330.0))
+    L_A = float(ra.get('lunghezza_um', 22000.0))
     J = plug + Vector((330.0, 0.0, 0.0))
     C['J'] = J
 
     def taglia(t):                                       # lunghezza del verme (µm) durante la crescita
-        return math.exp(lerp(math.log(290.0), math.log(25000.0), ramp(t, TL['gr0'], TL['gr3'])))
+        return math.exp(lerp(math.log(L_G), math.log(L_A), ramp(t, TL['gr0'], TL['gr3'])))
+
+    def allunga(t):
+        """Allungamento della giovane (1 = a riposo): esce contratta dal tappo e si distende; poi, come nel video,
+        si allunga e si accorcia a onde finché è piccola. Il volume resta costante (larghezza 1/√allunga)."""
+        base = lerp(0.55, 1.0, ramp(t, TL['ex0'], TL['ex1']))
+        osc = 0.32 * math.sin(2 * math.pi * (t - TL['ex0']) / 2.4) * ramp(t, TL['ex0'] + 0.3, TL['ex0'] + 1.3)
+        return base * math.exp(osc * (1.0 - ramp(t, TL['gr0'], TL['gr0'] + 3.0)))
 
     def posa_giovane(t):
         w = ramp(t, TL['ex0'], TL['ex1'])
-        p = (plug + Vector((-60.0, 0.0, 0.0))).lerp(J, w)
+        p = (plug + Vector((-70.0, 0.0, 0.0))).lerp(J, w)
         wob = 0.08 * math.sin(2 * math.pi * t / 2.2) * ramp(t, TL['ex0'] + 0.5, TL['ex1'])
-        return mat(RM @ rot((0, 0, 1), wob), p, taglia(t) / 290.0)
+        k = taglia(t) / L_G
+        a = allunga(t)
+        return mat(RM @ rot((0, 0, 1), wob), p, (k / math.sqrt(a), k * a, k / math.sqrt(a)))
     R.posa(rg, posa_giovane)
-    R.addensa(tutti(G), lambda t: taglia(t) / 290.0)
+    R.addensa(tutti(G), lambda t: taglia(t) / L_G)
     R.svanito(tutti(G), [(TL['ex0'], 1.0), (TL['ex0'] + 0.8, 0.0), (55.4, 0.0), (57.2, 1.0)])
+    # il corpo si piega a onde lente mentre esce e striscia; smette crescendo (Velocità costante: la fase corre
+    # col tempo, si anima solo l'ampiezza)
+    for ob in tutti(G):
+        for m in ob.modifiers:
+            if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
+                gn.set_input(m, 'Velocità', 2 * math.pi / 2.4)
+                R.ingresso(ob, m, 'Angolo', lambda t: 0.55 * ramp(t, TL['ex0'] + 0.5, TL['ex1']) *
+                           (1.0 - ramp(t, TL['gr0'], TL['gr0'] + 3.0)))
 
-    A = carica('09_adulto', 'Adulto', coll('09 adulto'))
-    ra = radice(A)
-    R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / 25000.0)))
-    R.addensa(tutti(A), lambda t: min(1.0, taglia(t) / 25000.0))
+    R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / L_A)))
+    R.addensa(tutti(A), lambda t: min(1.0, taglia(t) / L_A))
     R.svanito(tutti(A), [(55.0, 1.0), (56.8, 0.0), (TL['lp0'], 0.0), (TL['trk1'], 1.0)])
 
     # ---------------------------------------------------------------- uova dal poro genitale
-    PG = J + RM @ Vector((0.0, 8700.0, -401.0))
+    PG = J + RM @ Vector(ra.get('poro_genitale', (0.0, 0.85 * L_A - L_A / 2, -400.0)))
     N_UOVA = 9
     scelto = 4
     # le uova escono dal poro (ventrale, alla base del cono) e si allontanano verso il basso, di lato e in avanti;
-    # quella che la camera segue esce oltre il margine delle spalle (semilarghezza massima ~5 mm)
+    # quella che la camera segue esce oltre il margine delle spalle (semilarghezza ~4,3 mm all'altezza del poro)
     EF = PG + RM @ Vector((-4600.0, 1200.0, -900.0))    # dove si ferma l'uovo che la camera segue fino alla fine
     C['EF'] = EF
     C['PD'] = PG + RM @ Vector((-1800.0, 600.0, -500.0))   # dove guarda la camera alla fine della discesa
@@ -670,7 +698,16 @@ def costruisci(o):
     cam = bpy.data.objects.new('Camera', cam_data)
     cams.objects.link(cam)
     sc.camera = cam
-    rig.darkfield_lights(cams, cam)
+    luci = rig.darkfield_lights(cams, cam)
+    # gli stadi opachi (corpo della cercaria, cisti, adulto) vogliono luce dal davanti e meno controluce; quelli
+    # trasparenti il campo scuro puro. Energie dei soli: controluce totale (diviso fra 4) e frontale
+    for ob in luci:
+        L = ob.data
+        dietro = ob.name.startswith('luce dietro')
+        keys = LUCE_DIETRO if dietro else LUCE_DAVANTI
+        for f in list(range(1, NF + 1, 6)) + [NF]:
+            L.energy = fade((f - 1) / FPS, keys) * (2.0 / 4 if dietro else 1.0)
+            L.keyframe_insert('energy', frame=f)
     hfov_t = math.tan(math.radians(24.0) / 2) * 16 / 9
 
     FOCUS = [(0.0, Vector((0, 0, 0))), (6.5, Vector((0, 0, 0))), (9.0, C['M']), (TL['rx1'], C['M']),
