@@ -1,18 +1,20 @@
 """Adulto (fegato, dotti biliari), modellato sulle riprese dal vivo del video di riferimento (Bennett & Barlow
 2021, 0:17–0:23 e 3:33–3:49): verme vivo su fondo nero, illuminato dall'alto.
 
-Dal video: tessuto opaco, color crema-giallo davanti e rosato-bruno dietro; foglia larga (lunghezza/larghezza
-~1,5 nell'animale vivo e contratto, misurata sulla sagoma a 3:43), larghezza massima a circa un terzo dalla
-testa; cono cefalico corto e chiaro, "spalle" arrotondate; margini sottili e increspati, con solchi radiali fitti;
-una macchia rosso-bruna irregolare alla base del cono, attorno alla ventosa ventrale (l'utero pieno di uova); archi
-chiari concentrici attorno alla ventosa ventrale; una linea bianca sulla linea mediana nella metà posteriore;
-strie sottili che vanno dal centro verso i margini e indietro (rami dei ciechi, vitellarie). Gli organi interni non
-si vedono come oggetti: un adulto vivo non è trasparente.
+Dal video: tessuto opaco, giallo-ocra al centro e davanti, bruno-ocra ai fianchi e dietro (colori misurati sui
+fotogrammi a 3:43, sotto la luce del video); foglia larga con la larghezza massima a circa un terzo dalla testa;
+cono cefalico chiaro, "spalle" arrotondate; il terzo esterno della lamina fa lembi larghi che si piegano in su e in
+giù (8–10 per lato) e che la luce dall'alto mostra come bande chiare e scure perpendicolari al bordo; dietro la
+ventosa ventrale il corpo fa pieghe ad arco (creste chiare); una macchia rosso-bruna compatta alla base del cono
+(l'utero pieno di uova) con il punto chiaro della ventosa ventrale; una linea bianca netta sulla linea mediana
+nella metà posteriore; un ventaglio di strie sottili nella punta posteriore. Gli organi interni non si vedono come
+oggetti: un adulto vivo non è trasparente. Pieghe e archi sono geometria, non disegno.
 Dai manuali: 20–30 × 8–13 mm, spessore ~1–1,5 mm; ventosa orale all'apice del cono, ventrale alla sua base;
 tegumento coperto di spine (Bennett 1975, J Parasitol 61:892), che nel video brillano da vicino (0:41–0:51).
 
 Stime mie: lunghezza 22 mm (con il rapporto 1,66, un po' meno largo dell'animale contratto del video), spessori,
-ampiezza e numero delle increspature, colori (presi a occhio dal video, sotto la sua luce), disegno delle strie.
+ampiezza e numero dei lembi e degli archi, colori dell'albedo (tarati perché il render, con le luci di LUCI, dia
+la stessa luminosità media dei fotogrammi del video: mediana ~117 su 255 in entrambi).
 """
 import math
 import os
@@ -30,39 +32,44 @@ L = 22000.0
 T_VS = 0.82           # ventosa ventrale
 T_GP = 0.85            # poro genitale, davanti alla ventosa ventrale
 T_CONE = 0.905         # base del cono cefalico
-LUCI = {'back': 2.6, 'front': 3.2}       # verme opaco: luce dall'alto come nel video, controluce debole
+LUCI = {'back': 1.1, 'front': 1.45, 'radente': (-62.0, 38.0, 1.35)}   # tarate sulla luminosità del video (3:43); la radente mostra le pieghe
 
 # semilarghezza / L misurata sulla sagoma del video (3:43), dal fondo (t = 0) alla punta del cono (t = 1), poi
 # ristretta del 10 % (vedi sopra) e con il cono reso un po' più lungo, come appare negli altri fotogrammi
-_PROFILO = [(0.0, 0.0), (0.008, 0.03), (0.025, 0.069), (0.05, 0.089), (0.075, 0.114), (0.1, 0.141),
-            (0.125, 0.156), (0.15, 0.163), (0.175, 0.176), (0.2, 0.188), (0.25, 0.205), (0.3, 0.238),
-            (0.35, 0.259), (0.4, 0.274), (0.45, 0.281), (0.5, 0.297), (0.55, 0.312), (0.6, 0.324), (0.65, 0.331),
-            (0.69, 0.335), (0.74, 0.322), (0.78, 0.298), (0.82, 0.258), (0.85, 0.215), (0.87, 0.178),
-            (0.885, 0.14), (0.895, 0.105), (0.902, 0.07), (0.91, 0.055), (0.95, 0.046), (0.975, 0.038), (0.99, 0.027),
-            (0.997, 0.014), (1.0, 0.0)]
+_PROFILO = [(0.0, 0.0), (0.008, 0.028), (0.025, 0.058), (0.05, 0.082), (0.075, 0.103), (0.1, 0.122),
+            (0.15, 0.157), (0.2, 0.187), (0.25, 0.213), (0.3, 0.236), (0.35, 0.256), (0.4, 0.273), (0.45, 0.288),
+            (0.5, 0.3), (0.55, 0.312), (0.6, 0.322), (0.65, 0.33),
+            (0.7, 0.335), (0.75, 0.332), (0.79, 0.316), (0.82, 0.294), (0.845, 0.262), (0.865, 0.218),
+            (0.88, 0.166), (0.892, 0.115), (0.9, 0.077), (0.91, 0.057), (0.95, 0.045), (0.975, 0.034),
+            (0.99, 0.022), (0.997, 0.011), (1.0, 0.0)]
 _SPESSORE = [(0.0, 0.0), (0.01, 0.012), (0.06, 0.03), (0.25, 0.048), (0.5, 0.058), (0.7, 0.064), (0.8, 0.066),
              (0.86, 0.06), (0.9, 0.048), (0.95, 0.036), (0.985, 0.028), (0.997, 0.016), (1.0, 0.0)]
 
 
 class RuffledLeaf(Leaf):
-    """Foglia con il margine increspato: onde verticali che crescono verso il bordo e un leggero festone del
-    contorno, diverse sui due lati."""
+    """Foglia con il margine a pieghe: il terzo esterno della lamina si piega in su e in giù in lembi larghi
+    (8–10 per lato nel video, 3:43), diversi sui due lati; il contorno in pianta ondeggia con le pieghe. Dietro la
+    ventosa ventrale il corpo fa pieghe ad arco (gli archi chiari del video sono creste, non disegni)."""
 
-    def __init__(self, *a, waves=11, amp=0.009, scallop=0.03, seed=0, **k):
+    def __init__(self, *a, waves=8.5, amp=0.028, scallop=0.018, crespa=0.0, archi=0.011, seed=0, **k):
         super().__init__(*a, **k)
         rng = np.random.default_rng(seed)
         self.waves = waves
         self.amp = amp
         self.scallop = scallop
-        self.ph = rng.uniform(0, 2 * np.pi, (2, 3))
-        self.jit = rng.uniform(0.8, 1.25, (2, 3))
+        self.crespa = crespa
+        self.archi = archi
+        self.ph = rng.uniform(0, 2 * np.pi, (2, 4))
+        self.jit = rng.uniform(0.85, 1.2, (2, 4))
 
-    def _onda(self, t, side, k):
+    def _onda(self, t, side):
         ph, jt = self.ph[side], self.jit[side]
         n = self.waves
-        return (np.sin(2 * np.pi * n * jt[0] * t + ph[0]) * 0.65 +
-                np.sin(2 * np.pi * n * 1.9 * jt[1] * t + ph[1]) * 0.25 +
-                np.sin(2 * np.pi * n * 0.45 * jt[2] * t + ph[2]) * 0.35) * k
+        # fase un po' irregolare (lembi di larghezza diversa) e ampiezza che cambia lungo il margine
+        f = 2 * np.pi * n * jt[0] * t + ph[0] + 1.5 * np.sin(2 * np.pi * 1.3 * jt[1] * t + ph[1]) + \
+            0.7 * np.sin(2 * np.pi * 2.9 * jt[3] * t + ph[3])
+        env = 0.6 + 0.4 * np.sin(2 * np.pi * 1.1 * jt[2] * t + ph[2])
+        return np.sin(f) * env, f
 
     def surface(self, t, phi):
         P = super().surface(t, phi)
@@ -70,15 +77,36 @@ class RuffledLeaf(Leaf):
         c = np.cos(np.asarray(phi, dtype=np.float64))
         side = (c < 0).astype(int)
         u = np.abs(c)
-        # solo sul corpo, non sul cono né sulla punta posteriore
-        body = np.clip((t - 0.02) / 0.06, 0, 1) * np.clip((T_CONE - 0.01 - t) / 0.04, 0, 1)
-        edge = np.clip((u - 0.55) / 0.45, 0, 1) ** 2
-        dz = np.where(side == 0, self._onda(t, 0, 1.0), self._onda(t, 1, 1.0))
         P = P.copy()
+        # solo sul corpo, non sul cono né sulla punta posteriore
+        body = np.clip((t - 0.015) / 0.05, 0, 1) * np.clip((T_CONE - 0.005 - t) / 0.035, 0, 1)
+        edge = np.clip((u - 0.38) / 0.62, 0, 1) ** 1.8
+        o0, f0 = self._onda(t, 0)
+        o1, f1 = self._onda(t, 1)
+        dz = np.where(side == 0, o0, o1)
+        fase = np.where(side == 0, f0, f1)
         P[..., 2] += self.amp * self.L * dz * edge * body
-        sc = np.where(side == 0, np.sin(2 * np.pi * self.waves * 0.8 * self.jit[0, 1] * t + self.ph[0, 1]),
-                      np.sin(2 * np.pi * self.waves * 0.8 * self.jit[1, 1] * t + self.ph[1, 1]))
-        P[..., 0] *= 1.0 + self.scallop * sc * edge * body
+        # il contorno in pianta: un lembo piegato si accorcia, e il bordo fa un festone sfasato rispetto alla piega
+        # più lobi piccoli fra un lembo e l'altro: il contorno del video non è liscio
+        lobi = np.sin(2.3 * fase + 3 * self.ph[0, 2] * (1 - 2 * side)) * 0.45
+        P[..., 0] *= 1.0 + self.scallop * (np.sin(fase + 1.2) + lobi) * edge ** 1.5 * body
+        if self.crespa:
+            orlo = np.clip((u - 0.85) / 0.15, 0, 1) ** 2 * body
+            P[..., 0] *= 1.0 + self.crespa * np.sin(2 * np.pi * 61.0 * t + 3 * self.ph[0, 3]) * orlo
+        # pieghe ad arco dietro la ventosa ventrale: tutta la lamina sale in creste sottili
+        if self.archi:
+            yv = float(self.y(T_VS))
+            dx, dy = P[..., 0], P[..., 1] - yv
+            r = np.hypot(dx, dy * 1.05) / self.L
+            ang = np.arctan2(-dy, np.abs(dx) + 1e-9)          # +pi/2 = dietro, 0 = di lato
+            cresta = np.zeros_like(r)
+            for k, (rk, hk) in enumerate(((0.09, 1.0), (0.13, 0.8), (0.175, 0.55))):
+                rr = rk * (1 + 0.05 * np.sin(3.0 * ang + k) + 0.025 * np.sin(7.0 * ang + 2.0 * k))
+                hh = hk * (0.65 + 0.35 * np.sin(4.0 * ang + 1.7 * k))
+                cresta += hh * np.exp(-((r - rr) / 0.009) ** 2)
+            cresta *= np.clip((ang + 0.35) / 0.6, 0, 1) * np.clip((t - 0.5) / 0.1, 0, 1) * \
+                np.clip(1 - u / 0.95, 0, 1)
+            P[..., 2] += self.archi * self.L * cresta
         return P
 
 
@@ -115,83 +143,104 @@ def _rumore(rng, shape, scale_px, ottave=4):
 
 def dipingi(leaf, rng, nx=1400, ny=2100):
     """Colore (sRGB) e rilievo del tegumento, in una griglia che copre il contorno in pianta (x, y).
-    Restituisce (colore uint8 HxWx3, rilievo float HxW, riquadro (xmin, ymin, xmax, ymax))."""
-    W = float(leaf.w(np.linspace(0, 1, 400)).max()) * 1.1
+    Restituisce (colore uint8 HxWx3, rilievo float HxW, riquadro (xmin, ymin, xmax, ymax)).
+
+    Dal video (3:43, verme intero su fondo nero; colori misurati sui fotogrammi, sotto la luce del video): centro
+    e metà anteriore giallo-ocra (~170, 134, 77), più chiaro davanti (~183, 150, 83); fianchi e metà posteriore
+    bruno-ocra più scuri (~122–150, 80–100, 45–60); cono chiaro (~189, 160, 103); utero rosso-bruno (~149, 73, 42)
+    con il punto chiaro della ventosa ventrale; una linea bianca netta sulla linea mediana nella metà posteriore;
+    strie sottili a ventaglio nella punta posteriore. Il resto (pieghe del margine, archi) è rilievo, non disegno.
+    I colori qui sono più saturi di quelli misurati: la diffusione sotto la superficie e la luce li schiariscono."""
+    W = float(leaf.w(np.linspace(0, 1, 400)).max()) * 1.15
     x0, x1 = -W, W
     y0, y1 = float(leaf.y(0)) - 200.0, float(leaf.y(1)) + 200.0
     X, Y = np.meshgrid(np.linspace(x0, x1, nx), np.linspace(y1, y0, ny))   # riga 0 = davanti (in alto)
     t = np.clip(leaf.t_of_y(Y), 0, 1)
     w = leaf.w(t)
-    u = X / w
+    u = X / np.maximum(w, 1.0)
     au = np.abs(u)
-    n1 = _rumore(rng, X.shape, 220)
-    n2 = _rumore(rng, X.shape, 40)
-    n3 = _rumore(rng, X.shape, 12, ottave=2)
+    n1 = _rumore(rng, X.shape, 260)
+    n2 = _rumore(rng, X.shape, 60)
+    n3 = _rumore(rng, X.shape, 14, ottave=2)
 
-    crema = np.array([232.0, 206.0, 136.0])
-    giallo = np.array([222.0, 188.0, 118.0])
-    rosato = np.array([176.0, 126.0, 88.0])
-    bruno = np.array([128.0, 78.0, 52.0])
-    bianco = np.array([246.0, 232.0, 196.0])
-    rosso = np.array([186.0, 74.0, 38.0])
+    chiaro = np.array([232.0, 210.0, 142.0])     # metà anteriore
+    centro = np.array([204.0, 174.0, 106.0])
+    fianco = np.array([140.0, 96.0, 56.0])
+    dietro = np.array([112.0, 76.0, 46.0])
+    cono_c = np.array([206.0, 180.0, 126.0])
+    rosso = np.array([140.0, 60.0, 38.0])
+    rosso_scuro = np.array([100.0, 40.0, 26.0])
+    bianco = np.array([236.0, 222.0, 178.0])
 
     def mix(a, b, f):
         return a * (1 - f[..., None]) + b * f[..., None]
 
-    # fondo: crema davanti, più giallo al centro, rosato-bruno dietro
-    C = mix(np.broadcast_to(crema, X.shape + (3,)), giallo, np.clip(0.45 + 0.35 * n1, 0, 1) * np.clip(1 - au, 0, 1) ** 0.5)
-    dietro = _liscio(0.56 - t + 0.08 * n1, 0.0, 0.3)
-    C = mix(C, rosato, 0.5 * dietro)
-    # strie dei rami laterali: dal centro verso il margine e indietro, fitte dietro
-    fase = (t + 0.3 * au ** 1.1) * 24.0 + 1.2 * n1 + 0.15 * n2
-    stria = (0.5 + 0.5 * np.cos(2 * np.pi * fase)) ** 2
-    peso_strie = _liscio(0.86 - t, 0.0, 0.25) * _liscio(au, 0.12, 0.45) * (0.55 + 0.45 * dietro)
-    C = mix(C, bruno, 0.34 * stria * peso_strie)
-    # chiazze fini (follicoli, granuli)
-    C = C * (1.0 + 0.10 * n1 + 0.08 * n2 + 0.02 * n3)[..., None]
-    # spalle e cono più chiari
-    spalle = _liscio(t, 0.8, 0.9) * _liscio(au, 0.25, 0.7)
-    C = mix(C, crema * 1.03, 0.5 * spalle)
     cono = _liscio(t, T_CONE - 0.01, T_CONE + 0.02)
-    C = mix(C, bianco * 0.97, 0.55 * cono)
-    # archi concentrici attorno alla ventosa ventrale, dalla parte posteriore
+    ant = _liscio(t + 0.05 * n1, 0.38, 0.72) * (1 - 0.5 * _liscio(au, 0.55, 0.95))
+    C = mix(np.broadcast_to(centro, X.shape + (3,)), chiaro, ant)
+    lat = _liscio(au + 0.12 * n1, 0.35, 0.8) * (1 - 0.5 * ant)
+    C = mix(C, fianco, 0.8 * lat)
+    post = _liscio(0.5 - t + 0.06 * n1, 0.0, 0.35)
+    C = mix(C, dietro, 0.85 * post)
+    C = mix(C, cono_c, cono)
+    # le pieghe del margine: creste più chiare, solchi più scuri, fino a dentro i campi laterali (nel video le pieghe
+    # si vedono come bande chiare e scure perpendicolari al bordo)
+    side = (X < 0).astype(int)
+    o0, _ = leaf._onda(t, 0)
+    o1, _ = leaf._onda(t, 1)
+    dz = np.where(side == 0, o0, o1)
+    corpo_m = np.clip((t - 0.015) / 0.05, 0, 1) * np.clip((T_CONE - 0.005 - t) / 0.035, 0, 1)
+    bordo = np.clip((au - 0.3) / 0.7, 0, 1) ** 1.3 * corpo_m
+    C = C * (1.0 + 0.16 * dz * bordo)[..., None]
+    # chiazze morbide (campi delle vitellarie, spessore che cambia)
+    C = C * (1.0 + 0.07 * n1 + 0.04 * n2 + 0.015 * n3)[..., None]
+    # ventaglio di strie sottili nella punta posteriore (rami dei ciechi)
+    yf = float(leaf.y(0.22))
+    th = np.arctan2(X, -(Y - yf) + 1e-9)
+    strie = (0.5 + 0.5 * np.cos(th * 40.0 + 2.5 * n2 + 1.5 * n1)) ** 3
+    peso_f = (1 - _liscio(t, 0.08, 0.2)) * _liscio(t, 0.01, 0.04) * (1 - _liscio(au, 0.8, 0.98))
+    C = mix(C, bianco * 0.9, 0.16 * strie * peso_f)
+    # linea mediana bianca (canale escretore), netta, con qualche interruzione
+    xm = L * 0.0025 * np.sin(2 * np.pi * 2.5 * t + 1.0) + L * 0.002 * n1
+    largh = L * (0.0022 + 0.001 * _liscio(t, 0.15, 0.45))
+    linea = np.exp(-((X - xm) / largh) ** 2) * _liscio(t, 0.1, 0.17) * (1 - _liscio(t, 0.55, 0.64))
+    linea *= np.clip(0.9 + 1.5 * n2, 0.15, 1)
+    C = mix(C, bianco, np.clip(0.9 * linea, 0, 1))
+    # creste degli archi: appena più chiare (il resto lo fa la luce sul rilievo)
     yv = float(leaf.y(T_VS))
     r = np.hypot(X, (Y - yv) * 1.05) / L
-    ang = np.arctan2(-(Y - yv), np.abs(X) + 1e-9)          # 0 di lato, pi/2 dietro
+    ang = np.arctan2(-(Y - yv), np.abs(X) + 1e-9)
     archi = np.zeros_like(X)
-    for k, rk in enumerate((0.07, 0.105, 0.15)):
-        rr = rk * (1 + 0.06 * n1)
-        archi += np.exp(-((r - rr) / 0.006) ** 2) * (0.8 - 0.2 * k) * np.clip(0.6 + n1 * 1.5 + 0.3 * k, 0, 1)
-    archi *= _liscio(ang, 0.1, 0.8) * (1 - _liscio(t, 0.9, 0.95))
-    C = mix(C, bianco, np.clip(0.6 * archi, 0, 0.6))
-    # linea bianca mediana (canale escretore) nella metà posteriore
-    xm = L * 0.004 * np.sin(2 * np.pi * 3.0 * t) + L * 0.003 * n1
-    largh = L * (0.0042 + 0.002 * _liscio(t, 0.15, 0.5))
-    linea = np.exp(-((X - xm) / largh) ** 2) * _liscio(t, 0.1, 0.2) * (1 - _liscio(t, 0.5, 0.62))
-    linea *= np.clip(0.95 + 0.9 * n2, 0, 1)
-    C = mix(C, bianco, np.clip(linea, 0, 1))
-    # utero: massa rosso-bruna irregolare attorno e davanti alla ventosa ventrale, con un lobo verso il cono
+    for k, (rk, hk) in enumerate(((0.09, 1.0), (0.13, 0.8), (0.175, 0.55))):
+        rr = rk * (1 + 0.05 * np.sin(3.0 * ang + k) + 0.025 * np.sin(7.0 * ang + 2.0 * k))
+        hh = hk * (0.65 + 0.35 * np.sin(4.0 * ang + 1.7 * k)) * np.clip(0.7 + 1.2 * n2, 0, 1)
+        archi += hh * np.exp(-((r - rr) / 0.006) ** 2)
+    archi *= np.clip((ang + 0.35) / 0.6, 0, 1) * np.clip((t - 0.5) / 0.1, 0, 1) * np.clip(1 - au / 0.95, 0, 1)
+    C = mix(C, bianco, np.clip(0.28 * archi, 0, 0.28))
+    # utero: macchia rosso-bruna compatta subito dietro il cono, attorno alla ventosa ventrale, con lobi più scuri
     yu = float(leaf.y(T_VS + 0.012))
-    du = np.hypot((X - 0.008 * L) / (0.075 * L), (Y - yu) / (0.06 * L))
-    du2 = np.hypot((X + 0.012 * L) / (0.025 * L), (Y - float(leaf.y(0.875))) / (0.022 * L))
-    utero = np.clip(1.3 - du + 0.25 * n2 + 0.3 * n1, 0, 1) ** 1.2
-    utero = np.maximum(utero, 0.8 * np.clip(1.15 - du2 + 0.4 * n2, 0, 1) ** 1.5)
-    tono = mix(np.broadcast_to(rosso, X.shape + (3,)), bruno, np.clip(0.15 + 0.6 * n1 + 0.3 * n2, 0, 0.5))
-    C = mix(C, tono, np.clip(1.2 * utero, 0, 1))
-    # ventosa ventrale: anello chiaro con centro più scuro
+    du = np.hypot((X - 0.004 * L) / (0.05 * L), (Y - yu) / (0.042 * L))
+    utero = 0.9 * (1 - _liscio(du + 0.25 * n2 + 0.12 * n1, 0.5, 1.1))
+    lobi = _liscio(0.2 * n2 / 0.25 + 0.3 * n3 + 0.2 - 0.4 * du, 0.0, 0.5)
+    tono = mix(np.broadcast_to(rosso, X.shape + (3,)), rosso_scuro, lobi)
+    C = mix(C, tono, utero * (1 - cono))
+    # ventosa ventrale: anello chiaro dentro l'utero
     rv = np.hypot(X, Y - yv) / 700.0
-    C = mix(C, bianco, 0.12 * np.exp(-((rv - 0.72) / 0.22) ** 2))
-    C = mix(C, bruno * 0.6, 0.35 * np.exp(-(rv / 0.3) ** 2))
-    # puntini scuri radi
-    pt = (n3 > 0.95).astype(float) * _liscio(0.85 - t, 0.0, 0.3)
-    
-    # margine sottile: un po' più grigio e scuro (si vede il nero dietro, ma solo in parte)
-    C = mix(C, np.array([128.0, 98.0, 66.0]), 0.68 * _liscio(au, 0.78, 1.0) * (0.8 + 0.4 * np.clip(n1 + 0.5, 0, 1)))
+    rv2 = np.hypot(X - 0.012 * L, Y - yv + 0.004 * L) / 700.0
+    C = mix(C, bianco * 0.95, 0.12 * np.exp(-((rv - 0.45) / 0.2) ** 2) + 0.6 * np.exp(-(rv2 / 0.16) ** 2))
+    # ventosa orale in punta al cono e poro genitale
+    yo = float(leaf.y(0.982))
+    ro = np.hypot(X, Y - yo) / 330.0
+    C = mix(C, dietro, 0.3 * np.exp(-((ro - 0.6) / 0.2) ** 2))
+    yg = float(leaf.y(T_GP))
+    rg = np.hypot(X, Y - yg) / 160.0
+    C = mix(C, rosso_scuro, 0.35 * np.exp(-(rg / 0.6) ** 2))
+    # filo del bordo: sottile, più scuro e poi chiaro dove la luce lo attraversa
+    C = mix(C, dietro * 0.9, 0.25 * _liscio(au, 0.86, 0.95) * (1 - cono))
+    C = mix(C, bianco, 0.3 * _liscio(au, 0.96, 1.0))
 
-    # rilievo: solchi radiali al margine, archi, rugosità fine
-    solchi = (0.5 + 0.5 * np.cos(2 * np.pi * (t * 75.0 + 2.5 * n1 + 0.6 * n2))) ** 2 * _liscio(au, 0.75, 0.98) \
-        * (1 - cono)
-    H = 0.04 * solchi * _liscio(au, 0.9, 1.0) + 0.35 * archi + 0.25 * linea + 0.10 * n2 + 0.08 * n3
+    # rilievo fine: solo chiazze, la linea, il ventaglio e la grana delle spine (le pieghe sono geometria)
+    H = 0.06 * n2 + 0.025 * n3 + 0.3 * archi + 0.15 * linea + 0.08 * strie * peso_f + 0.1 * utero * (0.5 + n2)
     H[au > 1.05] = 0.0
     return np.clip(C, 0, 255).astype(np.uint8), H.astype(np.float32), (x0, y0, x1, y1)
 
@@ -238,11 +287,11 @@ def materiale_corpo(img_c, img_h, box):
     b.location = (150, 150)
     nt.links.new(tex[0].outputs['Color'], b.inputs['Base Color'])
     mat._set(b, 'Subsurface Weight', 1.0)
-    mat._set(b, 'Subsurface Radius', (1.0, 0.78, 0.5))
-    mat._set(b, 'Subsurface Scale', 160.0)                 # µm: un adulto vivo lascia passare luce ai margini
-    mat._set(b, 'Roughness', 0.66)                          # nel video l'adulto è opaco: nessun riflesso netto
+    mat._set(b, 'Subsurface Radius', (1.0, 0.82, 0.6))
+    mat._set(b, 'Subsurface Scale', 220.0)                 # µm: un adulto vivo lascia passare luce ai margini
+    mat._set(b, 'Roughness', 0.6)                           # nel video l'adulto è opaco: nessun riflesso netto
     mat._set(b, 'IOR', 1.4)
-    mat._set(b, 'Specular IOR Level', 0.25)
+    mat._set(b, 'Specular IOR Level', 0.18)
     bump = nt.nodes.new('ShaderNodeBump')
     bump.location = (-200, -300)
     mat._set(bump, 'Strength', 0.6)
@@ -258,7 +307,7 @@ def build(coll, parent=None, seed=3, materials=None, name='Adulto', spines=True,
     rng = np.random.default_rng(seed)
     leaf = make_leaf(seed)
     root = core.empty(name, coll, parent=parent, size=2000)
-    V, F = leaf.mesh(nu=560, nv=360)
+    V, F = leaf.mesh(nu=820, nv=360)
     C, H, box = dipingi(leaf, rng)
     M = materials or make_materials()
     corpo = materiale_corpo(_immagine('adulto · colore', C), _immagine('adulto · rilievo', H, colore=False), box)

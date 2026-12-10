@@ -466,6 +466,8 @@ def prepara(nome, titolo, modulo, moto, giro, o):
     dist = (size / 0.62) / (2 * math.tan(hfov / 2))
     cam = rig.camera(sc, rigc, titolo + ' · camera', target, dist, az, el)
     rig.darkfield_lights(rigc, cam, back=luci.get('back', 4.0), front=luci.get('front', 0.35))
+    if 'radente' in luci:                         # luce radente (gradi attorno a X e Y della camera, energia)
+        rig.luce_radente(rigc, cam, *luci['radente'])
     R.posa(cam, lambda t: camera_in(target, dist, az + giro * t / D, el))
     if o.get('micro', True):
         detriti(R, rigc, lo, hi, size, D, seme=11 + len(nome))

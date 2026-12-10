@@ -9,8 +9,10 @@ all'immagine e che un render pulito non ha.
   - grana del sensore, diversa a ogni fotogramma, più visibile sulle parti chiare.
 
 Uso (con lo stesso Python di Blender, che ha numpy, scipy e PIL):
-    python post_micro.py clip/06_cercaria [--forza 1.0]
+    python post_micro.py clip/06_cercaria [--forza 1.0] [--alone 1.0]
 Legge f_NNNN.png e scrive p_NNNN.png nella stessa cartella (salta quelli già fatti).
+--alone scala solo il bloom; senza, vale ALONE per la cartella (1 se non c'è). L'adulto è grande, chiaro e opaco,
+ripreso a occhio nudo nel video: lì attorno al verme non c'è alone.
 """
 import glob
 import os
@@ -21,6 +23,9 @@ from PIL import Image
 from scipy import ndimage as nd
 
 
+ALONE = {'09_adulto': 0.25}
+
+
 def velatura(shape, seme, scala):
     g = np.random.default_rng(seme)
     h, w = shape
@@ -29,7 +34,7 @@ def velatura(shape, seme, scala):
     return z[scala:scala + h, scala:scala + w]
 
 
-def tratta(img, f, forza=1.0, seme=0):
+def tratta(img, f, forza=1.0, seme=0, alone=1.0):
     x = img.astype(np.float32) / 255.0
     lin = x ** 2.2
     h, w = lin.shape[:2]
@@ -38,7 +43,7 @@ def tratta(img, f, forza=1.0, seme=0):
     # alone: due scale
     b1 = nd.gaussian_filter(lin, sigma=(0.008 * w, 0.008 * w, 0))
     b2 = nd.gaussian_filter(lin, sigma=(0.035 * w, 0.035 * w, 0))
-    lin = lin + forza * (0.10 * b1 + 0.06 * b2)
+    lin = lin + forza * alone * (0.10 * b1 + 0.06 * b2)
     # aberrazione cromatica laterale (rosso un po' più grande, blu un po' più piccolo)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     cy, cx = (h - 1) / 2, (w - 1) / 2
@@ -69,14 +74,16 @@ def main():
     args = sys.argv[1:]
     d = args[0]
     forza = float(args[args.index('--forza') + 1]) if '--forza' in args else 1.0
-    seme = sum(map(ord, os.path.basename(os.path.normpath(d))))
+    nome = os.path.basename(os.path.normpath(d))
+    alone = float(args[args.index('--alone') + 1]) if '--alone' in args else ALONE.get(nome, 1.0)
+    seme = sum(map(ord, nome))
     for fp in sorted(glob.glob(os.path.join(d, 'f_*.png'))):
         op = fp.replace('f_', 'p_')
         if os.path.exists(op) and os.path.getmtime(op) > os.path.getmtime(fp):
             continue
         f = int(os.path.basename(fp)[2:6])
         img = np.asarray(Image.open(fp).convert('RGB'))
-        Image.fromarray(tratta(img, f, forza, seme)).save(op)
+        Image.fromarray(tratta(img, f, forza, seme, alone)).save(op)
     print('fatto', d)
 
 

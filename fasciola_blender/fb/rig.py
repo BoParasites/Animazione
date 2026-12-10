@@ -120,7 +120,7 @@ def darkfield_lights(coll, cam_ob, back=4.0, front=0.35, spread_deg=55.0, softne
 
 
 def stage_scene(name, size_um, target=(0, 0, 0), azimuth=-0.9, elevation=0.35, samples=96, res=(1280, 720),
-                fill_frac=0.55, back=4.0, front=0.35):
+                fill_frac=0.55, back=4.0, front=0.35, radente=None):
     """Nuova scena con fondo nero, camera che inquadra un oggetto lungo size_um e luci a campo scuro."""
     sc = bpy.data.scenes.get(name) or bpy.data.scenes.new(name)
     render_settings(sc, samples=samples, res=res)
@@ -133,4 +133,20 @@ def stage_scene(name, size_um, target=(0, 0, 0), azimuth=-0.9, elevation=0.35, s
     dist = (size_um / fill_frac) / (2 * math.tan(hfov / 2))
     cam = camera(sc, rig, name + ' · camera', target, dist, azimuth, elevation)
     darkfield_lights(rig, cam, back=back, front=front)
+    if radente:
+        luce_radente(rig, cam, *radente)
     return sc, cam
+
+
+def luce_radente(coll, cam_ob, rx, ry, energia):
+    """Sole agganciato alla camera, ruotato di rx e ry gradi: luce di taglio che mostra il rilievo."""
+    L = bpy.data.lights.new('luce radente', 'SUN')
+    L.energy = energia
+    L.angle = math.radians(12.0)
+    L.color = (1.0, 0.97, 0.92)
+    ob = bpy.data.objects.new(L.name, L)
+    coll.objects.link(ob)
+    ob.parent = cam_ob
+    ob.rotation_euler = (math.radians(rx), math.radians(ry), 0.0)
+    ob.visible_camera = False
+    return ob
