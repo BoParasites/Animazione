@@ -187,7 +187,53 @@ def _clear_surface(nt, tint=(1, 1, 1), ior=1.38, roughness=0.2, gloss=1.0, scatt
     return out
 
 
-def _rim(nt, base, strength, color, wmax=0.35, loc=(250, 350)):
+def riposo(nt, loc=(-1100, 0)):
+    """Coordinate dell'oggetto a riposo (attributo 'riposo', vedi gn._riposo): per le trame di superficie dei
+    corpi che si deformano. Nei volumi non c'è: lì restano le coordinate dell'oggetto."""
+    a = nt.nodes.new('ShaderNodeAttribute')
+    a.location = loc
+    a.attribute_type = 'GEOMETRY'
+    a.attribute_name = 'riposo'
+    return a.outputs['Vector']
+
+
+def bande(nt, periodo, contrasto, asse='Y', loc=(-300, 700)):
+    """Strie trasversali (muscoli della coda, anelli): 1 - contrasto · (½ + ½ sin(2π·coord/periodo))², sulle
+    coordinate a riposo."""
+    x, y = loc
+    sp = nt.nodes.new('ShaderNodeSeparateXYZ')
+    sp.location = (x - 600, y)
+    nt.links.new(riposo(nt, (x - 800, y)), sp.inputs['Vector'])
+    m1 = nt.nodes.new('ShaderNodeMath')
+    m1.operation = 'MULTIPLY'
+    m1.location = (x - 450, y)
+    nt.links.new(sp.outputs[asse], m1.inputs[0])
+    m1.inputs[1].default_value = 2 * 3.141592653589793 / periodo
+    s1 = nt.nodes.new('ShaderNodeMath')
+    s1.operation = 'SINE'
+    s1.location = (x - 300, y)
+    nt.links.new(m1.outputs[0], s1.inputs[0])
+    m2 = nt.nodes.new('ShaderNodeMath')
+    m2.operation = 'MULTIPLY_ADD'
+    m2.location = (x - 150, y)
+    nt.links.new(s1.outputs[0], m2.inputs[0])
+    m2.inputs[1].default_value = 0.5
+    m2.inputs[2].default_value = 0.5
+    p2 = nt.nodes.new('ShaderNodeMath')
+    p2.operation = 'POWER'
+    p2.location = (x, y)
+    nt.links.new(m2.outputs[0], p2.inputs[0])
+    p2.inputs[1].default_value = 2.0
+    m3 = nt.nodes.new('ShaderNodeMath')
+    m3.operation = 'MULTIPLY_ADD'
+    m3.location = (x + 150, y)
+    nt.links.new(p2.outputs[0], m3.inputs[0])
+    m3.inputs[1].default_value = -contrasto
+    m3.inputs[2].default_value = 1.0
+    return m3.outputs[0]
+
+
+def _rim(nt, base, strength, color, wmax=0.35, loc=(250, 350), fattore=None):
     """Strato sottile che diffonde (tegumento): visto di taglio lo attraversa un cammino più lungo (∝ 1/cos),
     quindi i contorni si illuminano. Mescola una diffusione traslucida con peso strength/|cos|."""
     x, y = loc
@@ -217,6 +263,13 @@ def _rim(nt, base, strength, color, wmax=0.35, loc=(250, 350)):
     mn.location = (x + 160, y)
     nt.links.new(dv.outputs['Value'], mn.inputs[0])
     mn.inputs[1].default_value = wmax
+    if fattore is not None:
+        fm = nt.nodes.new('ShaderNodeMath')
+        fm.operation = 'MULTIPLY'
+        fm.location = (x + 250, y + 120)
+        nt.links.new(mn.outputs['Value'], fm.inputs[0])
+        nt.links.new(fattore, fm.inputs[1])
+        mn = fm
     tl = nt.nodes.new('ShaderNodeBsdfTranslucent')
     tl.location = (x + 160, y - 150)
     tl.inputs['Color'].default_value = rgb(color)
@@ -230,13 +283,15 @@ def _rim(nt, base, strength, color, wmax=0.35, loc=(250, 350)):
 
 def tissue(name, surface_tint=(1.0, 1.0, 1.0), ior=1.38, roughness=0.18, density=0.004,
            color=(0.85, 0.82, 0.75), absorption=(0.8, 0.7, 0.55), anisotropy=0.55, granules=None,
-           gloss=1.0, emission=None, coat=None, rim=None, cells=None, mottle=None):
+           gloss=1.0, emission=None, coat=None, rim=None, cells=None, mottle=None, strie=None):
     """Corpo: superficie trasparente con riflessi + volume che diffonde. granules=(µm, contrasto).
-    rim=(forza, colore[, peso massimo]): tegumento che si illumina di taglio (vedi _rim)."""
+    rim=(forza, colore[, peso massimo]): tegumento che si illumina di taglio (vedi _rim).
+    strie=(periodo µm, contrasto): il bordo luminoso è interrotto da strie trasversali (vedi bande)."""
     m, nt, out = _new(name)
     srf = _clear_surface(nt, tint=surface_tint, ior=ior, roughness=roughness, gloss=gloss)
     if rim:
-        srf = _rim(nt, srf, rim[0], rim[1], *rim[2:3])
+        fat = bande(nt, strie[0], strie[1]) if strie else None
+        srf = _rim(nt, srf, rim[0], rim[1], *rim[2:3], fattore=fat)
     nt.links.new(srf, out.inputs['Surface'])
     v = nt.nodes.new('ShaderNodeVolumePrincipled')
     v.location = (200, -250)

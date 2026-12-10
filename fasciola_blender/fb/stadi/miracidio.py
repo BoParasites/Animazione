@@ -23,6 +23,8 @@ from scipy.interpolate import PchipInterpolator
 
 from .. import core, gn, mat
 
+APERTURA = 0.08   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 L = 136.0
 W = 37.0
 
@@ -248,9 +250,9 @@ def make_materials():
                                absorption=(0.75, 0.7, 0.6), granules=(0.9, 2.0)),
         'nervi': mat.organ('miracidio · nervi', density=0.006, color=(0.85, 0.85, 0.85),
                            absorption=(0.9, 0.9, 0.9)),
-        'germinali': mat.organ('miracidio · cellule germinali', density=0.02, color=(0.92, 0.9, 0.85),
+        'germinali': mat.organ('miracidio · cellule germinali', density=0.012, color=(0.92, 0.9, 0.85),
                                absorption=(0.8, 0.76, 0.7), granules=(1.1, 1.2)),
         'pigmento': mat.pigment('miracidio · pigmento'),
         'ciglia': mat.translucent('miracidio · ciglia', color=(0.85, 0.85, 0.82), scatter=0.02, roughness=0.3,
-                                  gloss=0.3),
+                                  gloss=0.18),
     }

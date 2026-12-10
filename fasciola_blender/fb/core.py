@@ -47,7 +47,7 @@ def signed_volume(verts, faces):
     return float(np.einsum('ij,ij->i', a, np.cross(b, c)).sum() / 6.0)
 
 
-def new_mesh(name, verts, faces, smooth=True, orient=True):
+def new_mesh(name, verts, faces, smooth=True, orient=True, riposo=False):
     """Mesh da array. Con orient=True le facce vengono girate verso l'esterno: per i volumi di Cycles conta
     (con le normali rovesciate l'interno di un organo diventerebbe l'esterno)."""
     verts = np.asarray(verts, dtype=np.float64)
@@ -62,11 +62,18 @@ def new_mesh(name, verts, faces, smooth=True, orient=True):
     me.update()
     if smooth and len(me.polygons):
         me.shade_smooth()
+    # posizione a riposo (vedi gn._riposo): coordinate per le trame di superficie che seguono le deformazioni.
+    # Solo dove serve (i modificatori che deformano la salvano comunque): pesa sul file.
+    if riposo and len(me.vertices):
+        co = np.empty(len(me.vertices) * 3, dtype=np.float32)
+        me.vertices.foreach_get('co', co)
+        a = me.attributes.new('riposo', 'FLOAT_VECTOR', 'POINT')
+        a.data.foreach_set('vector', co)
     return me
 
 
-def mesh_object(name, verts, faces, coll, parent=None, smooth=True, material=None):
-    me = new_mesh(name, verts, faces, smooth=smooth)
+def mesh_object(name, verts, faces, coll, parent=None, smooth=True, material=None, riposo=False):
+    me = new_mesh(name, verts, faces, smooth=smooth, riposo=riposo)
     ob = bpy.data.objects.new(name, me)
     link(ob, coll)
     if parent is not None:

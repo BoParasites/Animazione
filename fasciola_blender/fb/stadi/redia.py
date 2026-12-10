@@ -20,6 +20,8 @@ from .. import core, gn, mat, sdf
 from . import cercaria as CE
 from .sacco import developing_cercaria, morula, sac_mesh
 
+APERTURA = 0.06   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 L = 2000.0
 S_COLLAR = 0.86                # 0 = punta posteriore, 1 = anteriore: collare a 0,14 L dalla punta
 S_PORE = 0.835
@@ -173,8 +175,8 @@ def build(coll, parent=None, seed=5, materials=None, name='Redia', contents=True
 
 def make_materials():
     return {
-        'corpo': mat.tissue('redia · parete', density=0.005, color=(0.92, 0.88, 0.78), roughness=0.3, gloss=0.55,
-                            absorption=(0.88, 0.82, 0.68), granules=(1.6, 3.0),
+        'corpo': mat.tissue('redia · parete', density=0.005, color=(0.92, 0.87, 0.75), roughness=0.35, gloss=0.2,
+                            absorption=(0.86, 0.78, 0.6), granules=(1.6, 3.0), mottle=(14.0, 0.45),
                             rim=(0.01, (0.95, 0.92, 0.85), 0.3)),
         'faringe': mat.organ('redia · faringe', density=0.03, color=(0.93, 0.9, 0.85), absorption=(0.85, 0.8, 0.72),
                              granules=(1.5, 1.5)),

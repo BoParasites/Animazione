@@ -23,6 +23,8 @@ import numpy as np
 from .. import core, mat
 from . import giovane as GI
 
+APERTURA = 0.09   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 R_OUT = 115.0          # guscio scuro
 R_HALO = 145.0         # alone fibroso
 LUCI = {'back': 3.0, 'front': 2.5}   # guscio opaco: serve luce dal davanti

@@ -24,11 +24,13 @@ import numpy as np
 from .. import core, gn, mat
 from .verme import Leaf, spine_mesh, spine_points
 
+APERTURA = 0.05   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 L = 22000.0
 T_VS = 0.82           # ventosa ventrale
 T_GP = 0.85            # poro genitale, davanti alla ventosa ventrale
 T_CONE = 0.905         # base del cono cefalico
-LUCI = {'back': 1.2, 'front': 4.0}       # verme opaco: luce dall'alto come nel video, controluce debole
+LUCI = {'back': 2.6, 'front': 3.2}       # verme opaco: luce dall'alto come nel video, controluce debole
 
 # semilarghezza / L misurata sulla sagoma del video (3:43), dal fondo (t = 0) alla punta del cono (t = 1), poi
 # ristretta del 10 % (vedi sopra) e con il cono reso un po' più lungo, come appare negli altri fotogrammi
@@ -46,7 +48,7 @@ class RuffledLeaf(Leaf):
     """Foglia con il margine increspato: onde verticali che crescono verso il bordo e un leggero festone del
     contorno, diverse sui due lati."""
 
-    def __init__(self, *a, waves=17, amp=0.006, scallop=0.016, seed=0, **k):
+    def __init__(self, *a, waves=11, amp=0.009, scallop=0.03, seed=0, **k):
         super().__init__(*a, **k)
         rng = np.random.default_rng(seed)
         self.waves = waves
@@ -126,12 +128,12 @@ def dipingi(leaf, rng, nx=1400, ny=2100):
     n2 = _rumore(rng, X.shape, 40)
     n3 = _rumore(rng, X.shape, 12, ottave=2)
 
-    crema = np.array([242.0, 216.0, 140.0])
-    giallo = np.array([232.0, 192.0, 96.0])
+    crema = np.array([232.0, 206.0, 136.0])
+    giallo = np.array([222.0, 188.0, 118.0])
     rosato = np.array([176.0, 126.0, 88.0])
     bruno = np.array([128.0, 78.0, 52.0])
     bianco = np.array([246.0, 232.0, 196.0])
-    rosso = np.array([222.0, 92.0, 28.0])
+    rosso = np.array([186.0, 74.0, 38.0])
 
     def mix(a, b, f):
         return a * (1 - f[..., None]) + b * f[..., None]
@@ -139,14 +141,14 @@ def dipingi(leaf, rng, nx=1400, ny=2100):
     # fondo: crema davanti, più giallo al centro, rosato-bruno dietro
     C = mix(np.broadcast_to(crema, X.shape + (3,)), giallo, np.clip(0.45 + 0.35 * n1, 0, 1) * np.clip(1 - au, 0, 1) ** 0.5)
     dietro = _liscio(0.56 - t + 0.08 * n1, 0.0, 0.3)
-    C = mix(C, rosato, 0.85 * dietro)
+    C = mix(C, rosato, 0.5 * dietro)
     # strie dei rami laterali: dal centro verso il margine e indietro, fitte dietro
     fase = (t + 0.3 * au ** 1.1) * 24.0 + 1.2 * n1 + 0.15 * n2
     stria = (0.5 + 0.5 * np.cos(2 * np.pi * fase)) ** 2
     peso_strie = _liscio(0.86 - t, 0.0, 0.25) * _liscio(au, 0.12, 0.45) * (0.55 + 0.45 * dietro)
-    C = mix(C, bruno, 0.22 * stria * peso_strie)
+    C = mix(C, bruno, 0.34 * stria * peso_strie)
     # chiazze fini (follicoli, granuli)
-    C = C * (1.0 + 0.06 * n2 + 0.015 * n3)[..., None]
+    C = C * (1.0 + 0.10 * n1 + 0.08 * n2 + 0.02 * n3)[..., None]
     # spalle e cono più chiari
     spalle = _liscio(t, 0.8, 0.9) * _liscio(au, 0.25, 0.7)
     C = mix(C, crema * 1.03, 0.5 * spalle)
@@ -178,18 +180,18 @@ def dipingi(leaf, rng, nx=1400, ny=2100):
     C = mix(C, tono, np.clip(1.2 * utero, 0, 1))
     # ventosa ventrale: anello chiaro con centro più scuro
     rv = np.hypot(X, Y - yv) / 700.0
-    C = mix(C, bianco, 0.3 * np.exp(-((rv - 0.72) / 0.22) ** 2))
+    C = mix(C, bianco, 0.12 * np.exp(-((rv - 0.72) / 0.22) ** 2))
     C = mix(C, bruno * 0.6, 0.35 * np.exp(-(rv / 0.3) ** 2))
     # puntini scuri radi
     pt = (n3 > 0.95).astype(float) * _liscio(0.85 - t, 0.0, 0.3)
     
     # margine sottile: un po' più grigio e scuro (si vede il nero dietro, ma solo in parte)
-    C = mix(C, np.array([140.0, 112.0, 82.0]), 0.5 * _liscio(au, 0.84, 1.0))
+    C = mix(C, np.array([128.0, 98.0, 66.0]), 0.68 * _liscio(au, 0.78, 1.0) * (0.8 + 0.4 * np.clip(n1 + 0.5, 0, 1)))
 
     # rilievo: solchi radiali al margine, archi, rugosità fine
     solchi = (0.5 + 0.5 * np.cos(2 * np.pi * (t * 75.0 + 2.5 * n1 + 0.6 * n2))) ** 2 * _liscio(au, 0.75, 0.98) \
         * (1 - cono)
-    H = 0.08 * solchi + 0.35 * archi + 0.25 * linea + 0.08 * n2 + 0.06 * n3
+    H = 0.04 * solchi * _liscio(au, 0.9, 1.0) + 0.35 * archi + 0.25 * linea + 0.10 * n2 + 0.08 * n3
     H[au > 1.05] = 0.0
     return np.clip(C, 0, 255).astype(np.uint8), H.astype(np.float32), (x0, y0, x1, y1)
 
@@ -218,13 +220,11 @@ def materiale_corpo(img_c, img_h, box):
     proiettate dall'alto in coordinate dell'oggetto."""
     m, nt, out = mat._new('adulto · tegumento')
     x0, y0, x1, y1 = box
-    tc = nt.nodes.new('ShaderNodeTexCoord')
-    tc.location = (-1100, 0)
     mp = nt.nodes.new('ShaderNodeMapping')
     mp.location = (-900, 0)
     mp.inputs['Scale'].default_value = (1.0 / (x1 - x0), 1.0 / (y1 - y0), 1.0)
     mp.inputs['Location'].default_value = (-x0 / (x1 - x0), -y0 / (y1 - y0), 0.0)
-    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    nt.links.new(mat.riposo(nt), mp.inputs['Vector'])      # la trama segue il corpo che si allunga
     tex = []
     for i, img in enumerate((img_c, img_h)):
         n = nt.nodes.new('ShaderNodeTexImage')
@@ -240,10 +240,9 @@ def materiale_corpo(img_c, img_h, box):
     mat._set(b, 'Subsurface Weight', 1.0)
     mat._set(b, 'Subsurface Radius', (1.0, 0.78, 0.5))
     mat._set(b, 'Subsurface Scale', 160.0)                 # µm: un adulto vivo lascia passare luce ai margini
-    mat._set(b, 'Roughness', 0.42)
+    mat._set(b, 'Roughness', 0.66)                          # nel video l'adulto è opaco: nessun riflesso netto
     mat._set(b, 'IOR', 1.4)
-    mat._set(b, 'Coat Weight', 0.35)                        # velo di muco: riflessi morbidi
-    mat._set(b, 'Coat Roughness', 0.18)
+    mat._set(b, 'Specular IOR Level', 0.25)
     bump = nt.nodes.new('ShaderNodeBump')
     bump.location = (-200, -300)
     mat._set(bump, 'Strength', 0.6)
@@ -263,7 +262,7 @@ def build(coll, parent=None, seed=3, materials=None, name='Adulto', spines=True,
     C, H, box = dipingi(leaf, rng)
     M = materials or make_materials()
     corpo = materiale_corpo(_immagine('adulto · colore', C), _immagine('adulto · rilievo', H, colore=False), box)
-    core.mesh_object('adulto · corpo', V, F, coll, parent=root, material=corpo)
+    core.mesh_object('adulto · corpo', V, F, coll, parent=root, material=corpo, riposo=True)
 
     if spines:
         # spine del tegumento: invisibili da lontano, brillano da vicino (nel video a 0:41–0:51)

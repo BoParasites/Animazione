@@ -24,6 +24,8 @@ import numpy as np
 from .. import core, gn, mat
 from .verme import Leaf
 
+APERTURA = 0.045   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 L = 280.0
 TAIL = 3.5 * L                    # 980 µm
 TAIL_BASE = -L / 2 + 8.0          # la coda entra di 8 µm nel corpo
@@ -95,13 +97,18 @@ def build(coll, parent=None, seed=17, spines=False, tail=True, materials=None, n
     V = core.surface_bumps(V, F, rng, spacing=16.0, amp=0.6)      # le ghiandole sollevano appena il tegumento
     V = coppa(V)
     core.mesh_object('cercaria · corpo', V, F, coll, parent=root, material=M['corpo'])
+    # nel video attorno al disco bruno c'è un orlo chiaro e traslucido (tegumento e parenchima periferico senza
+    # ghiandole): un guscio appena più grande del corpo, trasparente, che brilla di taglio
+    c = V.mean(0)
+    Vt = c + (V - c) * np.array([1.07, 1.06, 1.18])
+    core.mesh_object('cercaria · tegumento', Vt, F, coll, parent=root, material=M['tegumento'])
 
     if tail:
         y_edge = leaf.y0                                     # bordo posteriore del corpo: da qui la coda si piega
         bend_len = y_edge - (TAIL_BASE - TAIL)
         onda = dict(angle=tail_angle, wavelength=0.8 * TAIL, phase=tail_phase)
         V, F = tail_mesh()
-        ob = core.mesh_object('cercaria · coda', V, F, coll, parent=root, material=M['coda'])
+        ob = core.mesh_object('cercaria · coda', V, F, coll, parent=root, material=M['coda'], riposo=True)
         gn.add_wave(ob, y_edge, bend_len, **onda)
         V, F = tail_mesh(nu=240, nv=20, scale=0.62, ridge_h=0.0)
         ob = core.mesh_object('cercaria · coda · fascio assiale', V, F, coll, parent=root, material=M['asse'])
@@ -233,10 +240,15 @@ def mat_math(nt, op, a, b, loc):
 def make_materials():
     return {
         'corpo': materiale_corpo(),
-        'coda': mat.tissue('cercaria · coda', density=0.01, color=(0.98, 0.7, 0.68), roughness=0.4, gloss=0.08,
-                           absorption=(0.997, 0.94, 0.94), granules=(3.0, 3.0), mottle=(9.0, 0.5)),
-        'asse': mat.organ('cercaria · fascio assiale della coda', density=0.009, color=(0.99, 0.9, 0.88),
-                          absorption=(0.98, 0.95, 0.94), granules=(2.0, 2.0)),
+        # coda: traslucida e rosata, con il bordo che brilla e strie trasversali (fasci muscolari), come nel video
+        # a 2:18. Il volume è uniforme: una trama nel volume resterebbe ferma mentre la coda si piega.
+        'coda': mat.tissue('cercaria · coda', density=0.0042, color=(0.98, 0.74, 0.72), roughness=0.4, gloss=0.08,
+                           absorption=(0.997, 0.95, 0.95), rim=(0.022, (1.0, 0.82, 0.8), 0.5), strie=(15.0, 0.55)),
+        'asse': mat.organ('cercaria · fascio assiale della coda', density=0.006, color=(0.99, 0.9, 0.88),
+                          absorption=(0.98, 0.95, 0.94)),
+        'tegumento': mat.tissue('cercaria · tegumento', density=0.003, color=(0.95, 0.85, 0.75),
+                                absorption=(0.95, 0.88, 0.8), roughness=0.3, gloss=0.15,
+                                rim=(0.02, (1.0, 0.9, 0.8), 0.5)),
         'papille': mat.organ('cercaria · papille', density=0.02, color=(0.95, 0.93, 0.9),
                              absorption=(0.9, 0.86, 0.82)),
     }

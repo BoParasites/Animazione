@@ -18,6 +18,8 @@ from .. import core, mat
 from .redia import small_redia
 from .sacco import morula, sac_mesh
 
+APERTURA = 0.09   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 L = 330.0
 
 
@@ -108,8 +110,8 @@ def build(coll, parent=None, seed=11, materials=None, name='Sporocisti', content
 
 def make_materials():
     return {
-        'parete': mat.tissue('sporocisti · parete', density=0.008, color=(0.93, 0.9, 0.82), roughness=0.3,
-                             gloss=0.55, absorption=(0.88, 0.84, 0.72), granules=(1.2, 3.0),
+        'parete': mat.tissue('sporocisti · parete', density=0.006, color=(0.93, 0.88, 0.76), roughness=0.35,
+                             gloss=0.2, absorption=(0.85, 0.78, 0.6), granules=(1.2, 3.0), mottle=(9.0, 0.5),
                              rim=(0.012, (0.95, 0.93, 0.87), 0.35)),
         'pigmento': mat.organ('sporocisti · pigmento', density=0.4, color=(0.12, 0.07, 0.03),
                               absorption=(0.08, 0.04, 0.02)),

@@ -148,6 +148,32 @@ def add_instancer(points_ob, inst_ob, scale=1.0, amp=0.0, freq=1.0):
     return m
 
 
+def _riposo(N, L, geo, x=-2000, y=-900):
+    """Salva la posizione a riposo di ogni punto nell'attributo 'riposo' (solo se non c'è già, cioè al primo
+    modificatore che deforma): i materiali di superficie la usano come coordinate, così le trame restano
+    attaccate al tessuto quando il corpo si piega o si allunga invece di scorrergli sopra."""
+    na = N.new('GeometryNodeInputNamedAttribute')
+    na.location = (x, y)
+    na.data_type = 'FLOAT_VECTOR'
+    na.inputs['Name'].default_value = 'riposo'
+    pos = N.new('GeometryNodeInputPosition')
+    pos.location = (x, y - 150)
+    sw = N.new('GeometryNodeSwitch')
+    sw.location = (x + 200, y)
+    sw.input_type = 'VECTOR'
+    L.new(na.outputs['Exists'], sw.inputs['Switch'])
+    L.new(pos.outputs['Position'], sw.inputs['False'])
+    L.new(na.outputs['Attribute'], sw.inputs['True'])
+    st = N.new('GeometryNodeStoreNamedAttribute')
+    st.location = (x + 400, y)
+    st.data_type = 'FLOAT_VECTOR'
+    st.domain = 'POINT'
+    st.inputs['Name'].default_value = 'riposo'
+    L.new(geo, st.inputs['Geometry'])
+    L.new(sw.outputs['Output'], st.inputs['Value'])
+    return st.outputs['Geometry']
+
+
 # ----------------------------------------------------------------------------- flessione a onda (code, corpi)
 def wave_bend(n_seg=96):
     """Piega un corpo allungato lungo il suo asse come una catena inestensibile: la curvatura è un'onda che corre
@@ -288,7 +314,7 @@ def wave_bend(n_seg=96):
     L.new(sep.outputs['Y'], sel.inputs['A'])
     L.new(Base, sel.inputs['B'])
     spm = node('GeometryNodeSetPosition', 1300, 100)
-    L.new(gi.outputs['Geometry'], spm.inputs['Geometry'])
+    L.new(_riposo(N, L, gi.outputs['Geometry']), spm.inputs['Geometry'])
     L.new(sel.outputs['Result'], spm.inputs['Selection'])
     L.new(a2.outputs['Vector'], spm.inputs['Position'])
     L.new(spm.outputs['Geometry'], go.inputs['Geometry'])
@@ -407,7 +433,7 @@ def body_deform():
     L.new(ny, cmb.inputs['Y'])
     L.new(nz, cmb.inputs['Z'])
     sp = node('GeometryNodeSetPosition', 650, 0)
-    L.new(gi.outputs['Geometry'], sp.inputs['Geometry'])
+    L.new(_riposo(N, L, gi.outputs['Geometry']), sp.inputs['Geometry'])
     L.new(cmb.outputs['Vector'], sp.inputs['Position'])
     L.new(sp.outputs['Geometry'], go.inputs['Geometry'])
     return ng

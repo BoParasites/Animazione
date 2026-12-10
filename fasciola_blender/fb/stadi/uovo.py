@@ -17,6 +17,8 @@ import numpy as np
 from .. import core, mat
 from . import miracidio
 
+APERTURA = 0.09   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 LEN = 142.0
 WID = 80.0
 SHELL = 1.2
@@ -128,15 +130,17 @@ def yolk_cells(rng, inner, n=34, zygote=None, h=0.9):
         return d
     lo = -semi - 2
     hi = semi + 2
-    v, f, lab = sdf.voronoi_cells(P, inside, lo, hi, h, gap=1.5, smooth=8)
+    v, f, lab = sdf.voronoi_cells(P, inside, lo, hi, h, gap=0.8, smooth=8)
     return v, f
 
 
 def yolk_material():
     """Volume con la trama delle cellule vitelline (bordi più chiari) e i granuli di tuorlo."""
     import bpy
-    m = mat.organ('uovo · tuorlo', density=0.016, color=(0.95, 0.8, 0.5), absorption=(0.84, 0.58, 0.27),
-                  granules=(2.2, 2.5))
+    # nel video (1:04) le uova appena emesse sono ambrate e granulose, a chiazze; i confini delle cellule quasi
+    # non si vedono
+    m = mat.organ('uovo · tuorlo', density=0.007, color=(0.93, 0.74, 0.44), absorption=(0.8, 0.52, 0.22),
+                  granules=(3.2, 4.5), mottle=(13.0, 0.85))
     nt = m.node_tree
     vol = [n for n in nt.nodes if n.bl_idname == 'ShaderNodeVolumePrincipled'][0]
     dens_src = vol.inputs['Density'].links[0].from_socket
@@ -155,7 +159,7 @@ def yolk_material():
     mr.location = (-700, 300)
     mr.inputs['From Min'].default_value = 0.0
     mr.inputs['From Max'].default_value = 0.12
-    mr.inputs['To Min'].default_value = 0.45          # bordi delle cellule appena accennati, come nel video
+    mr.inputs['To Min'].default_value = 0.8           # bordi delle cellule appena accennati, come nel video
     mr.inputs['To Max'].default_value = 1.0
     nt.links.new(vo.outputs['Distance'], mr.inputs['Value'])
     mul = nt.nodes.new('ShaderNodeMath')
@@ -170,7 +174,7 @@ def yolk_material():
 def make_materials():
     return {
         # guscio sottile (~1 µm): una sola superficie trasparente, color paglia, con riflessi deboli
-        'guscio': mat.glassy('uovo · guscio', tint=(0.96, 0.82, 0.56), ior=1.5, roughness=0.18, gloss=0.5),
+        'guscio': mat.glassy('uovo · guscio', tint=(0.96, 0.82, 0.56), ior=1.5, roughness=0.32, gloss=0.22),
         'tuorlo': yolk_material(),
         'zigote': mat.organ('uovo · zigote', density=0.006, color=(0.95, 0.93, 0.88), absorption=(0.9, 0.88, 0.8)),
         'nucleo': mat.organ('uovo · nucleo', density=0.02, color=(0.9, 0.9, 0.9), absorption=(0.75, 0.72, 0.7)),

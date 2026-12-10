@@ -24,6 +24,8 @@ import numpy as np
 from .. import core, gn, mat, sdf
 from .verme import Leaf, spine_mesh, spine_points
 
+APERTURA = 0.07   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
+
 L = 330.0
 T_VS = 0.66
 
@@ -116,7 +118,7 @@ def granules(leaf, rng, n_band=130, n_free=20):
         else:
             t = rng.uniform(0.1, 0.8)
             x = rng.uniform(-0.4, 0.4) * float(leaf.w(t))
-        r = rng.uniform(2.5, 5.5)
+        r = rng.uniform(3.0, 6.0) if k < n_band else rng.uniform(2.0, 4.0)
         z = float(leaf.mid_z(t, x)) + rng.uniform(-0.25, 0.25) * float(leaf.T(t))
         parts.append(core.uv_ellipsoid((x, float(leaf.y(t)), z), (r, r, r), nu=8, nv=10))
     return core.join_arrays(parts)
@@ -124,13 +126,16 @@ def granules(leaf, rng, n_band=130, n_free=20):
 
 def make_materials():
     return {
-        'corpo': mat.tissue('giovane · tessuto', density=0.0045, color=(0.9, 0.88, 0.82),
-                            absorption=(0.86, 0.8, 0.7), granules=(1.4, 1.6), ior=1.38,
-                            rim=(0.012, (0.95, 0.93, 0.88))),
-        'muscolo': mat.organ('giovane · muscolo', density=0.02, color=(0.93, 0.91, 0.87), absorption=(0.85, 0.8, 0.75)),
-        'intestino': mat.organ('giovane · intestino', density=0.009, color=(0.82, 0.74, 0.58),
-                               absorption=(0.7, 0.58, 0.4), granules=(1.2, 1.5)),
+        # nel video (3:13–3:31) il corpo è vetroso, quasi trasparente, con il contorno brillante; le ventose e
+        # l'intestino si indovinano appena; spiccano i granuli scuri del sistema escretore
+        'corpo': mat.tissue('giovane · tessuto', density=0.0011, color=(0.9, 0.88, 0.82),
+                            absorption=(0.86, 0.8, 0.7), granules=(1.4, 0.8), ior=1.38,
+                            rim=(0.02, (0.95, 0.93, 0.88), 0.45)),
+        'muscolo': mat.organ('giovane · muscolo', density=0.0045, color=(0.93, 0.91, 0.87),
+                             absorption=(0.85, 0.8, 0.75)),
+        'intestino': mat.organ('giovane · intestino', density=0.0028, color=(0.82, 0.74, 0.58),
+                               absorption=(0.7, 0.58, 0.4)),
         'spine': mat.translucent('giovane · spine', color=(0.62, 0.6, 0.55), scatter=0.08, roughness=0.3, gloss=0.35),
-        'granuli': mat.glassy('giovane · granuli', tint=(0.96, 0.95, 0.92), ior=1.55, roughness=0.05,
-                              absorption=(0.62, 0.6, 0.56), density=0.03),
+        'granuli': mat.glassy('giovane · granuli', tint=(0.9, 0.86, 0.78), ior=1.55, roughness=0.12,
+                              absorption=(0.42, 0.36, 0.28), density=0.16, gloss=0.6),
     }
