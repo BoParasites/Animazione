@@ -25,8 +25,8 @@ precedenti non è detto. Il rendering è Cycles; la scena usa solo la CPU, ma in
 - Il film: aprire `fasciola_ciclo.blend` (la cartella `modelli/` deve stare accanto) e fare Render > Render
   Animation; i fotogrammi PNG vanno in `fotogrammi/`. Da terminale: `blender -b fasciola_ciclo.blend -a`.
 
-Tempi misurati qui, su CPU (4 core): anteprima dell'adulto a 1280×720 e 48 campioni circa 4 minuti, cercaria
-circa 30 s. Un fotogramma del film a 1280×720 con 64 campioni richiede da qualche decina di secondi a qualche
+Tempi misurati qui, su CPU (4 core): anteprima dell'adulto a 1280×720 e 48 campioni 99 s (memoria massima
+0,8 GB), redia circa 1 minuto, cercaria meno di un minuto. Un fotogramma del film a 1280×720 con 64 campioni richiede da qualche decina di secondi a qualche
 minuto a seconda dello stadio: per tutti i 1728 fotogrammi conviene una GPU, oppure meno campioni (il denoiser
 OpenImageDenoise è attivo).
 
@@ -41,13 +41,18 @@ OpenImageDenoise è attivo).
 
 ## Controlli per animare
 
-Ogni materiale legge due proprietà personalizzate dell'oggetto (nodo Attributo di tipo Instancer, quindi valgono
-anche per le istanze dei nodi geometrici, come ciglia, spine e follicoli):
+Ogni materiale legge il colore dell'oggetto (Proprietà dell'oggetto > Visualizzazione > Colore) col nodo
+Object Info:
 
-- `svanito`: 0 visibile, 1 sparito. Dissolve insieme superficie e volume.
-- `addensa`: la densità dei volumi è moltiplicata per (1 + addensa). In Cycles la densità è per unità di
-  lunghezza: un oggetto scalato di s diventa s volte più trasparente, e con `addensa = 1/s − 1` resta com'era.
-  La scena la usa quando la redia, la sporocisti, la giovane e l'adulto cambiano scala.
+- alfa: 1 visibile, 0 sparito. Dissolve insieme superficie e volume.
+- rosso e verde: la densità dei volumi è moltiplicata per 2^(8·(R − G)); con il bianco di partenza (R = G = 1)
+  non cambia nulla. In Cycles la densità è per unità di lunghezza: un oggetto scalato di s diventa s volte più
+  trasparente, e per compensare serve un fattore 1/s (`fb.controlli.fattore_in_colore(1/s)` dà R e G). La scena
+  lo usa quando sporocisti, redia, metacercaria, giovane e adulto cambiano scala.
+
+Le istanze dei nodi geometrici (ciglia, spine, follicoli, uova nell'utero) prendono il colore dall'oggetto che le
+genera, quindi basta animare quello. Una prima versione leggeva proprietà personalizzate con un nodo Attributo:
+con le ~38 000 istanze dell'adulto la memoria di Cycles passava da 0,7 a oltre 9 GB, per questo è stata cambiata.
 
 La coda della cercaria si piega col gruppo di nodi "Flessione a onda" (modificatore `onda`): `Velocità` in rad/s
 fa correre l'onda col tempo della scena (nella scena animata 2π·2,5, cioè 2,5 battiti al secondo); `Fase`,
@@ -73,7 +78,11 @@ file sotto i 50 MB: alla risoluzione delle anteprime non si vede differenza.
 
 ## La scena animata
 
-Stessa regia della bozza (tempi in `TL` dentro `anima_ciclo.py`):
+Stessa regia della bozza (tempi in `TL` dentro `anima_ciclo.py`). Gli organismi stanno col dorso in su, come
+esemplari adagiati su un piatto girevole; la camera fa due giri attorno all'asse verticale guardando dall'alto di
+23–34°, con una velocità che varia dolcemente (circa da 4 a 16 gradi al secondo) perché nei momenti principali
+(cercaria che nuota, giovane, adulto) l'organismo si veda di fianco e non di testa. L'ultimo fotogramma precede il
+primo, quindi il film si può ripetere senza stacco.
 
 | s | Cosa succede |
 |---|---|
@@ -89,8 +98,9 @@ Stessa regia della bozza (tempi in `TL` dentro `anima_ciclo.py`):
 | 37–42 | la coda si stacca e si allontana, il corpo si arrotonda, si forma la cisti |
 | 42–49 | la parete esterna si assottiglia, la giovane esce dal tappo ventrale; la cisti resta indietro |
 | 49–61 | la giovane cresce fino all'adulto di 25 mm; la camera si allontana |
-| 61–67 | uova dal poro genitale |
-| 67–72 | la camera scende su un uovo: l'ultimo fotogramma precede il primo, il film si ripete senza stacco |
+| 61–63 | l'adulto intero |
+| 63–67 | la camera scende sul poro genitale, da cui escono le uova |
+| 67–72 | la camera segue un uovo e l'adulto resta indietro: l'ultimo fotogramma precede il primo |
 
 Limiti, detti chiaramente:
 

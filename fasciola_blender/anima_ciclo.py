@@ -24,8 +24,9 @@ Regia (tempi in secondi, gli stessi della bozza da 72 s):
   37–42   perde la coda, si arrotonda e si chiude nella cisti (metacercaria)
   42–49   la parete esterna si consuma, la giovane esce dal tappo ventrale; la cisti resta indietro
   49–61   la giovane cresce fino all'adulto (25 mm): la camera si allontana
-  61–67   uova dal poro genitale
-  67–72   la camera scende su un uovo: il film ricomincia
+  61–63   l'adulto intero
+  63–67   la camera scende sul poro genitale, da cui escono le uova
+  67–72   la camera segue un uovo, l'adulto resta indietro: il film ricomincia
 """
 import math
 import os
@@ -35,10 +36,11 @@ QUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, QUI)
 
 import bpy  # noqa: E402
+import numpy as np  # noqa: E402
 import addon_utils  # noqa: E402
 from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
-from fb import gn, rig  # noqa: E402
+from fb import controlli, gn, rig  # noqa: E402
 
 FPS = 24
 T_TOTAL = 72.0
@@ -58,18 +60,32 @@ TL = dict(
     dig0=44.0, ex0=45.8, ex1=48.8, jc1=50.2,
     gr0=52.7, gr3=60.7,
     eg0=63.1, eg1=66.8,
-    lp0=67.0,
+    dive0=63.0, dive1=66.5, trk1=69.5, lp0=67.0,
 )
 
 # ampiezza dell'inquadratura (µm al centro della scena), interpolata in scala logaritmica
-W_KEYS = [(0.0, 250.0), (TL['spor1'], 260.0), (TL['sg2'], 600.0), (TL['rx0'], 600.0), (TL['rx1'], 640.0),
-          (TL['rc1'], 330.0), (TL['rg1'], 3800.0), (TL['cx1'], 3800.0), (TL['cc1'], 1700.0), (TL['sw1'], 1700.0),
+W_KEYS = [(0.0, 250.0), (6.2, 250.0), (7.6, 380.0), (9.6, 265.0), (TL['spor1'], 265.0), (TL['sg2'], 600.0), (TL['rx0'], 600.0), (TL['rx1'], 640.0),
+          (TL['rc1'], 330.0), (TL['rg1'], 3800.0), (TL['cx0'], 3800.0), (29.6, 2100.0), (TL['cx1'], 2000.0),
+          (TL['cc1'], 1700.0), (TL['sw1'], 1700.0),
           (TL['ct1'], 700.0), (TL['cy1'], 520.0), (TL['ex0'], 520.0), (TL['ex1'], 680.0), (TL['jc1'], 580.0),
-          (TL['gr0'], 580.0), (TL['gr3'], 46000.0), (TL['lp0'], 46000.0), (T_TOTAL, 250.0)]
+          (TL['gr0'], 580.0), (TL['gr3'], 46000.0), (TL['dive0'], 46000.0), (TL['dive1'], 8000.0), (71.0, 250.0),
+          (T_TOTAL, 250.0)]
 
-# rotazione comune degli organismi: asse anteriore (+Y del modello) lungo +X del mondo, dorso (+Z) verso +Y,
-# così la camera, che gira attorno all'asse Z, li vede di dorso, di fianco, di fronte e di ventre
-RM = Matrix(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)))
+# elevazione della camera (radianti sopra l'orizzonte): più alta per i vermi piatti, che dall'alto mostrano la
+# forma a foglia; nella discesa passa sotto l'adulto per vedere la faccia ventrale e il poro genitale, poi torna
+# al valore iniziale per chiudere l'anello
+EL_KEYS = [(0.0, 0.45), (12.0, 0.45), (20.0, 0.55), (31.0, 0.55), (34.0, 0.70), (42.0, 0.75), (49.0, 0.85),
+           (56.0, 1.0), (TL['dive0'], 1.0), (TL['dive1'], -0.30), (68.5, -0.10), (71.3, 0.45), (T_TOTAL, 0.45)]
+
+# rotazione comune degli organismi: asse anteriore (+Y del modello) lungo +X del mondo, dorso (+Z) in su, come un
+# esemplare adagiato su un piatto girevole; la camera gira attorno all'asse Z e li guarda dall'alto di 23-34°, così
+# i vermi piatti (giovane, adulto) non si vedono mai di taglio
+RM = Matrix(((0.0, 1.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+
+# camera: due giri in 72 s, con velocità che varia dolcemente (fra circa 4 e 16 gradi al secondo) perché nei momenti
+# principali (cercaria che nuota, giovane, adulto) l'organismo si veda di fianco e non di testa; angolo e
+# variazione scelti cercando il massimo di |sin(azimut)| in quei momenti
+CAM_AZ0, CAM_A, CAM_PSI = 4.19, 1.2, 4.54
 
 
 # ----------------------------------------------------------------------------------------------- utilità
@@ -142,6 +158,26 @@ def catmull(P, u):
                   (-p0 + 3 * p1 - 3 * p2 + p3) * f ** 3)
 
 
+def curve_di(act):
+    fcs = []
+    for l in getattr(act, 'layers', ()):
+        for st in l.strips:
+            for cb in st.channelbags:
+                fcs.extend(cb.fcurves)
+    if not fcs and hasattr(act, 'fcurves'):
+        fcs = list(act.fcurves)
+    return fcs
+
+
+def tutto_lineare():
+    """Interpolazione lineare per tutte le chiavi: la riduzione delle chiavi la presuppone (la preferenza
+    'keyframe_new_interpolation_type' non vale per keyframe_insert chiamato da uno script)."""
+    for act in bpy.data.actions:
+        for fc in curve_di(act):
+            for k in fc.keyframe_points:
+                k.interpolation = 'LINEAR'
+
+
 # ----------------------------------------------------------------------------------------------- caricamento
 def carica(nome_file, titolo, coll, togli=()):
     """Collega la collezione del modello e ne fa copie locali degli oggetti (dati collegati). Restituisce un
@@ -175,6 +211,7 @@ def carica(nome_file, titolo, coll, togli=()):
         new.matrix_basis = ob.matrix_basis.copy()
         new.hide_render = ob.hide_render
         new.hide_viewport = ob.hide_viewport
+        new.color = ob.color
         for a in ('visible_camera', 'visible_shadow', 'visible_diffuse', 'visible_glossy',
                   'visible_transmission', 'visible_volume_scatter'):
             setattr(new, a, getattr(ob, a))
@@ -230,48 +267,70 @@ def sotto(ob):
 # ----------------------------------------------------------------------------------------------- animazione
 class Regia:
     """Raccoglie le funzioni del tempo (posa, svanito, addensa) e alla fine scrive le chiavi, togliendo quelle
-    che l'interpolazione lineare ricostruisce già."""
+    che l'interpolazione lineare ricostruisce già. Svanito e addensa finiscono nel colore dell'oggetto, che i
+    materiali leggono col nodo Object Info (vedi fb/controlli.py): alfa = 1 - svanito, densità × 1/scala."""
 
     def __init__(self):
         self.pose = {}        # oggetto -> funzione t -> Matrix (matrix_basis)
-        self.props = {}       # (oggetto, nome) -> funzione t -> valore
+        self.svaniti = {}     # oggetto -> funzione t -> svanito (0 visibile, 1 sparito)
+        self.scale = {}       # oggetto -> funzione t -> scala dell'organismo (la densità va divisa per questa)
 
     def posa(self, ob, fn):
         self.pose[ob] = fn
 
     def svanito(self, obs, keys):
         for ob in obs:
-            self.props[(ob, 'svanito')] = (lambda t, k=keys: fade(t, k))
+            self.svaniti[ob] = (lambda t, k=keys: fade(t, k))
 
     def svanito_fn(self, obs, fn):
         for ob in obs:
-            self.props[(ob, 'svanito')] = fn
+            self.svaniti[ob] = fn
 
     def addensa(self, obs, scala_fn):
         for ob in obs:
-            self.props[(ob, 'addensa')] = (lambda t, f=scala_fn: 1.0 / max(f(t), 1e-6) - 1.0)
+            self.scale[ob] = scala_fn
 
     @staticmethod
     def _ridotti(vals, eps):
-        keep = [0]
-        for i in range(1, len(vals) - 1):
-            if abs(vals[i] - 0.5 * (vals[i - 1] + vals[i + 1])) > eps or \
-                    (vals[i] != vals[i - 1]) != (vals[i + 1] != vals[i]):
-                keep.append(i)
-        keep.append(len(vals) - 1)
-        return keep
+        """Indici delle chiavi da tenere perché l'interpolazione lineare fra di esse si scosti dai valori di ogni
+        fotogramma al massimo di eps (Ramer-Douglas-Peucker sullo scarto verticale)."""
+        v = np.asarray(vals, dtype=np.float64)
+        n = len(v)
+        keep = np.zeros(n, dtype=bool)
+        keep[0] = keep[-1] = True
+        stack = [(0, n - 1)]
+        while stack:
+            a, b = stack.pop()
+            if b - a < 2:
+                continue
+            x = np.arange(a + 1, b, dtype=np.float64)
+            d = np.abs(v[a + 1:b] - (v[a] + (v[b] - v[a]) * (x - a) / (b - a)))
+            i = int(np.argmax(d))
+            if d[i] > eps:
+                m = a + 1 + i
+                keep[m] = True
+                stack.append((a, m))
+                stack.append((m, b))
+        return [int(i) for i in np.nonzero(keep)[0]]
 
     def scrivi(self):
         frames = list(range(1, NF + 1))
         ts = [(f - 1) / FPS for f in frames]
-        nascosti = {ob for (ob, nome) in self.props if ob.hide_render}     # forme da istanziare: restano nascoste
-        for (ob, nome), fn in self.props.items():
-            vals = [float(fn(t)) for t in ts]
-            for i in self._ridotti(vals, 1e-4):
-                ob[nome] = vals[i]
-                ob.keyframe_insert('["%s"]' % nome, frame=frames[i])
-            if nome == 'svanito' and ob not in nascosti:
-                vis = [v < 0.999 for v in vals]
+        for ob in set(self.svaniti) | set(self.scale):
+            if ob.hide_render:            # forme da istanziare: le istanze prendono il colore di chi le genera
+                continue
+            fs, fk = self.svaniti.get(ob), self.scale.get(ob)
+            alfa = [1.0 - float(fs(t)) if fs else 1.0 for t in ts]
+            rg = [controlli.fattore_in_colore(1.0 / max(float(fk(t)), 1e-6)) if fk else (1.0, 1.0) for t in ts]
+            for c, vals in ((0, [v[0] for v in rg]), (1, [v[1] for v in rg]), (3, alfa)):
+                if max(vals) - min(vals) < 1e-6:
+                    ob.color[c] = vals[0]
+                    continue
+                for i in self._ridotti(vals, 1e-4):
+                    ob.color[c] = vals[i]
+                    ob.keyframe_insert('color', index=c, frame=frames[i])
+            if fs:
+                vis = [a > 1e-3 for a in alfa]
                 prev = None
                 for i, v in enumerate(vis):
                     if v != prev:
@@ -328,7 +387,9 @@ def costruisci(o):
     rig.render_settings(sc, samples=o['campioni'], res=(1280, 720))
     rig.black_world(sc)
     sc.cycles.volume_bounces = 4
-    sc.render.use_persistent_data = True
+    # niente dati persistenti: con oggetti che ricompaiono dopo essere stati nascosti, Cycles a volte non li
+    # rimette nel rendering (provato qui: le cellule vitelline dell'ultimo uovo sparivano)
+    sc.render.use_persistent_data = False
     sc.render.fps = FPS
     sc.frame_start, sc.frame_end = 1, NF
     sc.render.image_settings.file_format = 'PNG'
@@ -436,6 +497,7 @@ def costruisci(o):
     poro = Vector((-187.6, 670.0, -8.6))
     path = [p0, Vector((-120.0, 630.0, -6.0)), poro, Vector((-330.0, 700.0, -6.0)), Vector((-560.0, 720.0, 0.0))]
     W_RD = mat(R_R1, C['R1'], 1.0)
+    C['PORO'] = W_RD @ poro                               # la camera si avvicina al poro mentre la cercaria esce
     q_fin = (W_RD.to_3x3().inverted() @ RM).to_quaternion()
 
     def posa_c1(t):
@@ -492,7 +554,7 @@ def costruisci(o):
     Mt = carica('07_metacercaria', 'Metacercaria', coll('07 metacercaria'))
     rm = radice(Mt)
     # cupola: asse +Z del modello verso -X del mondo, così il tappo ventrale (alla base) guarda avanti (+X)
-    RC = Matrix(((0.0, 0.0, -1.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    RC = Matrix(((0.0, 0.0, -1.0), (0.0, -1.0, 0.0), (-1.0, 0.0, 0.0)))
     P0 = C['C'] + Vector((62.0, 0.0, 0.0))
     R.posa(rm, lambda t: mat(RC, P0, lerp(1.3, 1.0, ramp(t, TL['cy0'], TL['cy1']))))
     R.addensa(tutti(Mt), lambda t: lerp(1.3, 1.0, ramp(t, TL['cy0'], TL['cy1'])))
@@ -527,14 +589,17 @@ def costruisci(o):
     ra = radice(A)
     R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / 25000.0)))
     R.addensa(tutti(A), lambda t: min(1.0, taglia(t) / 25000.0))
-    R.svanito(tutti(A), [(55.0, 1.0), (56.8, 0.0), (68.5, 0.0), (71.0, 1.0)])
+    R.svanito(tutti(A), [(55.0, 1.0), (56.8, 0.0), (TL['lp0'], 0.0), (TL['trk1'], 1.0)])
 
     # ---------------------------------------------------------------- uova dal poro genitale
     PG = J + RM @ Vector((0.0, 8700.0, -401.0))
     N_UOVA = 9
     scelto = 4
-    EF = PG + Vector((700.0, -1700.0, 350.0))           # dove si ferma l'uovo su cui scende la camera
+    # le uova escono dal poro (ventrale, alla base del cono) e si allontanano verso il basso, di lato e in avanti;
+    # quella che la camera segue esce oltre il margine delle spalle (semilarghezza massima ~5 mm)
+    EF = PG + RM @ Vector((-4600.0, 1200.0, -900.0))    # dove si ferma l'uovo che la camera segue fino alla fine
     C['EF'] = EF
+    C['PD'] = PG + RM @ Vector((-1800.0, 600.0, -500.0))   # dove guarda la camera alla fine della discesa
     import random
     rnd = random.Random(7)
     for k in range(N_UOVA):
@@ -546,9 +611,9 @@ def costruisci(o):
         if k == scelto:
             dest = EF
         else:
-            ang = 2 * math.pi * k / N_UOVA
-            dest = PG + Vector((900.0 * math.cos(ang) + rnd.uniform(-300, 300), -1500.0 - rnd.uniform(0, 1500),
-                                900.0 * math.sin(ang)))
+            lato = 1.0 if k % 3 == 2 else -1.0              # quasi tutte dal lato della camera
+            dest = PG + RM @ Vector((lato * (1200.0 + rnd.uniform(0, 2800)), rnd.uniform(0, 1500),
+                                     -rnd.uniform(400, 1400)))
 
         def posa_uovo(t, t0=t0, dest=dest, q_r=q_r, k=k):
             u = ramp(t, t0, (T_TOTAL - 1.0) if k == scelto else t0 + 4.5)
@@ -557,6 +622,7 @@ def costruisci(o):
             return mat(q.to_matrix(), p, 1.0)
         R.posa(rk_, posa_uovo)
         if k == scelto:
+            C['uovo'] = posa_uovo
             R.svanito(tutti(Uk), [(t0, 1.0), (t0 + 0.3, 0.0)])
         else:
             R.svanito(tutti(Uk), [(t0, 1.0), (t0 + 0.3, 0.0), (70.0, 0.0), (71.5, 1.0)])
@@ -572,26 +638,23 @@ def costruisci(o):
     sc.camera = cam
     rig.darkfield_lights(cams, cam)
     hfov_t = math.tan(math.radians(24.0) / 2) * 16 / 9
-    W_END = W_KEYS[-1][1]
-    W_LP = logkeys(W_KEYS, TL['lp0'])
 
     FOCUS = [(0.0, Vector((0, 0, 0))), (6.5, Vector((0, 0, 0))), (9.0, C['M']), (TL['rx1'], C['M']),
-             (TL['rc1'], C['R1']), (TL['cx1'], C['R1']), (TL['cc1'], C['C']), (TL['ex0'], C['C']),
-             (TL['jc1'], C['J']), (TL['lp0'], C['J'])]
+             (TL['rc1'], C['R1']), (TL['cx0'], C['R1']), (29.6, C['PORO']), (TL['cc1'], C['C']), (TL['ex0'], C['C']),
+             (TL['jc1'], C['J']), (TL['dive0'], C['J']), (TL['dive1'], C['PD'])]
 
     def focus(t):
-        if t >= TL['lp0']:
-            # la camera scende verso l'uovo: il punto mira si sposta in proporzione all'inquadratura
-            w = (logkeys(W_KEYS, t) - W_END) / (W_LP - W_END)
-            return C['EF'] + (C['J'] - C['EF']) * w
+        if t >= TL['dive1']:
+            # dopo la discesa sul poro genitale la camera segue l'uovo scelto
+            return C['PD'].lerp(C['uovo'](t).to_translation(), ramp(t, TL['dive1'], TL['trk1']))
         for (t0, a), (t1, b) in zip(FOCUS, FOCUS[1:]):
             if t <= t1:
                 return a.lerp(b, ramp(t, t0, t1))
         return FOCUS[-1][1]
 
     def posa_camera(t):
-        th = 0.55 + 2 * math.pi * TURNS * t / T_TOTAL
-        el = 0.30 + 0.08 * math.sin(2 * math.pi * t / (T_TOTAL / 2) + 0.4)
+        th = CAM_AZ0 + 2 * math.pi * TURNS * t / T_TOTAL + CAM_A * math.sin(2 * math.pi * t / T_TOTAL + CAM_PSI)
+        el = fade(t, EL_KEYS)
         d = logkeys(W_KEYS, t) / (2 * hfov_t)
         f = focus(t)
         pos = f + d * Vector((math.cos(el) * math.cos(th), math.cos(el) * math.sin(th), math.sin(el)))
@@ -609,6 +672,7 @@ def costruisci(o):
         cam_data.keyframe_insert('clip_end', frame=f)
 
     R.scrivi()
+    tutto_lineare()
     sc.frame_set(1)
     if o['anteprima']:
         sc.render.resolution_x, sc.render.resolution_y = o['anteprima']

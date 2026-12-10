@@ -85,14 +85,14 @@ def build(coll, parent=None, embryonated=False, seed=5, materials=None):
     else:
         # miracidio pronto: un po' più piccolo dell'animale libero, con il cuscinetto viscoso sotto l'opercolo
         mroot = miracidio.build(coll, parent=root, seed=seed + 1)
-        mroot.scale = (0.86, 0.86, 0.86)
-        mroot.location = (0.0, -4.0, 0.0)
+        mroot.scale = (0.78, 0.78, 0.78)          # con le ciglia deve stare nel guscio, fra cuscinetto e resti vitellini
+        mroot.location = (0.0, -6.0, 0.0)
         V, F = core.uv_ellipsoid((0, 0.405 * LEN, 0), (27.0, 9.0, 27.0), nu=16, nv=32)
         core.mesh_object('uovo · cuscinetto viscoso', V, F, coll, parent=root, material=M['cuscinetto'])
         # resti di cellule vitelline al polo opposto
         parts = []
         for _ in range(9):
-            p = np.array([rng.uniform(-22, 22), rng.uniform(-62, -50), rng.uniform(-22, 22)])
+            p = np.array([rng.uniform(-20, 20), rng.uniform(-66, -58), rng.uniform(-20, 20)])
             q = p / inner
             if np.linalg.norm(q) > 0.88:
                 p *= 0.88 / np.linalg.norm(q)

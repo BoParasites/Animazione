@@ -114,7 +114,7 @@ def costruisci(nome, titolo, modulo, kw, inquadra, o):
                               res=o['res'])
     sc.cycles.volume_bounces = 4
     sistema_viste(size)
-    controlli.prepara_tutti()        # proprietà 'svanito' e 'addensa' per animare (vedi fb/controlli.py)
+    controlli.prepara_tutti()        # dissolvenza e densità dal colore dell'oggetto (vedi fb/controlli.py)
     os.makedirs(os.path.join(QUI, 'modelli'), exist_ok=True)
     path = os.path.join(QUI, 'modelli', nome + '.blend')
     bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
