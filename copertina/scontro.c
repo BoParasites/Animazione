@@ -62,17 +62,22 @@ static void make_head(Head *h, int sp, v3 apex, v3 a, float roll) {
 
 /* sezione del nastro lungo l'ascissa curvilinea s (dall'attacco del collo):
  * semiassi w (larghezza) e th (spessore) */
-static const float S_NECK = 1.45f;
+static const float S_NECK = 0.95f;
 static inline void tube_shape(float s, float *w, float *th) {
-    float n = sstep(0.f, 0.45f, s);
-    float r = NECK_R + (0.15f - NECK_R) * n;                 /* collo liscio, molto piu' stretto della testa */
+    /* sotto le ventose lo scolice si restringe in fretta ma senza scalino
+     * nel collo, sottile e appena appiattito */
+    float c = 1.f - sstep(0.f, 0.60f, s);
+    float r = 0.118f + 0.150f * c;
+    /* l'inizio del nastro sta ben dentro la testa: lì e' piu' stretto, cosi'
+     * il bordo del tappo non affiora come una cresta */
+    r *= 0.55f + 0.45f * sstep(-0.05f, 0.13f, s);
     float u = fmaxf(s - S_NECK, 0.f);
-    float g = sstep(-0.4f, 0.8f, s - S_NECK);
-    *w = r + 0.04f * g + 0.09f * sstep(0.2f, 2.5f, u);      /* lo strobilo si allarga piano */
-    *th = r - 0.10f * g;                                     /* e si appiattisce a nastro */
+    float g = sstep(-0.15f, 0.55f, s - S_NECK);
+    *w = r * (1.f + 0.10f * (1.f - c)) + 0.20f * sstep(0.f, 1.7f, u);  /* lo strobilo si allarga */
+    *th = r * (1.f - 0.15f * (1.f - c)) - 0.055f * g;                  /* e si fa nastro */
 }
 /* proglottidi: lunghezza che cresce allontanandosi dal collo */
-static const float PL0 = 0.032f, PK = 0.80f;
+static const float PL0 = 0.030f, PK = 0.90f;
 static inline float prog_phase(float s) {
     float u = s - S_NECK;
     if (u <= 0.f) return -1.f;
@@ -146,17 +151,34 @@ static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
     float x = dot(q, e1), y = dot(q, e2);
     float w, th;
     tube_shape(s, &w, &th);
-    /* proglottidi: ciascuna si allarga verso il margine posteriore, che
-     * sporge sopra l'inizio della successiva */
-    float ph = prog_phase(s), lip = 0.f;
+    /* niente cilindro perfetto: larghezza che ondeggia appena e asse che
+     * devia di poco, come un corpo molle */
+    float sd = tb == &TB[0] ? 0.f : 2.1f;
+    w *= 1.f + 0.035f * sinf(3.7f * s + sd) + 0.018f * sinf(9.3f * s + 2.f * sd);
+    th *= 1.f + 0.05f * sinf(4.9f * s + 1.3f + sd);
+    x -= 0.012f * sinf(2.3f * s + sd) * sstep(0.2f, 1.0f, s);
+    /* il nastro ruota piano attorno al proprio asse dritto */
+    float tw = (tb == &TB[0] ? 0.42f : -0.36f) * sstep(0.5f, 2.6f, s);
+    float ct = cosf(tw), st = sinf(tw);
+    float xr = ct * x + st * y;
+    y = -st * x + ct * y;
+    x = xr;
+    /* proglottidi: ciascuna si allarga e si ispessisce verso il margine
+     * posteriore, che sporge sopra l'inizio della successiva (margine a
+     * dente di sega e gradino su tutta la faccia) */
+    float ph = prog_phase(s);
     int idx = 0;
+    float seg = PL0 * expf(PK * fmaxf(s - S_NECK, 0.f));
     if (ph > 0.f) {
         idx = (int)floorf(ph);
         float f = ph - idx;
-        float amp = sstep(0.f, 0.5f, s - S_NECK);
-        lip = amp * (0.055f * sstep(0.f, 0.9f, f) - 0.055f * sstep(0.9f, 1.f, f));
-        w *= 0.96f + lip;
-        th *= 0.97f + 0.5f * lip;
+        float amp = sstep(0.f, 0.35f, s - S_NECK);
+        float m = sstep(0.f, 0.78f, f) - sstep(0.78f, 1.f, f);
+        float jit = 0.8f + 0.4f * hash3(idx, 11, tb == &TB[0] ? 1 : 2);
+        float aw = fminf(0.10f, 0.36f * seg / w) * amp * jit;
+        float at = fminf(0.36f, 0.36f * seg / th) * amp * jit;
+        w *= 1.f + aw * (m - 0.6f);
+        th *= 1.f + at * (m - 0.6f);
     }
     float k0 = sqrtf((x / w) * (x / w) + (y / th) * (y / th));
     float k1 = sqrtf((x / (w * w)) * (x / (w * w)) + (y / (th * th)) * (y / (th * th)));
@@ -165,20 +187,30 @@ static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
      * dentro la testa, quello finale fuori dall'inquadratura) */
     if (bi == 0) d = fmaxf(d, -dot(q, tb->t[0]));
     if (bi == TN - 2) d = fmaxf(d, dot(q, tb->t[TN - 1]));
-    if (nz && d < 0.03f) {
-        d += 0.0030f * (vnoise(mul(p, 24.f)) - 0.5f) + 0.0010f * (vnoise(mul(p, 80.f)) - 0.5f) +
-             0.00045f * (vnoise(mul(p, 230.f)) - 0.5f);
-        /* pieghe trasversali fini del tegumento */
-        d += 0.0003f * sinf(s * 260.f + 4.f * vnoise(mul(p, 12.f)));
+    float fz = 1.f - sstep(0.03f, 0.15f, d);
+    if (nz && d < 0.15f) {
+        float d0 = d;
+        /* tegumento rugoso come quello della testa, che si distende nel
+         * collo e quasi sparisce sulle proglottidi, lisce e tese */
+        float rug = 1.f - 0.55f * sstep(0.15f, 0.7f, s) - 0.37f * sstep(S_NECK - 0.1f, S_NECK + 0.4f, s);
+        d += rug * 0.0045f * (vnoise(mul(p, 14.f)) - 0.5f) + 0.0008f * (vnoise(mul(p, 80.f)) - 0.5f) +
+             0.00040f * (vnoise(mul(p, 230.f)) - 0.5f);
+        float e = 2.f * vnoise(mul(add(p, V(1.3f, 4.1f, 0.7f)), 20.f)) - 1.f;
+        d += rug * 0.0045f * (1.f - (sqrtf(e * e + 0.04f) - 0.2f) / 0.82f);
+        /* rughe trasversali fini del collo, che si contrae */
+        float wv = 0.4f + 0.6f * vnoise(mul(p, 7.f));
+        d += wv * 0.0011f * sinf(s * 190.f + 4.f * vnoise(mul(p, 9.f))) *
+             sstep(0.35f, 0.6f, s) * (1.f - sstep(S_NECK - 0.15f, S_NECK + 0.15f, s));
         /* poro genitale sul margine, alternato in modo irregolare, nelle
          * proglottidi piu' grandi */
         if (ph > 0.f && w > 0.33f) {
             float side = hash3(idx, 7, 3) > 0.5f ? 1.f : -1.f;
-            float f = ph - idx, seg = PL0 * expf(PK * (s - S_NECK));
+            float f = ph - idx;
             float ds = (f - 0.55f) * seg;
             float dx = x - side * w * 0.97f;
             d += 0.010f * expf(-(dx * dx + ds * ds + y * y * 0.3f) / (0.018f * 0.018f));
         }
+        d = d0 + (d - d0) * fz;
     }
     if (sp) *sp = s;
     return d;
@@ -192,10 +224,13 @@ static float sd_head(const Head *h, v3 pw, int nz, float *ht) {
     float r = len(p);
     if (r > 1.0f) return r - 0.9f;
     float d = sd_body(p, 0);
-    /* il collo del modello singolo e' tagliato: continua il nastro */
-    d = smax(d, -(p.y + 0.70f), 0.04f);
+    /* il collo tozzo del modello singolo e' tagliato sotto le ventose: da
+     * li' continua il nastro, che si stringe nel collo vero */
+    d = smax(d, -(p.y + 0.36f), 0.10f);
     if (h->sp == 0) d = smin(d, sd_rost(p), 0.06f);
-    if (nz && d < 0.03f) d += detail(p);
+    /* il rilievo si spegne piano invece che a soglia: testa e nastro sono
+     * fusi con smin largo, e un salto qui diventerebbe una cresta sottile */
+    if (nz && d < 0.15f) d += detail(p) * (1.f - sstep(0.03f, 0.15f, d));
     if (h->sp == 0) {
         float t = 0.f;
         float dh = sd_hooks_t(p, &t);
@@ -212,7 +247,7 @@ static float scene(v3 p, int nz, Hit *hit) {
         float s = 0.f, t = -1.f;
         float dt = sd_tube(&TB[k], p, nz, &s);
         float dh = sd_head(&HD[k], p, nz, &t);
-        float d = smin(dh, dt, 0.10f);
+        float d = smin(dh, dt, 0.12f);
         if (d < best) {
             best = d;
             if (hit) { hit->part = dh < dt ? 2 * k + 1 : 2 * k; hit->s = s; hit->ht = t; }
