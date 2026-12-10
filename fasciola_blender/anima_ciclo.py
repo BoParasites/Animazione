@@ -444,13 +444,14 @@ def costruisci(o):
     mir = E['Miracidio']
     M0 = mir.matrix_basis.copy()
     p_in = M0.to_translation()
-    s_in = M0.to_scale()[0]
+    s_in = M0.to_scale()                                  # nell'uovo è contratto: scala diversa sui tre assi
     M_POS = Vector((0.0, 230.0, 0.0))                     # nel sistema dell'uovo: 230 µm davanti
 
     def posa_miracidio(t):
         w = ramp(t, TL['exit0'], TL['exit1'])
         p = p_in.lerp(M_POS, w)
-        s = lerp(s_in, 1.0, ramp(t, TL['exit0'], TL['exit1'] + 0.8))
+        w_s = ramp(t, TL['exit0'], TL['exit1'] + 0.8)
+        s = tuple(lerp(s_in[i], 1.0, w_s) for i in range(3))
         # nuota ruotando attorno al suo asse (circa un giro ogni 3 s), con l'asse che oscilla appena
         a = 2 * math.pi / 3.0 * max(0.0, t - TL['exit0']) * (1 - 0.5 * ramp(t, TL['shed0'], TL['spor1']))
         prec = 0.06 * ramp(t, TL['exit1'], TL['exit1'] + 1.0) * math.sin(2 * math.pi * t / 3.0)
