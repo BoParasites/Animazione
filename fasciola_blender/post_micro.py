@@ -11,7 +11,7 @@ all'immagine e che un render pulito non ha.
 Uso (con lo stesso Python di Blender, che ha numpy, scipy e PIL):
     python post_micro.py clip/06_cercaria [--forza 1.0] [--alone 1.0]
 Legge f_NNNN.png e scrive p_NNNN.png nella stessa cartella (salta quelli già fatti).
---alone scala solo il bloom; senza, vale ALONE per la cartella (1 se non c'è). L'adulto è grande, chiaro e opaco,
+--alone scala solo il bloom; senza, vale ALONE per la cartella (1 se non c'è; per i fotogrammi del film, ALONE_FILM). L'adulto è grande, chiaro e opaco,
 ripreso a occhio nudo nel video: lì attorno al verme non c'è alone.
 """
 import glob
@@ -24,6 +24,8 @@ from scipy import ndimage as nd
 
 
 ALONE = {'09_adulto': 0.25}
+# nel film (cartella fotogrammi/) l'alone cambia col tempo: quasi nullo mentre si vede l'adulto (secondi)
+ALONE_FILM = [(0.0, 1.0), (53.0, 1.0), (56.0, 0.25), (69.0, 0.25), (71.0, 1.0), (72.0, 1.0)]
 
 
 def velatura(shape, seme, scala):
@@ -83,7 +85,9 @@ def main():
             continue
         f = int(os.path.basename(fp)[2:6])
         img = np.asarray(Image.open(fp).convert('RGB'))
-        Image.fromarray(tratta(img, f, forza, seme, alone)).save(op)
+        a = float(np.interp((f - 1) / 24.0, *zip(*ALONE_FILM))) if nome == 'fotogrammi' and '--alone' not in args \
+            else alone
+        Image.fromarray(tratta(img, f, forza, seme, a)).save(op)
     print('fatto', d)
 
 

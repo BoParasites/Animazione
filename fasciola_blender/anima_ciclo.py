@@ -41,6 +41,7 @@ import addon_utils  # noqa: E402
 from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
 from fb import controlli, gn, rig  # noqa: E402
+from fb.moto import integrale, rumore  # noqa: E402
 
 FPS = 24
 T_TOTAL = 72.0
@@ -73,9 +74,16 @@ W_KEYS = [(0.0, 250.0), (6.2, 250.0), (7.6, 380.0), (9.6, 265.0), (TL['spor1'], 
 
 # luci (energia dei soli): controluce totale e luce frontale; gli stadi opachi vogliono luce dal davanti
 LUCE_DIETRO = [(0.0, 4.0), (TL['cx1'], 4.0), (TL['cc1'], 3.0), (TL['dig0'], 3.0), (TL['ex0'], 4.0), (TL['gr0'], 4.0),
-               (56.0, 1.2), (TL['dive1'], 1.2), (70.0, 4.0), (T_TOTAL, 4.0)]
+               (56.0, 1.1), (TL['dive1'], 1.1), (70.0, 4.0), (T_TOTAL, 4.0)]
 LUCE_DAVANTI = [(0.0, 0.35), (TL['cx1'], 0.35), (TL['cc1'], 2.2), (TL['dig0'], 2.2), (TL['ex0'], 0.6),
-                (TL['gr0'], 0.6), (56.0, 4.0), (TL['dive1'], 4.0), (70.0, 0.35), (T_TOTAL, 0.35)]
+                (TL['gr0'], 0.6), (56.0, 1.45), (TL['dive1'], 1.45), (70.0, 0.35), (T_TOTAL, 0.35)]
+# luce radente (sole agganciato alla camera, vedi rig.luce_radente): solo sull'adulto, ne mostra le pieghe
+LUCE_RADENTE = [(0.0, 0.0), (54.0, 0.0), (56.0, 1.35), (TL['dive1'], 1.35), (70.0, 0.0), (T_TOTAL, 0.0)]
+# profondità di campo: raggio dell'apertura in frazioni della larghezza inquadrata (vedi anima_stadi.fuoco);
+# più piccolo per gli stadi opachi e grandi, che altrimenti sarebbero quasi tutti sfocati
+APERTURA = [(0.0, 0.045), (TL['cx1'], 0.045), (TL['cc1'], 0.026), (TL['ex0'], 0.026), (TL['jc1'], 0.04),
+            (TL['gr0'], 0.04), (56.0, 0.026), (TL['dive0'], 0.026), (TL['dive1'], 0.03), (70.0, 0.045),
+            (T_TOTAL, 0.045)]
 
 # elevazione della camera (radianti sopra l'orizzonte): più alta per i vermi piatti, che dall'alto mostrano la
 # forma a foglia; nella discesa passa sotto l'adulto per vedere la faccia ventrale e il poro genitale, poi torna
@@ -486,7 +494,7 @@ def costruisci(o):
             (1 - ramp(t, TL['rx1'], TL['rc1']))
         return mat(None, ax1 * d) @ B1 @ mat(rot((0, 0, 1), wig))
     R.posa(r1, posa_r1)
-    parete_s = sel(S, 'parete', 'macchie')
+    parete_s = sel(S, 'parete', 'macchie', 'cavità')
     cont_s = sel(S, 'redie', 'masse', escludi=('redia 1',))
     red1 = sotto(r1)
     R.svanito(parete_s, [(TL['spor0'], 1.0), (TL['spor1'], 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
@@ -543,13 +551,29 @@ def costruisci(o):
     # ---------------------------------------------------------------- cercaria libera
     K = carica('06_cercaria', 'Cercaria', coll('06 cercaria'))
     rk = radice(K)
-    VEL_CODA = 2 * math.pi * 2.5                                       # 2,5 battiti al secondo
-    onda_k = {}
+    CODA = float(rk.get('lunghezza_coda_um', 980.0))
+    # come nelle clip (anima_stadi.m_cercaria): la coda batte a scatti, circa 4 battiti al secondo con la frequenza
+    # che varia del 30 %, onde ampie che a volte arrotolano la punta
+    nf_k, na_k, nc_k = rumore(61, 0.5), rumore(62, 0.7), rumore(63, 0.9)
+    fase_k = integrale(lambda t: 2 * math.pi * 4.0 * (1.0 + 0.3 * nf_k(t)), T_TOTAL)
+
+    def angolo_k(t):
+        return 2.3 + 0.5 * na_k(t)
+
+    def ricciolo_k(t):
+        return 0.6 * nc_k(t)
+
+    def onda_libera(ob, m):
+        gn.set_input(m, 'Velocità', 0.0)
+        gn.set_input(m, "Lunghezza d'onda", 0.8 * CODA)
+        gn.set_input(m, 'Inviluppo', 0.5)
+        R.ingresso(ob, m, 'Fase', lambda t: 1.3 + fase_k(t))
     for ob in sel(K, 'coda', 'papille'):
         for m in ob.modifiers:
             if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
-                gn.set_input(m, 'Velocità', VEL_CODA)
-                onda_k = {n: gn.get_input(m, n) for n in ('Angolo', 'Fase', 'Ricciolo')}
+                onda_libera(ob, m)
+                R.ingresso(ob, m, 'Angolo', angolo_k)
+                R.ingresso(ob, m, 'Ricciolo', ricciolo_k)
     # la coda della cercaria 1 comincia a battere mentre esce dal poro e arriva, nell'istante del cambio di
     # modello, alla stessa forma e alla stessa fase della coda della cercaria libera: stesso gruppo di nodi e
     # stessa geometria, quindi nella dissolvenza incrociata non si vedono due code
@@ -557,14 +581,23 @@ def costruisci(o):
     for ob in cerc1:
         for m in ob.modifiers:
             if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
-                gn.set_input(m, 'Velocità', VEL_CODA)
-                gn.set_input(m, 'Fase', onda_k['Fase'])
-                for n in ('Angolo', 'Ricciolo'):
-                    v0, v1 = gn.get_input(m, n), onda_k[n]
-                    R.ingresso(ob, m, n, lambda t, v0=v0, v1=v1: lerp(v0, v1, ramp(t, TL['cx0'], t_cambio)))
-    # il dondolio del corpo parte da zero nell'istante del cambio, quando la posa coincide con la cercaria 1
-    R.posa(rk, lambda t: mat(RM, C['C'], 1.0) @ mat(rot((0, 0, 1), 0.05 * ramp(t, t_cambio, t_cambio + 1.0) *
-                                                     math.sin(VEL_CODA * t + 2.0))))
+                onda_libera(ob, m)
+                for n, fn in (('Angolo', angolo_k), ('Ricciolo', ricciolo_k)):
+                    v0 = gn.get_input(m, n)
+                    R.ingresso(ob, m, n, lambda t, v0=v0, fn=fn: lerp(v0, fn(t), ramp(t, TL['cx0'], t_cambio)))
+    # il corpo rincula contro ogni colpo di coda e rolla avanti e indietro (come nelle clip); parte da zero
+    # nell'istante del cambio, quando la posa coincide con la cercaria 1, e si calma prima che la coda si stacchi
+    yb_k = float(rk.get('base_coda_y', -132.0))
+    perno_k = Vector((0.0, yb_k - 0.25 * CODA, 0.0))
+    p1_k, roll_k = rumore(65, 1.1), rumore(64, 0.9)
+
+    def nuoto(t):
+        w = ramp(t, t_cambio, t_cambio + 1.0) * (1.0 - ramp(t, TL['td0'] - 1.0, TL['td0']))
+        yaw = 0.45 * (1.0 + 0.3 * na_k(t)) * math.sin(fase_k(t) + 1.3)
+        Rk = rot((1, 0, 0), 0.2 * p1_k(t)) @ rot((0, 1, 0), 0.5 * roll_k(t)) @ rot((0, 0, 1), yaw)
+        Rk = Quaternion().slerp(Rk.to_quaternion(), w).to_matrix()
+        return mat(None, perno_k) @ mat(Rk) @ mat(None, -perno_k)
+    R.posa(rk, lambda t: mat(RM, C['C'], 1.0) @ nuoto(t))
     coda = sel(K, 'coda', 'papille')
     corpo_k = [o for o in tutti(K) if o not in coda and not o.hide_render]
     # il corpo si arrotonda attorno a un perno (figlio della radice)
@@ -650,7 +683,22 @@ def costruisci(o):
                 R.ingresso(ob, m, 'Angolo', lambda t: 0.55 * ramp(t, TL['ex0'] + 0.5, TL['ex1']) *
                            (1.0 - ramp(t, TL['gr0'], TL['gr0'] + 3.0)))
 
-    R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / L_A)))
+    n1_a, n2_a, nb_a = rumore(91, 2.0), rumore(92, 2.0), rumore(93, 1.8)
+    fc_a = integrale(lambda t: 2 * math.pi / 5.0 * (1.0 + 0.3 * n1_a(t)), T_TOTAL)
+    fi_a = integrale(lambda t: 2 * math.pi / 4.0 * (1.0 + 0.3 * n2_a(t)), T_TOTAL)
+    for ob in [o for o in tutti(A) if o.parent == ra and o.type == 'MESH' and not o.hide_render
+               and 'forma' not in o.name]:
+        mo = gn.add_deform(ob, Peristalsi=0.03, Passo=0.7 * L_A, Increspatura=0.007 * L_A, Onde=5.0,
+                           Centro=-0.05 * L_A, Semilarghezza=0.26 * L_A,
+                           **{'Inizio allungamento': 0.31 * L_A, 'Raccordo': 0.05 * L_A})
+        R.ingresso(ob, mo, 'Fase peristalsi', fc_a)
+        R.ingresso(ob, mo, 'Fase increspatura', fi_a)
+        R.ingresso(ob, mo, 'Allungamento', lambda t: 0.04 + 0.2 * math.sin(fc_a(t)))
+        ond = gn.add_wave(ob, 0.15 * L_A, 0.7 * L_A, angle=0.0, wavelength=2.6 * L_A, phase=math.pi, envelope=1.0)
+        if len(ob.modifiers) > 2:
+            ob.modifiers.move(len(ob.modifiers) - 1, 1)    # dopo le contrazioni, prima delle istanze (spine)
+        R.ingresso(ob, ond, 'Angolo', lambda t: 0.12 * nb_a(t))
+    R.posa(ra, lambda t: mat(RM, J, min(1.0, taglia(t) / L_A)) @ mat(rot((0, 0, 1), 0.05 * nb_a(t))))
     R.addensa(tutti(A), lambda t: min(1.0, taglia(t) / L_A))
     R.svanito(tutti(A), [(55.0, 1.0), (56.8, 0.0), (TL['lp0'], 0.0), (TL['trk1'], 1.0)])
 
@@ -709,6 +757,10 @@ def costruisci(o):
         for f in list(range(1, NF + 1, 6)) + [NF]:
             L.energy = fade((f - 1) / FPS, keys) * (2.0 / 4 if dietro else 1.0)
             L.keyframe_insert('energy', frame=f)
+    rad = rig.luce_radente(cams, cam, -62.0, 38.0, 0.0)
+    for f in list(range(1, NF + 1, 6)) + [NF]:
+        rad.data.energy = fade((f - 1) / FPS, LUCE_RADENTE)
+        rad.data.keyframe_insert('energy', frame=f)
     hfov_t = math.tan(math.radians(24.0) / 2) * 16 / 9
 
     FOCUS = [(0.0, Vector((0, 0, 0))), (6.5, Vector((0, 0, 0))), (9.0, C['M']), (TL['rx1'], C['M']),
@@ -733,6 +785,18 @@ def costruisci(o):
         q = (f - pos).to_track_quat('-Z', 'Y')
         return mat(q.to_matrix(), pos, 1.0)
     R.posa(cam, posa_camera)
+
+    # profondità di campo da microscopio: a fuoco il punto seguito, apertura proporzionale alla larghezza inquadrata
+    cam_data.dof.use_dof = True
+    cam_data.dof.aperture_blades = 0
+    for f in range(1, NF + 1, 2):
+        t = (f - 1) / FPS
+        pc = posa_camera(t).to_translation()
+        cam_data.dof.focus_distance = (focus(t) - pc).length
+        raggio = fade(t, APERTURA) * logkeys(W_KEYS, t)
+        cam_data.dof.aperture_fstop = cam_data.lens * 1e-3 / (2.0 * raggio)
+        cam_data.dof.keyframe_insert('focus_distance', frame=f)
+        cam_data.dof.keyframe_insert('aperture_fstop', frame=f)
 
     # piani di ritaglio della camera: seguono la distanza
     for f in range(1, NF + 1, 6):
