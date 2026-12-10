@@ -50,8 +50,13 @@ def build(coll, parent=None, seed=11, materials=None, name='Sporocisti', content
     bulges = [(np.array(c), 0.16 * lr) for (c, a, lr) in REDIAE]
     bulges += [(np.array(c), r) for (c, r) in BALLS]
     V, F = sac_mesh(axis_point(s), radius(s), bulges, h=0.9, wall=4.0, k_body=8.0, k_bulge=12.0, shell=8.0)
-    V = core.surface_bumps(V, F, rng, spacing=7.0, amp=0.6)
+    V = core.surface_bumps(V, F, rng, spacing=12.0, amp=1.6)
     core.mesh_object('sporocisti · parete', V, F, coll, parent=root, material=M['parete'])
+    # la cavità non è vuota: è piena di cellule germinali e di liquido torbido (una sporocisti matura è un sacco
+    # pieno, non una capsula trasparente)
+    V, F = sac_mesh(axis_point(s), np.maximum(radius(s) - 9.0, 2.0), bulges, h=1.2, wall=-5.0, k_body=8.0,
+                    k_bulge=12.0)
+    core.mesh_object('sporocisti · cavità', V, F, coll, parent=root, material=M['cavita'])
     root['lunghezza_um'] = L
     if eyes:
         # resti delle macchie oculari del miracidio: granuli di pigmento sparsi, dorsali, verso la parte anteriore
@@ -110,17 +115,21 @@ def build(coll, parent=None, seed=11, materials=None, name='Sporocisti', content
 
 def make_materials():
     return {
-        'parete': mat.tissue('sporocisti · parete', density=0.006, color=(0.93, 0.88, 0.76), roughness=0.35,
-                             gloss=0.2, absorption=(0.85, 0.78, 0.6), granules=(1.2, 3.0), mottle=(9.0, 0.5),
-                             rim=(0.012, (0.95, 0.93, 0.87), 0.35)),
+        # parete opaca e granulosa: niente riflessi da vetro; grana e chiazze a scala di cellula (5–15 µm)
+        'parete': mat.tissue('sporocisti · parete', density=0.01, color=(0.93, 0.88, 0.76), roughness=0.6,
+                             gloss=0.05, absorption=(0.85, 0.76, 0.56), granules=(2.5, 2.2), cells=(9.0, 0.35),
+                             mottle=(14.0, 0.6), rim=(0.008, (0.95, 0.93, 0.87), 0.25)),
+        'cavita': mat.organ('sporocisti · cavità', density=0.0016, color=(0.92, 0.88, 0.78),
+                            absorption=(0.86, 0.78, 0.6), granules=(2.0, 2.0), cells=(8.0, 0.1),
+                            mottle=(20.0, 0.95)),
         'pigmento': mat.organ('sporocisti · pigmento', density=0.4, color=(0.12, 0.07, 0.03),
                               absorption=(0.08, 0.04, 0.02)),
-        'redia': mat.organ('sporocisti · redie', density=0.006, color=(0.92, 0.89, 0.8),
+        'redia': mat.organ('sporocisti · redie', density=0.008, color=(0.92, 0.89, 0.8),
                            absorption=(0.85, 0.8, 0.68), granules=(1.0, 3.0), cells=(6.0, 0.25)),
         'faringe': mat.organ('sporocisti · faringi', density=0.02, color=(0.94, 0.92, 0.87),
                              absorption=(0.85, 0.8, 0.72)),
         'intestino': mat.organ('sporocisti · intestini', density=0.012, color=(0.75, 0.6, 0.38),
                                absorption=(0.55, 0.4, 0.2)),
-        'morula': mat.organ('sporocisti · masse germinali', density=0.01, color=(0.9, 0.88, 0.8),
+        'morula': mat.organ('sporocisti · masse germinali', density=0.014, color=(0.9, 0.88, 0.8),
                             absorption=(0.82, 0.76, 0.62), granules=(1.0, 3.0)),
     }

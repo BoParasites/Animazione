@@ -104,7 +104,7 @@ def build(coll, parent=None, seed=5, materials=None, name='Redia', contents=True
         sdf.add(g, sdf.sphere(pp + np.array([-3.0, 0, 0]), 9.0), op='subtract', k=4.0)
 
     V, F = sac_mesh(A, Rr, bulges, h=2.0, wall=6.0, k_body=16.0, k_bulge=26.0, extra=extra, shell=13.0)
-    V = core.surface_bumps(V, F, rng, spacing=18.0, amp=1.5)
+    V = core.surface_bumps(V, F, rng, spacing=30.0, amp=4.0)
     core.mesh_object('redia · corpo', V, F, coll, parent=root, material=M['corpo'])
 
     # faringe: ellissoide muscolare con il lume
@@ -175,13 +175,14 @@ def build(coll, parent=None, seed=5, materials=None, name='Redia', contents=True
 
 def make_materials():
     return {
-        'corpo': mat.tissue('redia · parete', density=0.005, color=(0.92, 0.87, 0.75), roughness=0.35, gloss=0.2,
-                            absorption=(0.86, 0.78, 0.6), granules=(1.6, 3.0), mottle=(14.0, 0.45),
-                            rim=(0.01, (0.95, 0.92, 0.85), 0.3)),
+        # parete di cellule, opaca: grana e chiazze a una scala che si vede in un'inquadratura di 2 mm
+        'corpo': mat.tissue('redia · parete', density=0.007, color=(0.92, 0.86, 0.72), roughness=0.6, gloss=0.05,
+                            absorption=(0.86, 0.76, 0.56), granules=(4.0, 2.5), cells=(14.0, 0.12),
+                            mottle=(35.0, 0.85), rim=(0.004, (0.95, 0.92, 0.85), 0.15)),
         'faringe': mat.organ('redia · faringe', density=0.03, color=(0.93, 0.9, 0.85), absorption=(0.85, 0.8, 0.72),
                              granules=(1.5, 1.5)),
-        'intestino': mat.organ('redia · contenuto intestinale', density=0.04, color=(0.45, 0.3, 0.14),
-                               absorption=(0.22, 0.12, 0.04), granules=(3.0, 5.0)),
+        'intestino': mat.organ('redia · contenuto intestinale', density=0.05, color=(0.34, 0.22, 0.1),
+                               absorption=(0.16, 0.09, 0.03), granules=(5.0, 4.0), mottle=(20.0, 0.6)),
         'cercaria giovane': mat.organ('redia · cercarie giovani', density=0.008, color=(0.92, 0.9, 0.85),
                                       absorption=(0.85, 0.8, 0.72), granules=(1.2, 3.0)),
         'coda': mat.organ('redia · code', density=0.004, color=(0.93, 0.92, 0.9), absorption=(0.9, 0.88, 0.84)),
