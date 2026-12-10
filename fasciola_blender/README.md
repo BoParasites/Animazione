@@ -1,8 +1,13 @@
 # Il ciclo vitale di *Fasciola hepatica* in Blender
 
-Modelli 3D di tutti gli stadi, uno per file, e una scena animata di 72 s che li collega come la bozza
-(`fasciola_ciclo_3d_bozza.mp4`): fondo nero, camera che gira lentamente attorno all'organismo, che resta al centro
-e diventa lo stadio successivo. Nessuna scritta.
+Modelli 3D di tutti gli stadi, uno per file; una clip breve per stadio, con il movimento preso dal video di
+riferimento; una scena animata di 72 s che li collega come la bozza (`fasciola_ciclo_3d_bozza.mp4`): fondo nero,
+camera che gira lentamente attorno all'organismo, che resta al centro e diventa lo stadio successivo. Nessuna
+scritta.
+
+Stato: i modelli e le clip degli stadi sono la versione attuale. Il film `../fasciola_ciclo_blender.mp4` e
+`fasciola_ciclo.blend` sono ancora quelli fatti con i modelli precedenti: vanno rifatti quando gli stadi vanno
+bene.
 
 | File | Cosa contiene |
 |---|---|
@@ -10,7 +15,10 @@ e diventa lo stadio successivo. Nessuna scritta.
 | `anteprime/*.png` | un'immagine per modello (1280×720, 48 campioni) |
 | `fasciola_ciclo.blend` | la scena animata (1728 fotogrammi a 24 fps); collega le mesh dai file di `modelli/` |
 | `../fasciola_ciclo_blender.mp4` | il film renderizzato da questa scena, in qualità di anteprima (960×540, 8 campioni) |
+| `stadi_uno_per_uno.mp4` | le nove clip una dopo l'altra (960×540, 8 campioni, 5 s ciascuna, con la post-produzione) |
 | `costruisci_modelli.py` | rigenera `modelli/` e `anteprime/` |
+| `anima_stadi.py` | una scena per stadio (`clip/NN_stadio.blend`, non salvata nel repository) con movimento, profondità di campo e detriti sospesi; con `--render` i fotogrammi |
+| `post_micro.py` | post-produzione dei fotogrammi di una clip: morbidezza, alone, aberrazione cromatica, vignettatura, grana |
 | `anima_ciclo.py` | rigenera `fasciola_ciclo.blend` |
 | `fb/` | il codice: geometria (`core`, `sdf`), nodi geometrici (`gn`), materiali (`mat`, `controlli`), luci e camera (`rig`), un modulo per stadio (`stadi/`) |
 
@@ -50,8 +58,14 @@ stesso fotogramma: 66 s senza, 13 s con, e fra le due immagini una differenza me
 - I tessuti trasparenti sono volumi (Principled Volume) dentro superfici trasparenti con riflessi di Fresnel
   calcolati rispetto all'acqua; granuli, cellule e chiazze sono trame procedurali in coordinate dell'oggetto.
 - I tessuti opachi (adulto, corpo della cercaria, guscio della cisti) sono superfici Principled con diffusione
-  sotto la superficie (subsurface); l'adulto ha colori e rilievi dipinti in due immagini generate dal codice e
-  salvate dentro il file .blend.
+  sotto la superficie (subsurface); l'adulto ha colori e rilievi fini dipinti in due immagini generate dal codice e
+  salvate dentro il file .blend. I lembi del margine e le pieghe ad arco dell'adulto invece sono geometria, e una
+  luce radente agganciata alla camera (`radente` in `LUCI`) li mostra. Le luci dell'adulto sono tarate in modo
+  che il render abbia la stessa luminosità media dei fotogrammi del video (mediana circa 117 su 255).
+- Nelle clip (`anima_stadi.py`) la profondità di campo è sottile, come in un microscopio: l'apertura per stadio è
+  `APERTURA` nel modulo (raggio dell'apertura diviso la dimensione dell'oggetto), e il piano di fuoco si sposta
+  piano avanti e indietro. `post_micro.py` aggiunge quello che l'ottica e la telecamera aggiungono a un'immagine
+  vera; l'alone è ridotto per l'adulto (`ALONE`), che nel video è ripreso a occhio nudo e non ne ha.
 
 ## Controlli per animare
 
@@ -95,7 +109,7 @@ due stadi restano le fonti scritte. In breve:
 | Cercaria | corpo a disco bruno, opaco e granuloso, con un anello più chiaro attorno alla ventosa ventrale; coda lunga almeno 3,5 volte il corpo, spessa (0,3 della larghezza del corpo), rosata, traslucida, con una striscia chiara assiale, a onde a S ampie | corpo pieno di ghiandole cistogene; coda con creste laterali e 32 papille sulla linea ventrale; battito laterale | corpo 280 × 250 × 80 µm a coppa, coda 980 µm larga 92 µm alla base, colori |
 | Metacercaria | sfera bruno scura con un alone chiaro sfrangiato; dopo la digestione resta una sfera trasparente a parete doppia, con la giovane ripiegata e piena di granuli rifrangenti | parete esterna spessa, color cuoio, di fibrille dai granuli delle ghiandole cistogene; cisti interna; tappo ventrale | guscio 230 µm, alone fino a 290 µm, cisti interna 190 µm con parete di 10 µm, giovane all'80 % ripiegata |
 | Giovane (NEJ) | allungata e molto contrattile (da 2:1 a 6:1), testa arrotondata, traslucida, granuli rotondi rifrangenti in due fasce | spine semplici, ~3000, ad anelli davanti alla ventosa ventrale; intestino a due rami; movimento con le ventose e onde peristaltiche | 330 × 80 µm a riposo, 150 granuli, spine di 2,2 µm |
-| Adulto | foglia larga (lunga 1,5 volte la larghezza, misurata sulla sagoma), più larga a 0,69 della lunghezza dalla coda; opaca, crema-gialla davanti e rosata-bruna dietro; cono corto e chiaro fra spalle arrotondate; margini increspati; macchia rosso-bruna (utero) alla base del cono; archi chiari dietro la ventosa ventrale; linea mediana bianca nella metà posteriore | foglia con cono cefalico e spalle; utero corto pieno di uova dietro la ventosa ventrale; spine | 22 mm di lunghezza; colori, rilievi e increspature dipinti (immagini generate dal codice, non prese dal video); organi interni non modellati, perché l'adulto vivo è opaco |
+| Adulto | foglia larga, più larga a circa 0,7 della lunghezza dalla coda; opaca, giallo-ocra al centro e davanti, bruno-ocra ai fianchi e dietro (colori misurati sui fotogrammi); cono chiaro fra spalle arrotondate; margine a lembi che si piegano in su e in giù; macchia rosso-bruna (utero) alla base del cono; pieghe ad arco dietro la ventosa ventrale; linea mediana bianca nella metà posteriore; ventaglio di strie nella punta | foglia con cono cefalico e spalle; utero corto pieno di uova dietro la ventosa ventrale; spine | 22 mm di lunghezza; numero e ampiezza dei lembi e degli archi; colori dell'albedo tarati sul render (immagini generate dal codice, non prese dal video); organi interni non modellati, perché l'adulto vivo è opaco |
 
 Le mesh fatte con marching cubes sono semplificate a 300 000 facce al massimo per oggetto (Decimate), per tenere i
 file sotto i 50 MB: alla risoluzione delle anteprime non si vede differenza.
@@ -146,6 +160,8 @@ il modulo `bpy` in un ambiente virtuale.
 ```
 python costruisci_modelli.py -- [--solo uovo,cercaria] [--campioni 48] [--senza-anteprime]
 python anima_ciclo.py -- [--anteprima 640x360] [--campioni 16]
+python anima_stadi.py -- [--solo 06,09] [--secondi 5] [--res 960x540] [--campioni 8] [--render] [--fotogrammi 1,60]
+python post_micro.py clip/09_adulto [--forza 1.0] [--alone 0.25]
 ```
 
 `anima_ciclo.py` usa solo `bpy`: gira anche dentro Blender (`blender -b -P anima_ciclo.py`).
