@@ -409,10 +409,25 @@ def tissue_material(atlas_img):
     nzw.inputs['Detail'].default_value = 4.0
     nzw.inputs['Roughness'].default_value = 0.6
     nt.links.new(tc.outputs['Vector'], nzw.inputs['Vector'])
+    # ...ma solo dove quel rilievo è più grande di un pixel. Nel campo largo un pixel copre
+    # ~0,08 mm e i solchi del velo sono sotto-pixel: i riflessi stretti del velo sulle loro
+    # pendenze si accendevano e spegnevano a ogni minimo spostamento della camera
+    # (sfarfallio). Lì il velo usa solo il rilievo grande; il diffuso tiene la micro-rugosità.
+    # 'px_k' (aggiorna) = mm per pixel a 1 mm di distanza
+    px_k = node(nt, 'ShaderNodeValue', (500, -1900)); px_k.name = 'px_k'
+    px_k.outputs[0].default_value = 2 * math.tan(FOV_V / 2) / 1080
+    px_mm = math_node(nt, (600, -1900), 'MULTIPLY', camd.outputs['View Z Depth'], px_k.outputs[0])
+    nitido = math_node(nt, (700, -1900), 'SUBTRACT', 1.0, map_range(nt, (650, -1950), px_mm, 0.012, 0.03))
+    bump_mc = node(nt, 'ShaderNodeBump', (1000, -1800))
+    bump_mc.inputs['Distance'].default_value = P['micro']
+    nt.links.new(math_node(nt, (950, -1850), 'MULTIPLY', math_node(nt, (900, -1850), 'MULTIPLY', micro, nastro),
+                           nitido), bump_mc.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], bump_mc.inputs['Normal'])
     bump2 = node(nt, 'ShaderNodeBump', (1000, -700))
     bump2.inputs['Distance'].default_value = 0.02
-    nt.links.new(math_node(nt, (950, -850), 'MULTIPLY', nzw.outputs['Fac'], nastro), bump2.inputs['Height'])
-    nt.links.new(bump_m.outputs['Normal'], bump2.inputs['Normal'])
+    nt.links.new(math_node(nt, (950, -850), 'MULTIPLY', math_node(nt, (900, -900), 'MULTIPLY', nzw.outputs['Fac'], nastro),
+                           nitido), bump2.inputs['Height'])
+    nt.links.new(bump_mc.outputs['Normal'], bump2.inputs['Normal'])
     nt.links.new(bump2.outputs['Normal'], bsdf.inputs['Coat Normal'])
     return mat
 
@@ -816,6 +831,7 @@ class Scena:
         nn['fuoco'].outputs[0].default_value = d
         nn['coc_k'].outputs[0].default_value = (self.alpha_track[f] / 2 * self.sc.render.resolution_y
                                                 / (2 * math.tan(FOV_V / 2)) * float(os.environ.get('DOF_K', '1')))
+        nn['px_k'].outputs[0].default_value = 2 * math.tan(FOV_V / 2) / self.sc.render.resolution_y
         for ob, L in self.lights.values():
             dv = L['d'][0] * right + L['d'][1] * upv + L['d'][2] * back
             dv /= np.linalg.norm(dv)
