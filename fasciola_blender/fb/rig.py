@@ -31,6 +31,12 @@ def render_settings(sc, samples=96, res=(1280, 720), pct=100):
     cy.volume_bounces = 2
     if hasattr(cy, 'volume_step_rate'):
         cy.volume_step_rate = 1.0
+    # volumi a passi fissi invece che senza bias: per i volumi con densità procedurale Cycles altrimenti
+    # costruisce per ogni oggetto una struttura di accelerazione valutando lo shader, e nelle scene con le
+    # uova (tuorlo da 300 000 facce) questo costava circa 5 s per uovo e per fotogramma. Provato sullo
+    # stesso fotogramma: 66 s contro 13 s, differenza media fra le due immagini sotto 1 livello su 255.
+    if hasattr(cy, 'volume_biased'):
+        cy.volume_biased = True
     cy.caustics_reflective = False
     cy.caustics_refractive = True
     cy.blur_glossy = 0.5

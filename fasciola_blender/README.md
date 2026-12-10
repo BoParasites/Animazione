@@ -26,9 +26,17 @@ precedenti non è detto. Il rendering è Cycles; la scena usa solo la CPU, ma in
   Animation; i fotogrammi PNG vanno in `fotogrammi/`. Da terminale: `blender -b fasciola_ciclo.blend -a`.
 
 Tempi misurati qui, su CPU (4 core): anteprima dell'adulto a 1280×720 e 48 campioni 99 s (memoria massima
-0,8 GB), redia circa 1 minuto, cercaria meno di un minuto. Un fotogramma del film a 1280×720 con 64 campioni richiede da qualche decina di secondi a qualche
-minuto a seconda dello stadio: per tutti i 1728 fotogrammi conviene una GPU, oppure meno campioni (il denoiser
-OpenImageDenoise è attivo).
+0,8 GB), redia circa 1 minuto, cercaria meno di un minuto. Per il film, a 960×540 con 8 campioni (il video di
+anteprima): in media 10,7 s a fotogramma su 72 fotogrammi presi uno al secondo, da 2 s (uovo piccolo nel finale)
+a 52 s (cercaria e metacercaria insieme, a 41 s); memoria massima circa 1,2 GB. Il file è impostato a 1280×720 e
+64 campioni: non l'ho renderizzato così; in proporzione ai pixel e ai campioni sarebbero circa 14 volte tanto,
+quindi per tutti i 1728 fotogrammi serve una GPU o un render farm, oppure meno campioni (il denoiser
+OpenImageDenoise è attivo: con 8 campioni a 960×540 il risultato era quasi uguale a quello con 16).
+
+I volumi sono impostati "biased" (Proprietà di render > Volumes > Biased). Senza, Cycles costruisce per ogni
+oggetto con densità procedurale una struttura di accelerazione valutando lo shader, a ogni fotogramma: con le
+nove uova del finale (tuorlo da 300 000 facce ciascuna) erano 50 s a fotogramma solo di preparazione. Sullo
+stesso fotogramma: 66 s senza, 13 s con, e fra le due immagini una differenza media sotto 1 livello su 255.
 
 ## Scala, assi, luce
 
@@ -56,7 +64,12 @@ con le ~38 000 istanze dell'adulto la memoria di Cycles passava da 0,7 a oltre 9
 
 La coda della cercaria si piega col gruppo di nodi "Flessione a onda" (modificatore `onda`): `Velocità` in rad/s
 fa correre l'onda col tempo della scena (nella scena animata 2π·2,5, cioè 2,5 battiti al secondo); `Fase`,
-`Angolo`, `Ricciolo` e `Inviluppo` danno la posa.
+`Angolo`, `Ricciolo` e `Inviluppo` danno la posa. Gli ingressi del modificatore si possono animare: nella scena
+la cercaria che esce dalla redia passa dalla coda arrotolata (`Angolo` 0,25, `Ricciolo` 0,8) a quella della
+cercaria libera (0,55 e 0) con la stessa fase, così nel cambio di modello le due code coincidono.
+
+`Velocità` va tenuta costante: la fase è `Fase + Velocità · secondi` calcolata sul tempo assoluto, quindi una
+`Velocità` che cambia nel tempo fa scattare l'onda.
 
 ## Gli stadi
 
@@ -79,10 +92,12 @@ file sotto i 50 MB: alla risoluzione delle anteprime non si vede differenza.
 ## La scena animata
 
 Stessa regia della bozza (tempi in `TL` dentro `anima_ciclo.py`). Gli organismi stanno col dorso in su, come
-esemplari adagiati su un piatto girevole; la camera fa due giri attorno all'asse verticale guardando dall'alto di
-23–34°, con una velocità che varia dolcemente (circa da 4 a 16 gradi al secondo) perché nei momenti principali
-(cercaria che nuota, giovane, adulto) l'organismo si veda di fianco e non di testa. L'ultimo fotogramma precede il
-primo, quindi il film si può ripetere senza stacco.
+esemplari adagiati su un piatto girevole; la camera fa due giri attorno all'asse verticale, con una velocità che
+varia dolcemente (circa da 4 a 16 gradi al secondo) perché nei momenti principali (cercaria che nuota, giovane,
+adulto) l'organismo si veda di fianco e non di testa. Guarda dall'alto: 26° sull'uovo, poi sempre più in alto
+fino a 57° sull'adulto, perché un verme piatto visto quasi di taglio sembra una linea. Nella discesa verso il
+poro genitale passa sotto l'adulto (fino a −17°) per vederne il lato ventrale, da cui escono le uova, poi risale
+seguendo un uovo. L'ultimo fotogramma precede il primo, quindi il film si può ripetere senza stacco.
 
 | s | Cosa succede |
 |---|---|
@@ -93,7 +108,7 @@ primo, quindi il film si può ripetere senza stacco.
 | 18–22 | la sporocisti cresce, dentro maturano le redie |
 | 22–26 | una redia esce dalla parete; la sporocisti resta indietro |
 | 26–28 | la redia cresce fino a 2 mm, piena di cercarie ed embrioni |
-| 28–32 | una cercaria esce dal poro di nascita |
+| 28–32 | la camera si avvicina al poro di nascita: ne esce una cercaria, che comincia a battere la coda |
 | 32–37 | la cercaria nuota battendo la coda |
 | 37–42 | la coda si stacca e si allontana, il corpo si arrotonda, si forma la cisti |
 | 42–49 | la parete esterna si assottiglia, la giovane esce dal tappo ventrale; la cisti resta indietro |

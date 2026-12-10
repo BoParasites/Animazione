@@ -274,6 +274,7 @@ class Regia:
         self.pose = {}        # oggetto -> funzione t -> Matrix (matrix_basis)
         self.svaniti = {}     # oggetto -> funzione t -> svanito (0 visibile, 1 sparito)
         self.scale = {}       # oggetto -> funzione t -> scala dell'organismo (la densità va divisa per questa)
+        self.ingressi = []    # (oggetto, modificatore a nodi, nome dell'ingresso, funzione t -> valore)
 
     def posa(self, ob, fn):
         self.pose[ob] = fn
@@ -289,6 +290,9 @@ class Regia:
     def addensa(self, obs, scala_fn):
         for ob in obs:
             self.scale[ob] = scala_fn
+
+    def ingresso(self, ob, mod, nome, fn):
+        self.ingressi.append((ob, mod, nome, fn))
 
     @staticmethod
     def _ridotti(vals, eps):
@@ -356,6 +360,19 @@ class Regia:
                     for i in self._ridotti(vals, eps):
                         getattr(ob, path)[c] = vals[i]
                         ob.keyframe_insert(path, index=c, frame=frames[i])
+        for ob, mod, nome, fn in self.ingressi:
+            vals = [float(fn(t)) for t in ts]
+            if max(vals) - min(vals) < 1e-6:
+                gn.set_input(mod, nome, vals[0])
+                continue
+            ident = gn.socket_id(mod.node_group, nome)
+            props = getattr(mod, 'properties', None)
+            for i in self._ridotti(vals, 1e-4):
+                gn.set_input(mod, nome, vals[i])
+                if props is not None and hasattr(props, 'inputs'):       # Blender 5.x
+                    getattr(props.inputs, ident).keyframe_insert('value', frame=frames[i])
+                else:
+                    ob.keyframe_insert('modifiers["%s"]["%s"]' % (mod.name, ident), frame=frames[i])
 
 
 # ----------------------------------------------------------------------------------------------- scena
@@ -519,11 +536,28 @@ def costruisci(o):
     # ---------------------------------------------------------------- cercaria libera
     K = carica('06_cercaria', 'Cercaria', coll('06 cercaria'))
     rk = radice(K)
+    VEL_CODA = 2 * math.pi * 2.5                                       # 2,5 battiti al secondo
+    onda_k = {}
     for ob in sel(K, 'coda', 'papille'):
         for m in ob.modifiers:
             if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
-                gn.set_input(m, 'Velocità', 2 * math.pi * 2.5)       # 2,5 battiti al secondo
-    R.posa(rk, lambda t: mat(RM, C['C'], 1.0) @ mat(rot((0, 0, 1), 0.05 * math.sin(2 * math.pi * 2.5 * t + 2.0))))
+                gn.set_input(m, 'Velocità', VEL_CODA)
+                onda_k = {n: gn.get_input(m, n) for n in ('Angolo', 'Fase', 'Ricciolo')}
+    # la coda della cercaria 1 comincia a battere mentre esce dal poro e arriva, nell'istante del cambio di
+    # modello, alla stessa forma e alla stessa fase della coda della cercaria libera: stesso gruppo di nodi e
+    # stessa geometria, quindi nella dissolvenza incrociata non si vedono due code
+    t_cambio = TL['cx1'] + 0.5
+    for ob in cerc1:
+        for m in ob.modifiers:
+            if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
+                gn.set_input(m, 'Velocità', VEL_CODA)
+                gn.set_input(m, 'Fase', onda_k['Fase'])
+                for n in ('Angolo', 'Ricciolo'):
+                    v0, v1 = gn.get_input(m, n), onda_k[n]
+                    R.ingresso(ob, m, n, lambda t, v0=v0, v1=v1: lerp(v0, v1, ramp(t, TL['cx0'], t_cambio)))
+    # il dondolio del corpo parte da zero nell'istante del cambio, quando la posa coincide con la cercaria 1
+    R.posa(rk, lambda t: mat(RM, C['C'], 1.0) @ mat(rot((0, 0, 1), 0.05 * ramp(t, t_cambio, t_cambio + 1.0) *
+                                                     math.sin(VEL_CODA * t + 2.0))))
     coda = sel(K, 'coda', 'papille')
     corpo_k = [o for o in tutti(K) if o not in coda and not o.hide_render]
     # il corpo si arrotonda attorno a un perno (figlio della radice)
