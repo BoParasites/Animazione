@@ -1,7 +1,8 @@
 /*
  * scontro.c - variante della copertina: due scolici che si fronteggiano
  * apice contro apice (a sinistra T. saginata, a destra T. solium), con i
- * corpi che scendono ad arco e una scintilla nel punto di contatto.
+ * corpi che scendono dritti in diagonale e una scintilla nel punto di
+ * contatto.
  *
  * L'anatomia dello scolice (corpo, ventose, rostello, uncini, rilievo) e'
  * quella di scolice.c, incluso qui sotto; questo file aggiunge la scena:
@@ -67,7 +68,7 @@ static inline void tube_shape(float s, float *w, float *th) {
     float r = NECK_R + (0.15f - NECK_R) * n;                 /* collo liscio, molto piu' stretto della testa */
     float u = fmaxf(s - S_NECK, 0.f);
     float g = sstep(-0.4f, 0.8f, s - S_NECK);
-    *w = r + 0.05f * g + 0.17f * sstep(0.2f, 2.5f, u);      /* lo strobilo si allarga piano */
+    *w = r + 0.04f * g + 0.09f * sstep(0.2f, 2.5f, u);      /* lo strobilo si allarga piano */
     *th = r - 0.10f * g;                                     /* e si appiattisce a nastro */
 }
 /* proglottidi: lunghezza che cresce allontanandosi dal collo */
@@ -78,20 +79,13 @@ static inline float prog_phase(float s) {
     return (1.f - expf(-PK * u)) / (PK * PL0);
 }
 
-static void build_tube(Tube *tb, v3 p0, v3 d0, v3 p3, float straight) {
-    /* tratto dritto lungo l'asse del collo, poi Bezier fino alla verticale,
-     * poi dritto verso il basso fuori dall'inquadratura */
-    v3 a = add(p0, mul(d0, straight));
-    v3 b1 = add(a, mul(d0, 0.75f)), b2 = add(p3, V(0.f, 0.85f, 0.f));
+static void build_tube(Tube *tb, v3 p0, v3 d0, float length) {
+    /* collo e strobilo dritti lungo l'asse dello scolice, fino a uscire
+     * dall'inquadratura */
     enum { NS = 2000 };
     static v3 P[NS];
     int k = 0;
-    for (int i = 0; i < 100; i++) P[k++] = add(p0, mul(d0, straight * i / 100.f));
-    for (int i = 0; i < 1400; i++) {
-        float t = i / 1399.f, m = 1.f - t;
-        P[k++] = add(add(mul(a, m * m * m), mul(b1, 3 * m * m * t)), add(mul(b2, 3 * m * t * t), mul(p3, t * t * t)));
-    }
-    for (int i = 1; i < 500; i++) P[k++] = add(p3, V(0.f, -4.f * i / 499.f, 0.f));
+    for (int i = 0; i < NS; i++) P[k++] = add(p0, mul(d0, length * i / (NS - 1)));
     /* ricampiona ad ascissa curvilinea uniforme */
     float L[NS];
     L[0] = 0.f;
@@ -249,7 +243,7 @@ static float s_shadow(v3 ro, v3 rd, float k, float jit, float tmax) {
     float res = 1.f, t = 0.012f + 0.012f * jit, ph = 1e10f;
     for (int i = 0; i < 260 && t < tmax; i++) {
         v3 p = add(ro, mul(rd, t));
-        if (fabsf(p.x) > 2.6f || fabsf(p.z) > 1.6f || p.y > 1.6f) break;
+        if (fabsf(p.x) > 4.f || p.z > 1.6f || p.z < -5.f || p.y > 1.6f) break;
         float h = smap0(p);
         float y = h * h / (2.f * ph), d = sqrtf(fmaxf(h * h - y * y, 0.f));
         res = fminf(res, k * d / fmaxf(1e-4f, t - y));
@@ -293,24 +287,24 @@ int main(int argc, char **argv) {
     SP = 1;   /* sd_body senza rostello: lo aggiunge sd_head dove serve */
     init();
 
-    /* le due teste: assi verso il centro, un po' in su e verso la camera;
-     * tra gli apici resta uno spiraglio dove scocca la scintilla */
+    /* le due teste: assi in diagonale verso il centro e in su, un po' verso
+     * la camera; i corpi scendono dritti lungo gli stessi assi (una V
+     * rovesciata). Tra gli apici resta uno spiraglio per la scintilla */
     const float gap = 0.16f;
-    make_head(&HD[0], 1, V(-gap, 0.20f, 0.05f), V(0.80f, 0.10f, 0.58f), 0.50f);
-    make_head(&HD[1], 0, V(gap, 0.20f, 0.05f), V(-0.72f, 0.12f, 0.68f), -0.50f);
-    SPARK = V(0.f, 0.20f, 0.08f);
+    make_head(&HD[0], 1, V(-gap, 0.32f, 0.05f), V(0.58f, 0.70f, 0.36f), 0.50f);
+    make_head(&HD[1], 0, V(gap, 0.32f, 0.05f), V(-0.55f, 0.68f, 0.44f), -0.50f);
+    SPARK = V(0.f, 0.33f, 0.08f);
     for (int k = 0; k < 2; k++) {
         const Head *h = &HD[k];
         v3 p0 = add(h->c, mul(h->ey, -0.25f));
-        float sx = k == 0 ? -1.f : 1.f;
-        build_tube(&TB[k], p0, mul(h->ey, -1.f), V(sx * 1.15f, -1.35f, -0.25f), 0.35f);
+        build_tube(&TB[k], p0, mul(h->ey, -1.f), 6.f);
     }
 
-    /* camera frontale, appena dall'alto */
+    /* camera un po' dall'alto, quanto basta per vedere la corona di uncini */
     const char *ev = getenv("ELEV"), *fv = getenv("FOV"), *ty = getenv("TGTY");
-    const float elev = (ev ? atof(ev) : 6.f) * (float)M_PI / 180.f, dist = 9.f;
+    const float elev = (ev ? atof(ev) : 26.f) * (float)M_PI / 180.f, dist = 9.f;
     const float fov = (fv ? atof(fv) : 14.5f) * (float)M_PI / 180.f;
-    v3 ta = V(0.f, ty ? atof(ty) : -0.05f, 0.f);
+    v3 ta = V(0.f, ty ? atof(ty) : 0.0f, 0.f);
     v3 ro = V(0.f, ta.y + dist * sinf(elev), dist * cosf(elev));
     v3 fw = nrm(sub(ta, ro));
     v3 rt = nrm(cross(fw, V(0, 1, 0)));
@@ -323,7 +317,7 @@ int main(int argc, char **argv) {
     float shk[3] = {3.f, 3.f, 1.6f};
 
     float *buf = calloc((size_t)W * H * NCS, sizeof(float));
-    v3 bmin = V(-2.6f, -6.f, -1.6f), bmax = V(2.6f, 1.6f, 1.6f);
+    v3 bmin = V(-4.f, -6.f, -5.f), bmax = V(4.f, 1.6f, 1.6f);
 
 #pragma omp parallel for schedule(dynamic, 2)
     for (int j = 0; j < H; j++) {
