@@ -165,7 +165,7 @@ def dipingi(leaf, rng, nx=1400, ny=2100):
 
     chiaro = np.array([232.0, 210.0, 142.0])     # metà anteriore
     centro = np.array([204.0, 174.0, 106.0])
-    fianco = np.array([140.0, 96.0, 56.0])
+    fianco = np.array([148.0, 104.0, 62.0])
     dietro = np.array([112.0, 76.0, 46.0])
     cono_c = np.array([206.0, 180.0, 126.0])
     rosso = np.array([140.0, 60.0, 38.0])
@@ -235,9 +235,9 @@ def dipingi(leaf, rng, nx=1400, ny=2100):
     yg = float(leaf.y(T_GP))
     rg = np.hypot(X, Y - yg) / 160.0
     C = mix(C, rosso_scuro, 0.35 * np.exp(-(rg / 0.6) ** 2))
-    # filo del bordo: sottile, più scuro e poi chiaro dove la luce lo attraversa
-    C = mix(C, dietro * 0.9, 0.25 * _liscio(au, 0.86, 0.95) * (1 - cono))
-    C = mix(C, bianco, 0.3 * _liscio(au, 0.96, 1.0))
+    # filo del bordo: sottile e chiaro, la luce lo attraversa
+    C = mix(C, chiaro, 0.3 * _liscio(au, 0.88, 1.0) * (1 - cono))
+    C = mix(C, bianco, 0.25 * _liscio(au, 0.96, 1.0))
 
     # rilievo fine: solo chiazze, la linea, il ventaglio e la grana delle spine (le pieghe sono geometria)
     H = 0.06 * n2 + 0.025 * n3 + 0.3 * archi + 0.15 * linea + 0.08 * strie * peso_f + 0.1 * utero * (0.5 + n2)
