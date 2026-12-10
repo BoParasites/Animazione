@@ -28,8 +28,8 @@ precedenti non è detto. Il rendering è Cycles; la scena usa solo la CPU, ma in
 
 Tempi misurati qui, su CPU (4 core): anteprima dell'adulto a 1280×720 e 48 campioni 99 s (memoria massima
 0,8 GB), redia circa 1 minuto, cercaria meno di un minuto. Per il film, a 960×540 con 8 campioni (il video di
-anteprima): in media 10,7 s a fotogramma su 72 fotogrammi presi uno al secondo, da 2 s (uovo piccolo nel finale)
-a 52 s (cercaria e metacercaria insieme, a 41 s); memoria massima circa 1,2 GB. Il file è impostato a 1280×720 e
+anteprima): 1728 fotogrammi in 5 h 49 min, in media 12,1 s a fotogramma, da 2 s (uovo piccolo nel finale) a
+circa 60 s (cercaria e metacercaria insieme, attorno a 41 s); memoria massima circa 1,2 GB. Il file è impostato a 1280×720 e
 64 campioni: non l'ho renderizzato così; in proporzione ai pixel e ai campioni sarebbero circa 14 volte tanto,
 quindi per tutti i 1728 fotogrammi serve una GPU o un render farm, oppure meno campioni (il denoiser
 OpenImageDenoise è attivo: con 8 campioni a 960×540 il risultato era quasi uguale a quello con 16).
