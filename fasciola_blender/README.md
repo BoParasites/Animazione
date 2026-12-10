@@ -9,6 +9,7 @@ e diventa lo stadio successivo. Nessuna scritta.
 | `modelli/01_uovo.blend` … `09_adulto.blend` | un modello per file, con camera, luci e impostazioni di Cycles |
 | `anteprime/*.png` | un'immagine per modello (1280×720, 48 campioni) |
 | `fasciola_ciclo.blend` | la scena animata (1728 fotogrammi a 24 fps); collega le mesh dai file di `modelli/` |
+| `../fasciola_ciclo_blender.mp4` | il film renderizzato da questa scena, in qualità di anteprima (960×540, 8 campioni) |
 | `costruisci_modelli.py` | rigenera `modelli/` e `anteprime/` |
 | `anima_ciclo.py` | rigenera `fasciola_ciclo.blend` |
 | `fb/` | il codice: geometria (`core`, `sdf`), nodi geometrici (`gn`), materiali (`mat`, `controlli`), luci e camera (`rig`), un modulo per stadio (`stadi/`) |
