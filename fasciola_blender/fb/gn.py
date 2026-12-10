@@ -307,3 +307,118 @@ def add_wave(ob, base, length, angle=0.6, wavelength=None, phase=0.0, curl=0.0, 
     set_input(m, 'Ricciolo', curl)
     set_input(m, 'Inviluppo', envelope)
     return m
+
+
+# ----------------------------------------------------------------------------- contrazioni (vermi, sacchi)
+def body_deform():
+    """Deforma un corpo allungato lungo Y senza piegarlo:
+    - Peristalsi: la sezione (X, Z) si allarga e si stringe con un'onda lungo Y,
+      fattore 1 + Peristalsi · sin(2π y / Passo − Fase peristalsi);
+    - Allungamento: la parte davanti a Inizio allungamento (y > y0) si allunga di un fattore 1 + Allungamento
+      (negativo: si accorcia), con un raccordo lungo Raccordo µm; la sezione cambia in modo da tenere il volume;
+    - Increspatura: i margini laterali salgono e scendono di Increspatura µm con Onde onde attorno al Centro,
+      che corrono con Fase increspatura; conta solo oltre il 40 % della Semilarghezza (margini dei vermi piatti).
+    Le fasi si animano con le chiavi (nessun tempo interno)."""
+    name = 'Contrazioni del corpo'
+    ng = bpy.data.node_groups.get(name)
+    if ng is not None:
+        return ng
+    ng = bpy.data.node_groups.new(name, 'GeometryNodeTree')
+    _sock(ng, 'Geometry', 'NodeSocketGeometry')
+    _sock(ng, 'Peristalsi', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Passo', 'NodeSocketFloat', default=100.0, minv=1e-3)
+    _sock(ng, 'Fase peristalsi', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Inizio allungamento', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Raccordo', 'NodeSocketFloat', default=10.0, minv=1e-3)
+    _sock(ng, 'Allungamento', 'NodeSocketFloat', default=0.0, minv=-0.6)
+    _sock(ng, 'Increspatura', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Onde', 'NodeSocketFloat', default=8.0)
+    _sock(ng, 'Fase increspatura', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Centro', 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Semilarghezza', 'NodeSocketFloat', default=100.0, minv=1e-3)
+    _sock(ng, 'Geometry', 'NodeSocketGeometry', in_out='OUTPUT')
+    N = ng.nodes
+    L = ng.links
+
+    def node(kind, x, y, **props):
+        n = N.new(kind)
+        n.location = (x, y)
+        for k, v in props.items():
+            setattr(n, k, v)
+        return n
+
+    def m(op, a, b=None, c=None, x=0, y=0):
+        n = node('ShaderNodeMath', x, y, operation=op)
+        for i, v in enumerate((a, b, c)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                L.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    gi = node('NodeGroupInput', -1800, 0)
+    go = node('NodeGroupOutput', 800, 0)
+    g = gi.outputs
+    P = node('GeometryNodeInputPosition', -1800, 500)
+    sep = node('ShaderNodeSeparateXYZ', -1600, 500)
+    L.new(P.outputs['Position'], sep.inputs['Vector'])
+    X, Y, Z = sep.outputs['X'], sep.outputs['Y'], sep.outputs['Z']
+
+    # peristalsi
+    a = m('DIVIDE', Y, g['Passo'], x=-1400, y=300)
+    a = m('MULTIPLY', a, 2 * math.pi, x=-1250, y=300)
+    a = m('SUBTRACT', a, g['Fase peristalsi'], x=-1100, y=300)
+    a = m('SINE', a, x=-950, y=300)
+    fp = m('MULTIPLY_ADD', a, g['Peristalsi'], 1.0, x=-800, y=300)
+
+    # allungamento della parte anteriore: xn = (y - y0) / d; w = smoothstep; spostamento e · d · ∫w
+    xn = m('DIVIDE', m('SUBTRACT', Y, g['Inizio allungamento'], x=-1400, y=0), g['Raccordo'], x=-1250, y=0)
+    xc = m('MINIMUM', m('MAXIMUM', xn, 0.0, x=-1100, y=0), 1.0, x=-950, y=0)
+    x3 = m('POWER', xc, 3.0, x=-800, y=60)
+    x4 = m('POWER', xc, 4.0, x=-800, y=-60)
+    integ = m('MULTIPLY_ADD', x4, -0.5, x3, x=-650, y=0)
+    oltre = m('MAXIMUM', m('SUBTRACT', xn, 1.0, x=-950, y=-150), 0.0, x=-800, y=-150)
+    integ = m('ADD', integ, oltre, x=-500, y=0)
+    dy = m('MULTIPLY', m('MULTIPLY', integ, g['Raccordo'], x=-350, y=0), g['Allungamento'], x=-200, y=0)
+    w = m('MULTIPLY', m('MULTIPLY', xc, xc, x=-650, y=-250), m('MULTIPLY_ADD', xc, -2.0, 3.0, x=-650, y=-350),
+          x=-500, y=-300)
+    st = m('MULTIPLY_ADD', w, g['Allungamento'], 1.0, x=-350, y=-300)
+    st = m('INVERSE_SQRT', m('MAXIMUM', st, 0.2, x=-200, y=-300), x=-50, y=-300)
+    rad = m('MULTIPLY', fp, st, x=100, y=200)
+
+    # increspatura dei margini
+    th = m('ARCTAN2', X, m('SUBTRACT', Y, g['Centro'], x=-1400, y=-600), x=-1250, y=-600)
+    s = m('SINE', m('SUBTRACT', m('MULTIPLY', th, g['Onde'], x=-1100, y=-600), g['Fase increspatura'],
+                    x=-950, y=-600), x=-800, y=-600)
+    q = m('DIVIDE', m('ABSOLUTE', X, x=-1100, y=-800), g['Semilarghezza'], x=-950, y=-800)
+    q = m('MINIMUM', m('MAXIMUM', m('DIVIDE', m('SUBTRACT', q, 0.4, x=-800, y=-800), 0.6, x=-650, y=-800),
+                       0.0, x=-500, y=-800), 1.0, x=-350, y=-800)
+    q = m('MULTIPLY', m('MULTIPLY', q, q, x=-200, y=-800), m('MULTIPLY_ADD', q, -2.0, 3.0, x=-200, y=-900),
+          x=-50, y=-850)
+    dz = m('MULTIPLY', m('MULTIPLY', s, q, x=100, y=-700), g['Increspatura'], x=250, y=-700)
+
+    nx = m('MULTIPLY', X, rad, x=300, y=300)
+    ny = m('ADD', Y, dy, x=300, y=100)
+    nz = m('MULTIPLY_ADD', Z, rad, dz, x=400, y=-300)
+    cmb = node('ShaderNodeCombineXYZ', 550, 200)
+    L.new(nx, cmb.inputs['X'])
+    L.new(ny, cmb.inputs['Y'])
+    L.new(nz, cmb.inputs['Z'])
+    sp = node('GeometryNodeSetPosition', 650, 0)
+    L.new(gi.outputs['Geometry'], sp.inputs['Geometry'])
+    L.new(cmb.outputs['Vector'], sp.inputs['Position'])
+    L.new(sp.outputs['Geometry'], go.inputs['Geometry'])
+    return ng
+
+
+def add_deform(ob, first=True, **inputs):
+    """Aggiunge il modificatore 'contrazioni' (prima degli altri, se first) e ne imposta gli ingressi."""
+    mo = ob.modifiers.new('contrazioni', 'NODES')
+    mo.node_group = body_deform()
+    for k, v in inputs.items():
+        set_input(mo, k, v)
+    if first and len(ob.modifiers) > 1:
+        ob.modifiers.move(len(ob.modifiers) - 1, 0)
+    return mo

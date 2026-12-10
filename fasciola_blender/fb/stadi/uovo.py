@@ -88,7 +88,9 @@ def build(coll, parent=None, embryonated=False, seed=5, materials=None):
     else:
         # miracidio pronto: un po' più piccolo dell'animale libero, con il cuscinetto viscoso sotto l'opercolo
         mroot = miracidio.build(coll, parent=root, seed=seed + 1)
-        mroot.scale = (0.78, 0.78, 0.78)          # con le ciglia deve stare nel guscio, fra cuscinetto e resti vitellini
+        # nell'uovo è contratto (video, 1:10–1:22): più corto e più largo dell'animale che nuota, con lo stesso volume
+        # circa; con le ciglia deve stare nel guscio, fra cuscinetto e resti vitellini
+        mroot.scale = (1.22, 0.80, 1.22)
         mroot.location = (0.0, -6.0, 0.0)
         V, F = core.uv_ellipsoid((0, 0.405 * LEN, 0), (27.0, 9.0, 27.0), nu=16, nv=32)
         core.mesh_object('uovo · cuscinetto viscoso', V, F, coll, parent=root, material=M['cuscinetto'])

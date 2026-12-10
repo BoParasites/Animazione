@@ -1,11 +1,14 @@
 """Miracidio.
 
-Dal video di riferimento (Bennett & Barlow 2021, 1:41–2:05): da vivo è allungato, circa 2,3 volte più lungo che
-largo, più largo nel terzo anteriore, con la papilla apicale conica davanti e la parte posteriore che si
-assottiglia; traslucido e granuloso; la macchia oculare è una X scura ben visibile nel terzo anteriore; le ciglia
-si vedono appena, come un bordo sfrangiato corto.
+Dal video di riferimento (Bennett & Barlow 2021): appena uscito dall'uovo (1:26–1:28) e mentre nuota (1:43) è
+quasi cilindrico, circa 3,5–4 volte più lungo che largo, con la testa arrotondata e la parte posteriore che si
+assottiglia appena prima della punta; traslucido e granuloso; la macchia oculare è una X scura nel terzo
+anteriore; le ciglia si vedono come un bordo sfrangiato corto che tremola. Attaccati alla lumaca (1:41–2:05)
+sembrano più tozzi (circa 2,3:1), forse perché già contratti. Nuota veloce ruotando sul suo asse e si piega a
+banana quando cambia direzione.
 
-Dati: lunghezza 136 µm (Hussein et al. 2010, che danno 74 µm di larghezza: qui 59 µm, come nel video); ciglia con coordinazione metacronale dexioplettica, circa 12 onde attorno
+Dati: lunghezza 136 µm (Hussein et al. 2010, che danno 74 µm di larghezza su esemplari fissati: qui 37 µm,
+cioè le proporzioni del video); ciglia con coordinazione metacronale dexioplettica, circa 12 onde attorno
 alla circonferenza (Bennett 2001); 21 placche ciliate in 5 ordini 6-6-3-4-2 (fonte secondaria, non verificata);
 papilla apicale senza ciglia; due macchie oculari fuse a X; ghiandola apicale, ghiandole laterali, massa nervosa,
 cellule germinali nella metà posteriore.
@@ -21,14 +24,14 @@ from scipy.interpolate import PchipInterpolator
 from .. import core, gn, mat
 
 L = 136.0
-W = 59.0
+W = 37.0
 
-# profilo: s = 0 punta posteriore, s = 1 punta della papilla apicale; raggio in µm
-_S = [0.0, 0.004, 0.015, 0.04, 0.10, 0.20, 0.35, 0.50, 0.60, 0.70, 0.77, 0.82, 0.86, 0.89, 0.91, 0.925,
-      0.935, 0.956, 0.978, 0.9926, 1.0]
-_R = [0.0, 3.2, 6.0, 9.5, 14.0, 19.5, 26.0, 31.5, 34.5, 36.5, 37.0, 35.8, 33.0, 28.5, 22.0, 14.0,
-      10.5, 9.2, 7.1, 4.4, 0.0]
-_prof = PchipInterpolator(_S, np.array(_R) * (W / 74.0))     # profilo misurato a 74 µm, stretto a W
+# profilo: s = 0 punta posteriore, s = 1 punta della papilla apicale; raggio come frazione di W/2 (stima mia sul
+# video: quasi cilindrico, testa a cupola, coda che si stringe solo nell'ultimo decimo)
+_S = [0.0, 0.006, 0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.65, 0.76, 0.84, 0.89, 0.925, 0.950, 0.966, 0.982,
+      0.993, 1.0]
+_R = [0.0, 0.26, 0.45, 0.62, 0.74, 0.84, 0.92, 0.97, 1.0, 1.0, 0.96, 0.87, 0.72, 0.52, 0.36, 0.24, 0.13, 0.0]
+_prof = PchipInterpolator(_S, np.array(_R) * (W / 2.0))
 
 # ordini di placche: (s inizio, s fine, numero di placche, sfasamento angolare)
 TIERS = [(0.735, 0.930, 6, 0.0), (0.520, 0.735, 6, math.pi / 6), (0.380, 0.520, 3, 0.35),
@@ -164,7 +167,7 @@ def build(coll, parent=None, seed=3, cilia=True, materials=None):
 
     # macchie oculari: due coppe di pigmento fuse a X, dorsali, nel terzo anteriore
     ye = 0.755 * L - L / 2
-    ze = radius(0.755) - 8.0
+    ze = radius(0.755) - 6.0
     parts = []
     for sgn in (-1, 1):
         R = np.array(_rz(sgn * math.radians(35)))
@@ -173,21 +176,21 @@ def build(coll, parent=None, seed=3, cilia=True, materials=None):
     core.mesh_object('miracidio · macchie oculari', V, F, coll, parent=root, material=M['pigmento'])
 
     # ghiandola apicale (lungo l'asse, sbocca nella papilla) e ghiandole laterali
-    V, F = core.uv_ellipsoid((0, 0.79 * L - L / 2, 1.0), (9.0, 24.0, 9.5), nu=20, nv=24)
+    V, F = core.uv_ellipsoid((0, 0.79 * L - L / 2, 1.0), (6.5, 22.0, 7.0), nu=20, nv=24)
     core.mesh_object('miracidio · ghiandola apicale', V, F, coll, parent=root, material=M['ghiandola'])
     parts = []
     for sgn in (-1, 1):
         R = np.array(_rz(-sgn * math.radians(14)))
-        parts.append(core.uv_ellipsoid((sgn * 11.5, 0.70 * L - L / 2, -2.0), (5.0, 18.0, 6.0), R=R, nu=16, nv=20))
+        parts.append(core.uv_ellipsoid((sgn * 8.5, 0.70 * L - L / 2, -1.5), (3.8, 17.0, 4.6), R=R, nu=16, nv=20))
         # dotto verso la papilla
-        P = np.array([[sgn * 12.0, 0.80 * L - L / 2, -1.0], [sgn * 7.0, 0.88 * L - L / 2, 0.0],
+        P = np.array([[sgn * 8.8, 0.80 * L - L / 2, -1.0], [sgn * 5.5, 0.88 * L - L / 2, 0.0],
                       [sgn * 2.5, 0.935 * L - L / 2, 0.5]])
         parts.append(core.tube(core.smooth_path(P, 12), 1.3, nv=8))
     V, F = core.join_arrays(parts)
     core.mesh_object('miracidio · ghiandole laterali', V, F, coll, parent=root, material=M['ghiandola'])
 
     # massa nervosa: banda trasversale dietro le ghiandole
-    V, F = core.uv_ellipsoid((0, 0.60 * L - L / 2, 0.0), (15.5, 6.5, 10.0), nu=16, nv=24)
+    V, F = core.uv_ellipsoid((0, 0.60 * L - L / 2, 0.0), (11.5, 6.0, 8.0), nu=16, nv=24)
     core.mesh_object('miracidio · massa nervosa', V, F, coll, parent=root, material=M['nervi'])
 
     # cellule germinali nella metà posteriore
@@ -197,13 +200,13 @@ def build(coll, parent=None, seed=3, cilia=True, materials=None):
         if len(pts) >= 22:
             break
         s = rng.uniform(0.12, 0.50)
-        rr = radius(s) - 9.0
-        if rr < 4:
+        rr = radius(s) - 6.5
+        if rr < 3:
             continue
         a = rng.uniform(0, 2 * np.pi)
         q = rng.uniform(0, 1) ** 0.5 * rr
         p = np.array([q * math.cos(a), (s - 0.5) * L, q * math.sin(a)])
-        rad = rng.uniform(3.0, 4.6)
+        rad = rng.uniform(2.6, 3.8)
         if all(np.linalg.norm(p - o[0]) > rad + o[1] + 0.8 for o in pts):
             pts.append((p, rad))
     for p, rad in pts:
