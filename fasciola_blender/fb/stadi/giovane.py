@@ -1,12 +1,21 @@
 """Giovane appena uscita dalla cisti (NEJ).
 
+Dal video di riferimento (Bennett & Barlow 2021, 3:02–3:31): appena uscita è allungata e molto contrattile,
+passa da un ovale di circa 2:1 a un nastro di 5–6:1 con la testa arrotondata (ventosa orale) e la parte
+posteriore che si assottiglia; è traslucida, grigio chiaro, con molti granuli rotondi rifrangenti, scuri al bordo,
+che si vedono già dentro la cisti in due fasce ai lati del corpo ripiegato.
+
 Dati: tegumento con spine semplici a una punta (Køie et al. 1977); circa 3000 spine, davanti alla ventosa ventrale
 disposte ad anelli (Bennett 1975, J Parasitol 61:892); recettori sensoriali fra le spine e sopra le ventose, sei
 fossette ai lati della ventosa orale; si muove attaccando e staccando a turno le due ventose, con onde
 peristaltiche (Bennett 1975, J Parasitol 61:886). Intestino a due rami semplici.
 
-Stime mie: lunghezza 290 µm, larghezza 116 µm, spessore 49 µm; posizione e dimensione delle ventose; dimensione
-delle spine (3 µm); numero di anelli (45 × 55 spine) e di spine sparse (500).
+Stime mie: lunghezza a riposo 330 µm, larghezza 80 µm (4:1), spessore 36 µm; posizione e dimensione delle
+ventose; 150 granuli di 5–11 µm (i granuli sono i corpi del sistema escretore: la posizione in due fasce è presa
+dal video); dimensione delle spine (2,2 µm); numero di anelli (45 × 55 spine) e di spine sparse (500).
+
+Il corpo si piega con il modificatore "onda" (gruppo "Flessione a onda", Angolo 0 a riposo) su tutte le parti;
+l'allungamento e l'accorciamento si fanno scalando la radice (più lunga e più stretta, a volume costante).
 """
 import math
 
@@ -15,18 +24,20 @@ import numpy as np
 from .. import core, gn, mat, sdf
 from .verme import Leaf, spine_mesh, spine_points
 
-L = 290.0
+L = 330.0
+T_VS = 0.66
 
 
 def make_leaf():
     leaf = Leaf(L,
-                halfwidth=[(0, 0.0), (0.01, 0.06), (0.04, 0.11), (0.12, 0.155), (0.3, 0.19), (0.5, 0.2),
-                           (0.65, 0.19), (0.8, 0.16), (0.9, 0.125), (0.96, 0.085), (0.99, 0.045), (1.0, 0.0)],
-                thickness=[(0, 0.0), (0.01, 0.05), (0.05, 0.1), (0.2, 0.15), (0.5, 0.17), (0.8, 0.16),
-                           (0.95, 0.12), (0.99, 0.06), (1.0, 0.0)],
+                halfwidth=[(0, 0.0), (0.01, 0.035), (0.05, 0.055), (0.15, 0.075), (0.3, 0.095), (0.5, 0.11),
+                           (0.65, 0.12), (0.78, 0.118), (0.86, 0.108), (0.93, 0.1), (0.97, 0.08), (0.99, 0.05),
+                           (1.0, 0.0)],
+                thickness=[(0, 0.0), (0.01, 0.035), (0.05, 0.06), (0.2, 0.085), (0.5, 0.105), (0.8, 0.11),
+                           (0.95, 0.09), (0.99, 0.05), (1.0, 0.0)],
                 dorsal=0.55, edge_exp=1.15)
-    leaf.add_sucker(0.935, 0.0, 22.0, 8.0, 3.5)       # ventosa orale, subterminale
-    leaf.add_sucker(0.62, 0.0, 27.0, 10.0, 6.0)       # ventosa ventrale
+    leaf.add_sucker(0.945, 0.0, 20.0, 7.0, 3.5)       # ventosa orale, subterminale
+    leaf.add_sucker(T_VS, 0.0, 22.0, 8.0, 5.0)        # ventosa ventrale
     return leaf
 
 
@@ -68,21 +79,45 @@ def build(coll, parent=None, seed=11, spines=True, materials=None, name='Giovane
     V, F = core.join_arrays(gut)
     core.mesh_object('giovane · intestino', V, F, coll, parent=root, material=M['intestino'])
 
+    # granuli rifrangenti: due fasce ai lati, più qualcuno sparso
+    gV, gF = granules(leaf, rng)
+    core.mesh_object('giovane · granuli', gV, gF, coll, parent=root, material=M['granuli'])
+
     if spines:
-        tmpl_V, tmpl_F = spine_mesh(3.0, 1.6, points=1)
+        tmpl_V, tmpl_F = spine_mesh(2.2, 1.2, points=1)
         tmpl = core.mesh_object('forma · spina semplice', tmpl_V, tmpl_F, coll, smooth=False,
                                 material=M['spine'])
         tmpl.location = (-500, 0, 0)
         tmpl.hide_render = True
-        t_vs = 0.62
+        t_vs = T_VS
         rings = [(t, 55) for t in np.linspace(t_vs + 0.05, 0.925, 45)]
         p, rot, scl, ph, _ = spine_points(leaf, rng, rings=rings, scattered=500, scatter_t=(0.03, t_vs + 0.03),
                                           avoid=[(s[0], s[1], s[2] * 0.55) for s in leaf.suckers],
                                           size=(0.85, 1.1))
         pc = core.point_cloud('giovane · spine', coll, p, parent=root, rot=rot, scl=scl, ph=ph)
         gn.add_instancer(pc, tmpl)
+    for ob in root.children:
+        if ob.type == 'MESH' and not ob.name.startswith('forma') and not ob.modifiers:   # non le spine (istanze)
+            gn.add_wave(ob, L / 2, L, angle=0.0, wavelength=1.2 * L)
     root['lunghezza_um'] = L
     return root, leaf
+
+
+def granules(leaf, rng, n_band=130, n_free=20):
+    """Sfere di 5–11 µm di diametro, dentro il corpo: due fasce lungo i lati (0,45–0,8 della semilarghezza)."""
+    parts = []
+    for k in range(n_band + n_free):
+        if k < n_band:
+            t = rng.uniform(0.08, 0.86)
+            side = 1.0 if k % 2 else -1.0
+            x = side * rng.uniform(0.45, 0.8) * float(leaf.w(t))
+        else:
+            t = rng.uniform(0.1, 0.8)
+            x = rng.uniform(-0.4, 0.4) * float(leaf.w(t))
+        r = rng.uniform(2.5, 5.5)
+        z = float(leaf.mid_z(t, x)) + rng.uniform(-0.25, 0.25) * float(leaf.T(t))
+        parts.append(core.uv_ellipsoid((x, float(leaf.y(t)), z), (r, r, r), nu=8, nv=10))
+    return core.join_arrays(parts)
 
 
 def make_materials():
@@ -93,5 +128,7 @@ def make_materials():
         'muscolo': mat.organ('giovane · muscolo', density=0.02, color=(0.93, 0.91, 0.87), absorption=(0.85, 0.8, 0.75)),
         'intestino': mat.organ('giovane · intestino', density=0.009, color=(0.82, 0.74, 0.58),
                                absorption=(0.7, 0.58, 0.4), granules=(1.2, 1.5)),
-        'spine': mat.translucent('giovane · spine', color=(0.96, 0.94, 0.86), scatter=0.15, roughness=0.2),
+        'spine': mat.translucent('giovane · spine', color=(0.62, 0.6, 0.55), scatter=0.08, roughness=0.3, gloss=0.35),
+        'granuli': mat.glassy('giovane · granuli', tint=(0.96, 0.95, 0.92), ior=1.55, roughness=0.05,
+                              absorption=(0.62, 0.6, 0.56), density=0.03),
     }

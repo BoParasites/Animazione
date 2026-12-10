@@ -33,7 +33,7 @@ STADI = [
     ('04_sporocisti', 'Sporocisti', sporocisti, {}, (0.0, 1.2, 360.0, None)),
     ('05_redia', 'Redia', redia, {}, (0.0, 1.2, 2100.0, None)),
     ('06_cercaria', 'Cercaria', cercaria, {}, (-0.6, 1.1, 1250.0, (0.0, -330.0, 0.0))),
-    ('07_metacercaria', 'Metacercaria', metacercaria, {}, (-0.6, 0.9, 300.0, None)),
+    ('07_metacercaria', 'Metacercaria', metacercaria, {}, (-0.6, 0.9, 400.0, None)),
     ('08_giovane', 'Giovane (NEJ)', giovane, {}, (0.0, 1.2, None, None)),
     ('09_adulto', 'Adulto', adulto, {}, (0.0, 1.3, 26000.0, None)),
 ]
