@@ -131,10 +131,27 @@ def costruisci(nome, titolo, modulo, kw, inquadra, o):
 
 def main():
     o = opzioni()
-    for nome, titolo, modulo, kw, inquadra in STADI:
-        if o['solo'] and not any(s in nome for s in o['solo']):
+    scelti = [st for st in STADI if not o['solo'] or any(s in st[0] for s in o['solo'])]
+    if len(scelti) == 1:
+        costruisci(*scelti[0], o)
+        return
+    # uno stadio per processo: Blender non restituisce tutta la memoria fra uno stadio e l'altro
+    import subprocess
+    if bpy.app.binary_path and os.path.basename(bpy.app.binary_path).lower().startswith('blender'):
+        cmd0 = [bpy.app.binary_path, '-b', '--factory-startup', '-P', os.path.abspath(__file__), '--']
+    else:
+        cmd0 = [sys.executable, os.path.abspath(__file__), '--']
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    resto = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == '--solo':
+            i += 2
             continue
-        costruisci(nome, titolo, modulo, kw, inquadra, o)
+        resto.append(argv[i])
+        i += 1
+    for st in scelti:
+        subprocess.run(cmd0 + ['--solo', st[0]] + resto, check=True)
 
 
 if __name__ == '__main__':
