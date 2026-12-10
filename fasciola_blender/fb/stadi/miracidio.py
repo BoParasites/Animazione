@@ -1,11 +1,16 @@
 """Miracidio.
 
-Dati: 136 × 74 µm (Hussein et al. 2010); ciglia con coordinazione metacronale dexioplettica, circa 12 onde attorno
+Dal video di riferimento (Bennett & Barlow 2021, 1:41–2:05): da vivo è allungato, circa 2,3 volte più lungo che
+largo, più largo nel terzo anteriore, con la papilla apicale conica davanti e la parte posteriore che si
+assottiglia; traslucido e granuloso; la macchia oculare è una X scura ben visibile nel terzo anteriore; le ciglia
+si vedono appena, come un bordo sfrangiato corto.
+
+Dati: lunghezza 136 µm (Hussein et al. 2010, che danno 74 µm di larghezza: qui 59 µm, come nel video); ciglia con coordinazione metacronale dexioplettica, circa 12 onde attorno
 alla circonferenza (Bennett 2001); 21 placche ciliate in 5 ordini 6-6-3-4-2 (fonte secondaria, non verificata);
 papilla apicale senza ciglia; due macchie oculari fuse a X; ghiandola apicale, ghiandole laterali, massa nervosa,
 cellule germinali nella metà posteriore.
 
-Stime mie: profilo del corpo, posizione dei confini fra gli ordini, lunghezza delle ciglia (9 µm), densità delle
+Stime mie: profilo del corpo, posizione dei confini fra gli ordini, lunghezza delle ciglia (4,5 µm), densità delle
 ciglia, dimensioni degli organi interni.
 """
 import math
@@ -16,14 +21,14 @@ from scipy.interpolate import PchipInterpolator
 from .. import core, gn, mat
 
 L = 136.0
-W = 74.0
+W = 59.0
 
 # profilo: s = 0 punta posteriore, s = 1 punta della papilla apicale; raggio in µm
 _S = [0.0, 0.004, 0.015, 0.04, 0.10, 0.20, 0.35, 0.50, 0.60, 0.70, 0.77, 0.82, 0.86, 0.89, 0.91, 0.925,
       0.935, 0.956, 0.978, 0.9926, 1.0]
 _R = [0.0, 3.2, 6.0, 9.5, 14.0, 19.5, 26.0, 31.5, 34.5, 36.5, 37.0, 35.8, 33.0, 28.5, 22.0, 14.0,
       10.5, 9.2, 7.1, 4.4, 0.0]
-_prof = PchipInterpolator(_S, _R)
+_prof = PchipInterpolator(_S, np.array(_R) * (W / 74.0))     # profilo misurato a 74 µm, stretto a W
 
 # ordini di placche: (s inizio, s fine, numero di placche, sfasamento angolare)
 TIERS = [(0.735, 0.930, 6, 0.0), (0.520, 0.735, 6, math.pi / 6), (0.380, 0.520, 3, 0.35),
@@ -110,7 +115,7 @@ def _normal(s, phi, eps=1e-4):
     return p, n
 
 
-def cilia_points(rng, density=0.55, margin=1.0):
+def cilia_points(rng, density=0.45, margin=1.0):
     """Punti di attacco delle ciglia sulle placche (campionamento uniforme per area)."""
     # area per unità di (s, phi): d(arc)/ds * r
     s_lo, s_hi = 0.0, TIERS[0][1]
@@ -133,7 +138,7 @@ def cilia_points(rng, density=0.55, margin=1.0):
     return s[idx], phi[idx]
 
 
-def cilium_template(coll, length=8.0, r0=0.11, r1=0.055, curve=1.4):
+def cilium_template(coll, length=4.5, r0=0.08, r1=0.045, curve=0.8):
     t = np.linspace(0, 1, 9)
     P = np.stack([np.zeros_like(t), curve * t ** 2, length * t], -1)
     R = r0 + (r1 - r0) * t
@@ -163,7 +168,7 @@ def build(coll, parent=None, seed=3, cilia=True, materials=None):
     parts = []
     for sgn in (-1, 1):
         R = np.array(_rz(sgn * math.radians(35)))
-        parts.append(core.uv_ellipsoid((sgn * 1.6, ye, ze), (1.7, 5.2, 2.3), R=R, nu=12, nv=16))
+        parts.append(core.uv_ellipsoid((sgn * 2.0, ye, ze), (2.3, 6.8, 2.9), R=R, nu=12, nv=16))
     V, F = core.join_arrays(parts)
     core.mesh_object('miracidio · macchie oculari', V, F, coll, parent=root, material=M['pigmento'])
 
@@ -173,7 +178,7 @@ def build(coll, parent=None, seed=3, cilia=True, materials=None):
     parts = []
     for sgn in (-1, 1):
         R = np.array(_rz(-sgn * math.radians(14)))
-        parts.append(core.uv_ellipsoid((sgn * 14.0, 0.70 * L - L / 2, -2.0), (6.0, 18.0, 7.0), R=R, nu=16, nv=20))
+        parts.append(core.uv_ellipsoid((sgn * 11.5, 0.70 * L - L / 2, -2.0), (5.0, 18.0, 6.0), R=R, nu=16, nv=20))
         # dotto verso la papilla
         P = np.array([[sgn * 12.0, 0.80 * L - L / 2, -1.0], [sgn * 7.0, 0.88 * L - L / 2, 0.0],
                       [sgn * 2.5, 0.935 * L - L / 2, 0.5]])
@@ -182,7 +187,7 @@ def build(coll, parent=None, seed=3, cilia=True, materials=None):
     core.mesh_object('miracidio · ghiandole laterali', V, F, coll, parent=root, material=M['ghiandola'])
 
     # massa nervosa: banda trasversale dietro le ghiandole
-    V, F = core.uv_ellipsoid((0, 0.60 * L - L / 2, 0.0), (19.0, 6.5, 12.0), nu=16, nv=24)
+    V, F = core.uv_ellipsoid((0, 0.60 * L - L / 2, 0.0), (15.5, 6.5, 10.0), nu=16, nv=24)
     core.mesh_object('miracidio · massa nervosa', V, F, coll, parent=root, material=M['nervi'])
 
     # cellule germinali nella metà posteriore
@@ -243,6 +248,6 @@ def make_materials():
         'germinali': mat.organ('miracidio · cellule germinali', density=0.02, color=(0.92, 0.9, 0.85),
                                absorption=(0.8, 0.76, 0.7), granules=(1.1, 1.2)),
         'pigmento': mat.pigment('miracidio · pigmento'),
-        'ciglia': mat.translucent('miracidio · ciglia', color=(0.95, 0.95, 0.92), scatter=0.025, roughness=0.25,
-                                  gloss=0.45),
+        'ciglia': mat.translucent('miracidio · ciglia', color=(0.85, 0.85, 0.82), scatter=0.02, roughness=0.3,
+                                  gloss=0.3),
     }
