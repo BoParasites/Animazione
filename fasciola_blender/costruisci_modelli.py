@@ -110,8 +110,9 @@ def costruisci(nome, titolo, modulo, kw, inquadra, o):
         target = tuple((lo + hi) * 0.5)
     if size is None:
         size = max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) * 1.08
+    luci = getattr(modulo, 'LUCI', {})          # stadi opachi (adulto): più luce dall'alto, meno controluce
     sc, cam = rig.stage_scene(titolo, size, target=target, azimuth=az, elevation=el, samples=o['campioni'],
-                              res=o['res'])
+                              res=o['res'], **luci)
     sc.cycles.volume_bounces = 4
     sistema_viste(size)
     controlli.prepara_tutti()        # dissolvenza e densità dal colore dell'oggetto (vedi fb/controlli.py)

@@ -1,268 +1,291 @@
-"""Adulto (fegato, dotti biliari).
+"""Adulto (fegato, dotti biliari), modellato sulle riprese dal vivo del video di riferimento (Bennett & Barlow
+2021, 0:17–0:23 e 3:33–3:49): verme vivo su fondo nero, illuminato dall'alto.
 
-Dati: tegumento con spine che diventano a più punte (10–15 punte davanti, fino a 30 dietro), anelli di spine
-davanti alla ventosa ventrale per tutta la vita (Bennett 1975, J Parasitol 61:892). Dai manuali: corpo a foglia
-di 20–30 × 8–13 mm con cono cefalico e "spalle"; ventosa orale all'apice del cono, ventrale alla sua base;
-intestino a due ciechi con molti rami laterali ramificati fino alla parte posteriore; due testicoli molto
-ramificati uno dietro l'altro nel campo centrale; ovario ramificato davanti ai testicoli, da un lato; vitellarie a
-follicoli nei campi laterali, che dietro ai testicoli occupano tutta la larghezza; dotti vitellini trasversi fino
-alla ghiandola di Mehlis; utero corto e avvolto fra ovario e ventosa ventrale, pieno di uova giallo-brune; tasca
-del cirro e poro genitale davanti alla ventosa ventrale.
+Dal video: tessuto opaco, color crema-giallo davanti e rosato-bruno dietro; foglia larga (lunghezza/larghezza
+~1,5 nell'animale vivo e contratto, misurata sulla sagoma a 3:43), larghezza massima a circa un terzo dalla
+testa; cono cefalico corto e chiaro, "spalle" arrotondate; margini sottili e increspati, con solchi radiali fitti;
+una macchia rosso-bruna irregolare alla base del cono, attorno alla ventosa ventrale (l'utero pieno di uova); archi
+chiari concentrici attorno alla ventosa ventrale; una linea bianca sulla linea mediana nella metà posteriore;
+strie sottili che vanno dal centro verso i margini e indietro (rami dei ciechi, vitellarie). Gli organi interni non
+si vedono come oggetti: un adulto vivo non è trasparente.
+Dai manuali: 20–30 × 8–13 mm, spessore ~1–1,5 mm; ventosa orale all'apice del cono, ventrale alla sua base;
+tegumento coperto di spine (Bennett 1975, J Parasitol 61:892), che nel video brillano da vicino (0:41–0:51).
 
-Stime mie: misure (25 × 10,4 mm, spessore 1,25 mm, cono di 4 mm), diametro delle ventose (1,0 e 1,6 mm),
-disposizione e calibro dei rami (generati con un algoritmo di crescita, non copiati da un esemplare), numero di
-follicoli (~4000), uova nell'utero (~3000), spine (~31000, lunghe ~50 µm; un adulto vero ne ha molte di più).
+Stime mie: lunghezza 22 mm (con il rapporto 1,66, un po' meno largo dell'animale contratto del video), spessori,
+ampiezza e numero delle increspature, colori (presi a occhio dal video, sotto la sua luce), disegno delle strie.
 """
 import math
+import os
+import tempfile
 
+import bpy
 import numpy as np
 
-from .. import core, gn, mat, sdf
-from .verme import Leaf, branches, colonize, murray_radii, spine_mesh, spine_points
+from .. import core, gn, mat
+from .verme import Leaf, spine_mesh, spine_points
 
-L = 25000.0
-T_SHOULDER = 0.84
+L = 22000.0
+T_VS = 0.82           # ventosa ventrale
+T_GP = 0.85            # poro genitale, davanti alla ventosa ventrale
+T_CONE = 0.905         # base del cono cefalico
+LUCI = {'back': 1.2, 'front': 4.0}       # verme opaco: luce dall'alto come nel video, controluce debole
+
+# semilarghezza / L misurata sulla sagoma del video (3:43), dal fondo (t = 0) alla punta del cono (t = 1), poi
+# ristretta del 10 % (vedi sopra) e con il cono reso un po' più lungo, come appare negli altri fotogrammi
+_PROFILO = [(0.0, 0.0), (0.008, 0.03), (0.025, 0.069), (0.05, 0.089), (0.075, 0.114), (0.1, 0.141),
+            (0.125, 0.156), (0.15, 0.163), (0.175, 0.176), (0.2, 0.188), (0.25, 0.205), (0.3, 0.238),
+            (0.35, 0.259), (0.4, 0.274), (0.45, 0.281), (0.5, 0.297), (0.55, 0.312), (0.6, 0.324), (0.65, 0.331),
+            (0.69, 0.335), (0.74, 0.322), (0.78, 0.298), (0.82, 0.258), (0.85, 0.215), (0.87, 0.178),
+            (0.885, 0.14), (0.895, 0.105), (0.902, 0.07), (0.91, 0.055), (0.95, 0.046), (0.975, 0.038), (0.99, 0.027),
+            (0.997, 0.014), (1.0, 0.0)]
+_SPESSORE = [(0.0, 0.0), (0.01, 0.012), (0.06, 0.03), (0.25, 0.048), (0.5, 0.058), (0.7, 0.064), (0.8, 0.066),
+             (0.86, 0.06), (0.9, 0.048), (0.95, 0.036), (0.985, 0.028), (0.997, 0.016), (1.0, 0.0)]
 
 
-def make_leaf():
-    leaf = Leaf(L,
-                halfwidth=[(0, 0.0), (0.01, 0.015), (0.04, 0.04), (0.1, 0.08), (0.2, 0.13), (0.35, 0.17),
-                           (0.5, 0.198), (0.65, 0.207), (0.75, 0.198), (0.8, 0.182), (0.822, 0.155),
-                           (0.836, 0.095), (0.85, 0.07), (0.9, 0.059), (0.95, 0.046), (0.98, 0.031),
-                           (0.995, 0.015), (1.0, 0.0)],
-                thickness=[(0, 0.0), (0.01, 0.008), (0.05, 0.018), (0.2, 0.035), (0.45, 0.048), (0.6, 0.05),
-                           (0.75, 0.046), (0.82, 0.04), (0.86, 0.034), (0.95, 0.026), (0.99, 0.012), (1.0, 0.0)],
-                dorsal=0.55, edge_exp=1.3)
-    leaf.add_sucker(0.972, 0.0, 440.0, 200.0, 90.0)       # ventosa orale (subterminale)
-    leaf.add_sucker(0.823, 0.0, 800.0, 360.0, 200.0)      # ventosa ventrale
-    leaf.add_sucker(0.848, 0.0, 150.0, 60.0, 25.0)        # poro genitale
+class RuffledLeaf(Leaf):
+    """Foglia con il margine increspato: onde verticali che crescono verso il bordo e un leggero festone del
+    contorno, diverse sui due lati."""
+
+    def __init__(self, *a, waves=17, amp=0.006, scallop=0.016, seed=0, **k):
+        super().__init__(*a, **k)
+        rng = np.random.default_rng(seed)
+        self.waves = waves
+        self.amp = amp
+        self.scallop = scallop
+        self.ph = rng.uniform(0, 2 * np.pi, (2, 3))
+        self.jit = rng.uniform(0.8, 1.25, (2, 3))
+
+    def _onda(self, t, side, k):
+        ph, jt = self.ph[side], self.jit[side]
+        n = self.waves
+        return (np.sin(2 * np.pi * n * jt[0] * t + ph[0]) * 0.65 +
+                np.sin(2 * np.pi * n * 1.9 * jt[1] * t + ph[1]) * 0.25 +
+                np.sin(2 * np.pi * n * 0.45 * jt[2] * t + ph[2]) * 0.35) * k
+
+    def surface(self, t, phi):
+        P = super().surface(t, phi)
+        t = np.asarray(t, dtype=np.float64)
+        c = np.cos(np.asarray(phi, dtype=np.float64))
+        side = (c < 0).astype(int)
+        u = np.abs(c)
+        # solo sul corpo, non sul cono né sulla punta posteriore
+        body = np.clip((t - 0.02) / 0.06, 0, 1) * np.clip((T_CONE - 0.01 - t) / 0.04, 0, 1)
+        edge = np.clip((u - 0.55) / 0.45, 0, 1) ** 2
+        dz = np.where(side == 0, self._onda(t, 0, 1.0), self._onda(t, 1, 1.0))
+        P = P.copy()
+        P[..., 2] += self.amp * self.L * dz * edge * body
+        sc = np.where(side == 0, np.sin(2 * np.pi * self.waves * 0.8 * self.jit[0, 1] * t + self.ph[0, 1]),
+                      np.sin(2 * np.pi * self.waves * 0.8 * self.jit[1, 1] * t + self.ph[1, 1]))
+        P[..., 0] *= 1.0 + self.scallop * sc * edge * body
+        return P
+
+
+def make_leaf(seed=3):
+    hw = [(t, 0.9 * w) for t, w in _PROFILO]
+    leaf = RuffledLeaf(L, halfwidth=hw, thickness=_SPESSORE, dorsal=0.55, edge_exp=1.15, seed=seed)
+    leaf.add_sucker(0.985, 0.0, 330.0, 150.0, 60.0)        # ventosa orale, all'apice del cono
+    leaf.add_sucker(T_VS, 0.0, 700.0, 300.0, 170.0)         # ventosa ventrale
+    leaf.add_sucker(T_GP, 0.0, 130.0, 60.0, 20.0)           # poro genitale
     return leaf
 
 
-def _sample_in(leaf, rng, n, tlo, thi, test, margin=200.0):
-    """n punti (x, y) dentro il contorno, fra t = tlo e thi, che soddisfano test(t, x, w)."""
-    out = []
-    tries = 0
-    while len(out) < n and tries < n * 60:
-        tries += 1
-        t = rng.uniform(tlo, thi)
-        w = float(leaf.w(t))
-        x = rng.uniform(-w, w)
-        if abs(x) > w - margin or not test(t, x, w):
-            continue
-        out.append((x, float(leaf.y(t))))
-    return np.asarray(out)
+# ----------------------------------------------------------------------------------------------- disegno
+def _liscio(x, a, b):
+    s = np.clip((x - a) / (b - a), 0, 1)
+    return s * s * (3 - 2 * s)
 
 
-def _tree_sdf(grid, P3, parent, radii, k):
-    for br in branches(parent):
-        if len(br) < 2:
-            continue
-        sdf.path(P3[br], radii[br], grid, k=k)
+def _rumore(rng, shape, scale_px, ottave=4):
+    """Rumore frattale liscio (somma di griglie casuali interpolate), fra circa -1 e 1."""
+    from scipy.ndimage import zoom
+    out = np.zeros(shape)
+    amp, tot = 1.0, 0.0
+    s = scale_px
+    for _ in range(ottave):
+        g = rng.normal(size=(max(2, int(shape[0] / s) + 3), max(2, int(shape[1] / s) + 3)))
+        z = zoom(g, (shape[0] / (g.shape[0] - 2), shape[1] / (g.shape[1] - 2)), order=3)
+        out += amp * z[:shape[0], :shape[1]]
+        tot += amp
+        amp *= 0.5
+        s /= 2.0
+    return out / tot
 
 
-def _grid_for(leaf, tlo, thi, xfrac=1.0, pad=400.0, h=30.0):
-    ts = np.linspace(tlo, thi, 50)
-    w = float(leaf.w(ts).max()) * xfrac
-    zt = float(leaf.z_top(ts, 0).max())
-    zb = float(leaf.z_bot(ts, 0).min())
-    lo = np.array([-w - pad, float(leaf.y(tlo)) - pad, zb - pad])
-    hi = np.array([w + pad, float(leaf.y(thi)) + pad, zt + pad])
-    return sdf.Grid(lo, hi, h)
-
-
-def _mesh_from(grid, smooth=6):
-    v, f = grid.mesh()
-    return sdf.taubin(v, f, iters=smooth), f
-
-
-def caeca(leaf, rng):
-    t_b = 0.86                                           # biforcazione, davanti alla ventosa ventrale
-    roots, fixed = [], []
-    for sgn in (-1, 1):
-        ts = np.linspace(t_b, 0.03, 70)
-        w = leaf.w(ts)
-        x = sgn * np.minimum(0.2 * w, 1900.0) * np.clip((t_b - ts) / 0.035, 0, 1) ** 0.5
-        x += sgn * 0.012 * w * np.sin(ts * 31 + sgn)
-        start = len(roots)
-        for i, (xi, ti) in enumerate(zip(x, ts)):
-            roots.append((xi, float(leaf.y(ti))))
-            fixed.append(-1 if i == 0 else start + i - 1)
-    att = _sample_in(leaf, rng, 14000, 0.02, T_SHOULDER - 0.015, lambda t, x, w: True, margin=260.0)
-    nodes, parent = colonize(np.asarray(roots), att, step=140.0, infl=650.0, kill=230.0, max_iter=400,
-                             fixed=fixed, jitter=0.35, rng=rng)
-    radii = murray_radii(parent, 65.0, exponent=2.6, r_max=240.0)
-    radii[:len(roots)] = np.maximum(radii[:len(roots)], 190.0)
-    t = leaf.t_of_y(nodes[:, 1])
-    z = leaf.mid_z(t, nodes[:, 0], 0.22)
-    P3 = np.stack([nodes[:, 0], nodes[:, 1], z], -1)
-    g = _grid_for(leaf, 0.0, t_b + 0.12, h=32.0)
-    _tree_sdf(g, P3, parent, radii, k=70.0)
-    # esofago dalla faringe alla biforcazione
-    tq = np.linspace(0.955, t_b, 12)
-    E = np.stack([0 * tq, leaf.y(tq), leaf.mid_z(tq, 0, 0.1)], -1)
-    sdf.path(E, np.full(len(tq), 110.0), g, k=60.0)
-    return _mesh_from(g), len(nodes)
-
-
-def branched_organ(leaf, rng, tlo, thi, field, root_xy, n_att, step, infl, kill, r_tip, r_max, frac, h=26.0):
-    att = _sample_in(leaf, rng, n_att, tlo, thi, field, margin=350.0)
-    nodes, parent = colonize(np.asarray([root_xy]), att, step=step, infl=infl, kill=kill, max_iter=300,
-                             jitter=0.3, rng=rng)
-    radii = murray_radii(parent, r_tip, exponent=2.4, r_max=r_max)
-    t = leaf.t_of_y(nodes[:, 1])
-    z = leaf.mid_z(t, nodes[:, 0], frac) + rng.normal(0, 40.0, len(nodes))
-    P3 = np.stack([nodes[:, 0], nodes[:, 1], z], -1)
-    g = _grid_for(leaf, tlo - 0.02, thi + 0.02, h=h)
-    _tree_sdf(g, P3, parent, radii, k=50.0)
-    return _mesh_from(g)
-
-
-def uterus_path(leaf, rng, n=900):
-    """Utero: anse fitte fra la ghiandola di Mehlis (dietro) e il poro genitale (davanti alla ventosa ventrale)."""
-    s = np.linspace(0, 1, n)
-    t = 0.662 + (0.846 - 0.662) * s
+def dipingi(leaf, rng, nx=1400, ny=2100):
+    """Colore (sRGB) e rilievo del tegumento, in una griglia che copre il contorno in pianta (x, y).
+    Restituisce (colore uint8 HxWx3, rilievo float HxW, riquadro (xmin, ymin, xmax, ymax))."""
+    W = float(leaf.w(np.linspace(0, 1, 400)).max()) * 1.1
+    x0, x1 = -W, W
+    y0, y1 = float(leaf.y(0)) - 200.0, float(leaf.y(1)) + 200.0
+    X, Y = np.meshgrid(np.linspace(x0, x1, nx), np.linspace(y1, y0, ny))   # riga 0 = davanti (in alto)
+    t = np.clip(leaf.t_of_y(Y), 0, 1)
     w = leaf.w(t)
-    env = np.sin(np.pi * np.clip(s * 1.05, 0, 1)) ** 0.6
-    # davanti si stringe attorno alla ventosa ventrale (la scavalca sul dorso)
-    x = 0.34 * w * env * np.sin(2 * np.pi * 7.5 * s + 0.6) + 0.06 * w * np.sin(2 * np.pi * 23 * s)
-    zf = 0.35 * np.sin(2 * np.pi * 5 * s + 1.0) + np.where((t > 0.79) & (t < 0.86), 0.6, 0.0)
-    z = leaf.mid_z(t, x, zf)
-    P = np.stack([x, leaf.y(t), z], -1)
-    r = 260.0 * (0.75 + 0.25 * np.sin(2 * np.pi * 3 * s + 0.4) ** 2) * np.clip(s / 0.05, 0.5, 1) * \
-        np.clip((1 - s) / 0.06, 0.45, 1)
-    return core.smooth_path(P, n), np.interp(np.linspace(0, 1, n), s, r)
+    u = X / w
+    au = np.abs(u)
+    n1 = _rumore(rng, X.shape, 220)
+    n2 = _rumore(rng, X.shape, 40)
+    n3 = _rumore(rng, X.shape, 12, ottave=2)
+
+    crema = np.array([242.0, 216.0, 140.0])
+    giallo = np.array([232.0, 192.0, 96.0])
+    rosato = np.array([176.0, 126.0, 88.0])
+    bruno = np.array([128.0, 78.0, 52.0])
+    bianco = np.array([246.0, 232.0, 196.0])
+    rosso = np.array([222.0, 92.0, 28.0])
+
+    def mix(a, b, f):
+        return a * (1 - f[..., None]) + b * f[..., None]
+
+    # fondo: crema davanti, più giallo al centro, rosato-bruno dietro
+    C = mix(np.broadcast_to(crema, X.shape + (3,)), giallo, np.clip(0.45 + 0.35 * n1, 0, 1) * np.clip(1 - au, 0, 1) ** 0.5)
+    dietro = _liscio(0.56 - t + 0.08 * n1, 0.0, 0.3)
+    C = mix(C, rosato, 0.85 * dietro)
+    # strie dei rami laterali: dal centro verso il margine e indietro, fitte dietro
+    fase = (t + 0.3 * au ** 1.1) * 24.0 + 1.2 * n1 + 0.15 * n2
+    stria = (0.5 + 0.5 * np.cos(2 * np.pi * fase)) ** 2
+    peso_strie = _liscio(0.86 - t, 0.0, 0.25) * _liscio(au, 0.12, 0.45) * (0.55 + 0.45 * dietro)
+    C = mix(C, bruno, 0.22 * stria * peso_strie)
+    # chiazze fini (follicoli, granuli)
+    C = C * (1.0 + 0.06 * n2 + 0.015 * n3)[..., None]
+    # spalle e cono più chiari
+    spalle = _liscio(t, 0.8, 0.9) * _liscio(au, 0.25, 0.7)
+    C = mix(C, crema * 1.03, 0.5 * spalle)
+    cono = _liscio(t, T_CONE - 0.01, T_CONE + 0.02)
+    C = mix(C, bianco * 0.97, 0.55 * cono)
+    # archi concentrici attorno alla ventosa ventrale, dalla parte posteriore
+    yv = float(leaf.y(T_VS))
+    r = np.hypot(X, (Y - yv) * 1.05) / L
+    ang = np.arctan2(-(Y - yv), np.abs(X) + 1e-9)          # 0 di lato, pi/2 dietro
+    archi = np.zeros_like(X)
+    for k, rk in enumerate((0.07, 0.105, 0.15)):
+        rr = rk * (1 + 0.06 * n1)
+        archi += np.exp(-((r - rr) / 0.006) ** 2) * (0.8 - 0.2 * k) * np.clip(0.6 + n1 * 1.5 + 0.3 * k, 0, 1)
+    archi *= _liscio(ang, 0.1, 0.8) * (1 - _liscio(t, 0.9, 0.95))
+    C = mix(C, bianco, np.clip(0.6 * archi, 0, 0.6))
+    # linea bianca mediana (canale escretore) nella metà posteriore
+    xm = L * 0.004 * np.sin(2 * np.pi * 3.0 * t) + L * 0.003 * n1
+    largh = L * (0.0042 + 0.002 * _liscio(t, 0.15, 0.5))
+    linea = np.exp(-((X - xm) / largh) ** 2) * _liscio(t, 0.1, 0.2) * (1 - _liscio(t, 0.5, 0.62))
+    linea *= np.clip(0.95 + 0.9 * n2, 0, 1)
+    C = mix(C, bianco, np.clip(linea, 0, 1))
+    # utero: massa rosso-bruna irregolare attorno e davanti alla ventosa ventrale, con un lobo verso il cono
+    yu = float(leaf.y(T_VS + 0.012))
+    du = np.hypot((X - 0.008 * L) / (0.075 * L), (Y - yu) / (0.06 * L))
+    du2 = np.hypot((X + 0.012 * L) / (0.025 * L), (Y - float(leaf.y(0.875))) / (0.022 * L))
+    utero = np.clip(1.3 - du + 0.25 * n2 + 0.3 * n1, 0, 1) ** 1.2
+    utero = np.maximum(utero, 0.8 * np.clip(1.15 - du2 + 0.4 * n2, 0, 1) ** 1.5)
+    tono = mix(np.broadcast_to(rosso, X.shape + (3,)), bruno, np.clip(0.15 + 0.6 * n1 + 0.3 * n2, 0, 0.5))
+    C = mix(C, tono, np.clip(1.2 * utero, 0, 1))
+    # ventosa ventrale: anello chiaro con centro più scuro
+    rv = np.hypot(X, Y - yv) / 700.0
+    C = mix(C, bianco, 0.3 * np.exp(-((rv - 0.72) / 0.22) ** 2))
+    C = mix(C, bruno * 0.6, 0.35 * np.exp(-(rv / 0.3) ** 2))
+    # puntini scuri radi
+    pt = (n3 > 0.95).astype(float) * _liscio(0.85 - t, 0.0, 0.3)
+    
+    # margine sottile: un po' più grigio e scuro (si vede il nero dietro, ma solo in parte)
+    C = mix(C, np.array([140.0, 112.0, 82.0]), 0.5 * _liscio(au, 0.84, 1.0))
+
+    # rilievo: solchi radiali al margine, archi, rugosità fine
+    solchi = (0.5 + 0.5 * np.cos(2 * np.pi * (t * 75.0 + 2.5 * n1 + 0.6 * n2))) ** 2 * _liscio(au, 0.75, 0.98) \
+        * (1 - cono)
+    H = 0.08 * solchi + 0.35 * archi + 0.25 * linea + 0.08 * n2 + 0.06 * n3
+    H[au > 1.05] = 0.0
+    return np.clip(C, 0, 255).astype(np.uint8), H.astype(np.float32), (x0, y0, x1, y1)
+
+
+def _immagine(nome, arr, colore=True):
+    """Immagine di Blender dai dati, impacchettata nel .blend (il file resta autonomo)."""
+    from PIL import Image
+    fd, p = tempfile.mkstemp(suffix='.png')
+    os.close(fd)
+    if arr.ndim == 2:
+        a = np.clip(arr, 0, 1)
+        Image.fromarray((a * 65535).astype(np.uint16)).save(p)
+    else:
+        Image.fromarray(arr).save(p)
+    img = bpy.data.images.load(p)
+    img.name = nome
+    img.pack()
+    img.filepath_raw = '//' + nome + '.png'
+    img.colorspace_settings.name = 'sRGB' if colore else 'Non-Color'
+    os.remove(p)
+    return img
+
+
+def materiale_corpo(img_c, img_h, box):
+    """Tessuto opaco: diffusione sotto la superficie (raggi in µm), colore e rilievo dalle immagini dipinte,
+    proiettate dall'alto in coordinate dell'oggetto."""
+    m, nt, out = mat._new('adulto · tegumento')
+    x0, y0, x1, y1 = box
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    tc.location = (-1100, 0)
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.location = (-900, 0)
+    mp.inputs['Scale'].default_value = (1.0 / (x1 - x0), 1.0 / (y1 - y0), 1.0)
+    mp.inputs['Location'].default_value = (-x0 / (x1 - x0), -y0 / (y1 - y0), 0.0)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    tex = []
+    for i, img in enumerate((img_c, img_h)):
+        n = nt.nodes.new('ShaderNodeTexImage')
+        n.location = (-650, 200 - 350 * i)
+        n.image = img
+        n.extension = 'EXTEND'
+        n.interpolation = 'Cubic'
+        nt.links.new(mp.outputs['Vector'], n.inputs['Vector'])
+        tex.append(n)
+    b = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    b.location = (150, 150)
+    nt.links.new(tex[0].outputs['Color'], b.inputs['Base Color'])
+    mat._set(b, 'Subsurface Weight', 1.0)
+    mat._set(b, 'Subsurface Radius', (1.0, 0.78, 0.5))
+    mat._set(b, 'Subsurface Scale', 160.0)                 # µm: un adulto vivo lascia passare luce ai margini
+    mat._set(b, 'Roughness', 0.42)
+    mat._set(b, 'IOR', 1.4)
+    mat._set(b, 'Coat Weight', 0.35)                        # velo di muco: riflessi morbidi
+    mat._set(b, 'Coat Roughness', 0.18)
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.location = (-200, -300)
+    mat._set(bump, 'Strength', 0.6)
+    mat._set(bump, 'Distance', 60.0)
+    nt.links.new(tex[1].outputs['Color'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    nt.links.new(b.outputs['BSDF'], out.inputs['Surface'])
+    m.diffuse_color = (0.85, 0.7, 0.5, 1.0)
+    return m
 
 
 def build(coll, parent=None, seed=3, materials=None, name='Adulto', spines=True, eggs=True):
     rng = np.random.default_rng(seed)
-    M = materials or make_materials()
-    leaf = make_leaf()
+    leaf = make_leaf(seed)
     root = core.empty(name, coll, parent=parent, size=2000)
-    V, F = leaf.mesh(nu=420, nv=320)
-    V = core.surface_bumps(V, F, rng, spacing=260.0, amp=14.0)
-    core.mesh_object('adulto · corpo', V, F, coll, parent=root, material=M['corpo'])
-
-    # ventose, faringe, tasca del cirro
-    parts = []
-    for (ts, xs, R, depth, rim, side) in leaf.suckers[:2]:
-        y = float(leaf.y(ts))
-        zb = float(leaf.z_bot(ts, xs))
-        parts.append(core.torus_mesh((xs, y, zb + 0.36 * R + 60.0), 0.6 * R, 0.36 * R, nu=56, nv=20))
-    tp = 0.945
-    parts.append(core.uv_ellipsoid((0, float(leaf.y(tp)), float(leaf.mid_z(tp, 0, -0.1))), (300.0, 380.0, 260.0)))
-    V, F = core.join_arrays(parts)
-    core.mesh_object('adulto · ventose e faringe', V, F, coll, parent=root, material=M['muscolo'])
-    a = np.array([150.0, float(leaf.y(0.849)), float(leaf.mid_z(0.849, 150, 0.3))])
-    b = np.array([420.0, float(leaf.y(0.806)), float(leaf.mid_z(0.806, 420, 0.45))])
-    V, F = core.tube(core.smooth_path(np.stack([a, 0.5 * (a + b) + [80, 0, 0], b]), 20),
-                     np.linspace(170, 260, 20), nv=16)
-    core.mesh_object('adulto · tasca del cirro', V, F, coll, parent=root, material=M['cirro'])
-
-    # intestino
-    (V, F), n = caeca(leaf, rng)
-    ob = core.mesh_object('adulto · intestino', V, F, coll, parent=root, material=M['intestino'])
-    ob['nodi'] = n
-
-    # testicoli (anteriore e posteriore), ovario, ghiandola di Mehlis
-    def field_t(tlo, thi):
-        return lambda t, x, w: abs(x) < 0.58 * w * math.sin(math.pi * (t - tlo) / (thi - tlo)) ** 0.35
-    tA = (0.45, 0.63)
-    tB = (0.25, 0.45)
-    VA, FA = branched_organ(leaf, rng, *tA, field_t(*tA), (0.0, float(leaf.y(0.54))), 1300, 115.0, 900.0, 150.0,
-                            50.0, 165.0, -0.15)
-    VB, FB = branched_organ(leaf, rng, *tB, field_t(*tB), (0.0, float(leaf.y(0.35))), 1300, 115.0, 900.0, 150.0,
-                            50.0, 165.0, -0.15)
-    V, F = core.join_arrays([(VA, FA), (VB, FB)])
-    core.mesh_object('adulto · testicoli', V, F, coll, parent=root, material=M['testicoli'])
-    to = (0.645, 0.73)
-    V, F = branched_organ(leaf, rng, *to, lambda t, x, w: 0.04 * w < x < 0.42 * w,
-                          (0.12 * float(leaf.w(0.665)), float(leaf.y(0.665))), 320, 95.0, 700.0, 120.0,
-                          45.0, 130.0, -0.25, h=22.0)
-    core.mesh_object('adulto · ovario', V, F, coll, parent=root, material=M['ovario'])
-    tm = 0.655
-    mehlis = np.array([0.0, float(leaf.y(tm)), float(leaf.mid_z(tm, 0, -0.1))])
-    V, F = core.uv_ellipsoid(mehlis, (380.0, 320.0, 260.0), nu=20, nv=28)
-    core.mesh_object('adulto · ghiandola di Mehlis', V, F, coll, parent=root, material=M['mehlis'])
-
-    # vitellarie: follicoli nei campi laterali e, dietro ai testicoli, su tutta la larghezza
-    pts = _sample_in(leaf, rng, 4200, 0.025, 0.815,
-                     lambda t, x, w: abs(x) > 0.62 * w or t < 0.22, margin=180.0)
-    t = leaf.t_of_y(pts[:, 1])
-    z = leaf.mid_z(t, pts[:, 0], rng.uniform(-0.55, 0.55, len(pts)))
-    P = np.stack([pts[:, 0], pts[:, 1], z], -1)
-    sph = core.uv_ellipsoid((0, 0, 0), (1.0, 1.0, 1.0), nu=8, nv=12)
-    tmpl = core.mesh_object('forma · follicolo vitellino', sph[0], sph[1], coll, material=M['vitellarie'])
-    tmpl.location = (-30000, 0, 0)
-    tmpl.hide_render = True
-    rot = rng.uniform(0, 2 * math.pi, (len(P), 3))
-    pc = core.point_cloud('adulto · vitellarie', coll, P, parent=root, rot=rot,
-                          scl=rng.uniform(75.0, 125.0, len(P)), ph=np.zeros(len(P)))
-    gn.add_instancer(pc, tmpl)
-    # dotti vitellini trasversi
-    ducts = []
-    for sgn in (-1, 1):
-        xs = np.linspace(sgn * 0.66 * float(leaf.w(tm)), 0, 30)
-        ys = np.full(30, float(leaf.y(tm))) + 120 * np.sin(np.linspace(0, np.pi, 30))
-        Pd = np.stack([xs, ys, leaf.mid_z(tm, xs, -0.05)], -1)
-        ducts.append(core.tube(core.smooth_path(Pd, 40), 70.0, nv=10))
-    V, F = core.join_arrays(ducts)
-    core.mesh_object('adulto · dotti vitellini', V, F, coll, parent=root, material=M['vitellarie'])
-
-    # utero con le uova
-    Pu, Ru = uterus_path(leaf, rng)
-    V, F = core.tube(Pu, Ru, nv=14)
-    core.mesh_object('adulto · utero', V, F, coll, parent=root, material=M['utero'])
-    if eggs:
-        k = 3000
-        idx = rng.integers(0, len(Pu), k)
-        Tn, Nn, Bn = core.frames_along(Pu)
-        ang = rng.uniform(0, 2 * math.pi, k)
-        rad = np.sqrt(rng.uniform(0, 1, k)) * Ru[idx] * 0.7
-        E = Pu[idx] + (np.cos(ang) * rad)[:, None] * Nn[idx] + (np.sin(ang) * rad)[:, None] * Bn[idx]
-        egg = core.uv_ellipsoid((0, 0, 0), (0.5 * 0.56, 0.5, 0.5 * 0.56), nu=10, nv=14)
-        tmpl = core.mesh_object('forma · uovo nell\'utero', egg[0], egg[1], coll, material=M['uova'])
-        tmpl.location = (-30000, 2000, 0)
-        tmpl.hide_render = True
-        pc = core.point_cloud('adulto · uova', coll, E, parent=root, rot=rng.uniform(0, 2 * math.pi, (k, 3)),
-                              scl=rng.uniform(125.0, 150.0, k), ph=np.zeros(k))
-        gn.add_instancer(pc, tmpl)
+    V, F = leaf.mesh(nu=560, nv=360)
+    C, H, box = dipingi(leaf, rng)
+    M = materials or make_materials()
+    corpo = materiale_corpo(_immagine('adulto · colore', C), _immagine('adulto · rilievo', H, colore=False), box)
+    core.mesh_object('adulto · corpo', V, F, coll, parent=root, material=corpo)
 
     if spines:
+        # spine del tegumento: invisibili da lontano, brillano da vicino (nel video a 0:41–0:51)
         sV, sF = spine_mesh(50.0, 38.0, points=12)
         tmpl = core.mesh_object('forma · spina a più punte', sV, sF, coll, smooth=False, material=M['spine'])
         tmpl.location = (-30000, -2000, 0)
         tmpl.hide_render = True
-        rings = [(t, 260) for t in np.linspace(0.835, 0.975, 34)]
-        p, rot, scl, ph, _ = spine_points(leaf, rng, rings=rings, scattered=22000, scatter_t=(0.02, 0.84),
+        rings = [(t, 240) for t in np.linspace(T_GP - 0.005, 0.975, 30)]
+        p, rot, scl, ph, _ = spine_points(leaf, rng, rings=rings, scattered=24000, scatter_t=(0.02, T_GP),
                                           scatter_density=lambda t, ph: 0.25 + 0.75 * t ** 1.5,
                                           avoid=[(s[0], s[1], s[2] * 0.6) for s in leaf.suckers], tilt=0.5,
                                           size=(0.7, 1.05), ring_jitter=0.0016)
         pc = core.point_cloud('adulto · spine', coll, p, parent=root, rot=rot, scl=scl, ph=ph)
         gn.add_instancer(pc, tmpl)
     root['lunghezza_um'] = L
+    gp = leaf.surface(np.array(T_GP), np.array(-np.pi / 2))
+    root['poro_genitale'] = [float(gp[0]), float(gp[1]), float(gp[2])]
     return root, leaf
 
 
 def make_materials():
     return {
-        'corpo': mat.tissue('adulto · tessuto', density=0.0006, color=(0.8, 0.74, 0.64), roughness=0.35, gloss=0.6,
-                            absorption=(0.74, 0.64, 0.5), granules=(70.0, 1.2), rim=(0.012, (0.9, 0.85, 0.76), 0.3)),
-        'muscolo': mat.organ('adulto · muscolo', density=0.0018, color=(0.88, 0.82, 0.74),
-                             absorption=(0.8, 0.7, 0.58)),
-        'cirro': mat.organ('adulto · tasca del cirro', density=0.0025, color=(0.92, 0.88, 0.82),
-                           absorption=(0.85, 0.78, 0.68)),
-        'intestino': mat.organ('adulto · intestino', density=0.006, color=(0.3, 0.2, 0.12),
-                               absorption=(0.16, 0.09, 0.05), granules=(60.0, 1.5)),
-        'testicoli': mat.organ('adulto · testicoli', density=0.004, color=(0.95, 0.93, 0.88),
-                               absorption=(0.9, 0.86, 0.78), granules=(40.0, 1.0)),
-        'ovario': mat.organ('adulto · ovario', density=0.004, color=(0.95, 0.9, 0.86), absorption=(0.9, 0.8, 0.74)),
-        'mehlis': mat.organ('adulto · ghiandola di Mehlis', density=0.003, color=(0.95, 0.93, 0.88),
-                            absorption=(0.9, 0.86, 0.78)),
-        'vitellarie': mat.organ('adulto · vitellarie', density=0.007, color=(0.97, 0.92, 0.72),
-                                absorption=(0.92, 0.82, 0.55)),
-        'utero': mat.organ('adulto · utero', density=0.0015, color=(0.9, 0.85, 0.75), absorption=(0.85, 0.75, 0.6)),
-        'uova': mat.organ('adulto · uova', density=0.03, color=(0.7, 0.48, 0.2), absorption=(0.42, 0.24, 0.07)),
-        'spine': mat.translucent('adulto · spine', color=(0.95, 0.92, 0.84), scatter=0.07, roughness=0.35,
-                                 gloss=0.6),
+        'spine': mat.translucent('adulto · spine', color=(0.95, 0.92, 0.84), scatter=0.07, roughness=0.3,
+                                 gloss=0.8),
     }
