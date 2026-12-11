@@ -94,6 +94,26 @@ calcolati una volta e messi in `blender/cache/`.
 Su una CPU a 4 core un fotogramma 1080p a 48 campioni ha richiesto 120–560 s (mediana ~250 s; i più lenti
 sono i primi piani sullo scolice, con il groviglio sfocato dietro): il video intero circa 52 ore. Dopo la correzione dello sfarfallio i primi 300 fotogrammi sono stati rifatti (circa 30 ore).
 
+### Riduzione dello sfarfallio (dopo il render)
+
+Il denoiser di Cycles pulisce ogni fotogramma per conto suo, e il rumore residuo cambia da un
+fotogramma all'altro: in movimento la superficie "ribolle" leggermente. `blender/denoise_temporale.py`
+media ogni fotogramma con i due precedenti e i due successivi, riallineati con il flusso ottico (OpenCV),
+e scarta i pixel dove il vicino non combacia. Così non lascia scie. Il video pubblicato usa questi
+fotogrammi, senza la grana aggiunta in codifica. Richiede circa 25 minuti su 4 core.
+
+```bash
+./bl/bin/pip install opencv-python-headless
+```
+
+```bash
+./bl/bin/python blender/denoise_temporale.py blender/out/fotogrammi blender/out/fotogrammi_dn
+```
+
+```bash
+ffmpeg -framerate 24 -i blender/out/fotogrammi_dn/%04d.png -vf format=yuv420p -c:v libx264 -preset slow -crf 19 -tune film -movflags +faststart taenia_solium_cycles.mp4
+```
+
 ### Limiti (da sapere prima di usarlo a scopo didattico)
 
 - **Uncini**: numero, disposizione e lunghezze rientrano nei valori misurati. Lo **spessore** invece è
