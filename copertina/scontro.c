@@ -21,7 +21,7 @@
 #include "scolice.c"
 #undef main
 
-#define NCS 23
+#define NCS 24
 
 /* ------------------------------------------------------------ scena */
 typedef struct {
@@ -292,9 +292,10 @@ static float sd_head(const Head *h, v3 pw, int nz, float *ht, float *dk) {
          * (deformazione del dominio, nulla dove stanno le ventose), e la
          * distanza e' corretta per lo stiramento locale */
         float rxz = sqrtf(p.x * p.x + p.z * p.z);
-        float e = fmaxf(p.y - 0.15f, 0.f), wr = 1.f - sstep(0.15f, 0.30f, rxz);
-        v3 pb = V(p.x, p.y + 3.0f * wr * e * e, p.z);
-        d = sd_body(pb, 0) / (1.f + 6.0f * wr * e);
+        const float kq = 7.0f;
+        float e = fmaxf(p.y - 0.15f, 0.f), wr = 1.f - sstep(0.15f, 0.32f, rxz);
+        v3 pb = V(p.x, p.y + kq * wr * e * e, p.z);
+        d = sd_body(pb, 0) / (1.f + 2.f * kq * wr * e);
     } else {
         d = sd_body(p, 0);
     }
@@ -532,8 +533,11 @@ int main(int argc, char **argv) {
             float dl = len(ls);
             ls = mul(ls, 1.f / dl);
             float ndl = dot(n, ls);
-            o[18] = ndl > -0.2f ? fmaxf(ndl, 0.f) * s_shadow(ps, ls, 6.f, jit, dl - 0.02f) / (1.f + dl * dl / 0.04f) : 0.f;
+            /* senza caduta: la distanza (canale 23) la applica il compositore,
+             * cosi' l'ampiezza della luce si regola senza rifare il render */
+            o[18] = ndl > -0.2f ? fmaxf(ndl, 0.f) * s_shadow(ps, ls, 6.f, jit, dl - 0.02f) : 0.f;
             o[19] = dl < 0.9f ? s_chord(p, n0, ls) : 0.6f;
+            o[23] = dl;
         }
     }
 

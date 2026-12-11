@@ -18,14 +18,37 @@ import numpy as np
 
 import componi as C
 
+# illuminazione da copertina: la scintilla e' la luce principale calda al
+# centro; due controluce freddi disegnano un bordo azzurro sulle sagome esterne
+# (staccano le teste dal fondo); le luci da dietro restano bianche e il
+# riempimento frontale e' piu' basso per avere contrasto. Il tessuto resta
+# bianco: i colori sono solo delle luci
+C.LIGHT_COL[0] = C.LIGHT_COL[1] = np.array([1.00, 0.97, 0.93], np.float32)
+C.LIGHT_INT[0] = C.LIGHT_INT[1] = 0.60
+# riempimento frontale appena freddo (la luce dell'ambiente): lontano dalla
+# scintilla il tessuto resta bianco, vicino al contatto si scalda
+C.LIGHT_COL[2] = np.array([0.92, 0.97, 1.04], np.float32)
+C.LIGHT_INT[2] = 0.42
+# tessuto un po' meno crema che nella copertina divisa: qui le luci sono gia'
+# colorate e il bianco deve restare bianco
+C.ALB_BODY = np.array([0.86, 0.83, 0.76], np.float32)
+C.ALB_CAV = np.array([0.80, 0.74, 0.68], np.float32)   # fondo ventose: meno rosato
+# ambiente freddo come il fondo: le ombre del tessuto vanno verso il blu-verde,
+# non verso il marrone
+C.AMB = np.array([0.022, 0.029, 0.036], np.float32)
+RIM_COL = np.array([0.40, 0.82, 1.25], np.float32)
+RIM_DIRS = [C.unit([-1.0, 0.30, -0.35]), C.unit([1.0, 0.30, -0.35])]
+# la luce che attraversa il tessuto e quella che rientra in ombra: appena
+# calde (che il rosso passi meglio lo fa gia' l'attenuazione per colore)
+TRANS_COL = np.array([1.00, 0.94, 0.86], np.float32)
+# attenuazione per la luce delle key che passa nel collo: meno selettiva di
+# SIG_TISSUE, altrimenti i colli controluce diventano arancioni invece che bianchi
+SIG_TRANS = np.array([6.0, 7.0, 8.5], np.float32)
 SHADOW_WARM = np.array([1.00, 0.80, 0.60], np.float32)
-SPARK_COL = np.array([1.00, 0.62, 0.28], np.float32)   # luce della scintilla, calda
-# qui il riempimento frontale fa quasi tutta la luce sulle facce: neutro-caldo,
-# cosi' le pieghe in ombra restano color crema e non virano al grigio-blu
-C.LIGHT_COL[2] = np.array([1.00, 0.94, 0.86], np.float32)
+SPARK_COL = np.array([1.00, 0.58, 0.24], np.float32)   # luce della scintilla, arancio
 
 
-def background(ow, oh, rng):
+def background(ow, oh, rng, neb=1.0):
     """Nebulosa scura blu-verde con polvere e bokeh."""
     def octave_noise(scale):
         scale *= ow / 3840   # stesse nubi a ogni risoluzione
@@ -43,7 +66,7 @@ def background(ow, oh, rng):
     shape = 0.55 + 0.45 * (np.abs(xx - 0.5) * 1.6) + 0.35 * (1 - yy)
     vign = np.clip(1.15 - 1.1 * ((xx - 0.5) ** 2 * 1.6 + (yy - 0.45) ** 2 * 2.2), 0, 1)
     base = np.array([0.0035, 0.0085, 0.013], np.float32)
-    teal = np.array([0.050, 0.180, 0.200], np.float32)
+    teal = np.array([0.050, 0.180, 0.200], np.float32) * neb
     deep = np.array([0.010, 0.030, 0.060], np.float32)
     bg = base + (teal * n[..., None] + deep * (1 - n[..., None]) * 0.5) * (shape * vign)[..., None]
     # bokeh: dischi morbidi, pochi grandi e molti piccoli
@@ -61,7 +84,7 @@ def background(ow, oh, rng):
     return bg
 
 
-def sparks(ow, oh, cx, cy, rng, n=300):
+def sparks(ow, oh, cx, cy, rng, n=300, thick=1.0):
     """Scintille: scie che partono dal contatto, con un po' di gravita'."""
     ss = 2  # disegnate al doppio e poi ridotte: bordi morbidi
     W, H = ow * ss, oh * ss
@@ -86,7 +109,7 @@ def sparks(ow, oh, cx, cy, rng, n=300):
         col = np.array([0.55, 0.85, 1.0]) * (1 - hot) + np.array([0.75, 0.95, 1.0]) * hot  # BGR
         col = np.array([col[0] * 0.55, col[1] * 0.85, col[2]], np.float32)
         inten = (0.6 + 2.4 * rng.random() ** 3) * (1.2 - t1)
-        w = max(1, int(round((0.7 + 1.3 * rng.random()) * s)))
+        w = max(1, int(round((0.7 + 1.3 * rng.random()) * s * thick)))
         for k in range(len(pts) - 1):
             f = (k + 1) / (len(pts) - 1)
             p0 = tuple(int(v) for v in pts[k]); p1 = tuple(int(v) for v in pts[k + 1])
@@ -95,7 +118,7 @@ def sparks(ow, oh, cx, cy, rng, n=300):
     # bagliore del punto di contatto
     yy, xx = np.mgrid[0:oh, 0:ow].astype(np.float32)
     r2 = ((xx - cx) ** 2 + (yy - cy) ** 2) / (ow / 1280) ** 2
-    core = 9.0 * np.exp(-r2 / (2 * 5.0 ** 2)) + 1.6 * np.exp(-r2 / (2 * 16.0 ** 2)) + 0.22 * np.exp(-r2 / (2 * 70.0 ** 2))
+    core = 9.0 * np.exp(-r2 / (2 * 5.0 ** 2)) + 1.2 * np.exp(-r2 / (2 * 16.0 ** 2)) + 0.12 * np.exp(-r2 / (2 * 70.0 ** 2))
     flash = core[..., None] * np.array([0.55, 0.80, 1.0], np.float32)  # BGR, bianco caldo
     return can[..., ::-1], flash[..., ::-1]   # in RGB
 
@@ -114,6 +137,9 @@ def render(path, work, args):
     # micro-pieghe, che la farebbe accendere a chiazze. La versione interna di
     # terms() si spegne con una corda enorme
     Ltr = meta[:9].reshape(3, 3)
+    elev = float(meta[9])
+    Vv = C.unit([0.0, np.sin(elev), np.cos(elev)])
+    a_rim = args.rim
     Etr = np.zeros(G.shape[:2] + (3,), np.float32)
     # a strisce: a piena risoluzione (4K x2) i temporanei non stanno in memoria
     for y0 in range(0, G.shape[0], 256):
@@ -121,17 +147,18 @@ def render(path, work, args):
         hook = g[..., 8:9]
         n0 = g[..., 20:23] if G.shape[2] > 22 else g[..., 1:4]
         nl0 = n0 @ Ltr.T
-        sigt = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
+        sigt = SIG_TRANS * (1 - hook) + C.SIG_HOOK * hook
         e = Etr[y0:y0 + 256]
         for i in range(2):
             w = C.sstep(0.3, -0.25, nl0[..., i:i + 1])
-            e += (C.LIGHT_COL[i] * C.LIGHT_INT[i]) * np.exp(-sigt * g[..., 14 + i:15 + i]) * w * (0.35 - 0.15 * hook)
+            e += (TRANS_COL * C.LIGHT_INT[i] * args.trans) * np.exp(-sigt * g[..., 14 + i:15 + i]) * w * (0.35 - 0.15 * hook)
         # nelle zone in ombra il tessuto chiaro e traslucido resta caldo: un
         # poco della luce bloccata rientra per diffusione, calcolata sulla
         # forma liscia (cosi' le ombre non diventano chiazze grigie granulose)
         for i in range(3):
-            e += (C.LIGHT_COL[i] * C.LIGHT_INT[i] * SHADOW_WARM) * (
-                np.clip(nl0[..., i:i + 1], 0, 1) * (1 - g[..., 5 + i:6 + i]) * 0.55 * (1 - hook))
+            lc = (TRANS_COL if i < 2 else C.LIGHT_COL[2] * SHADOW_WARM) * C.LIGHT_INT[i]
+            e += lc * (
+                np.clip(nl0[..., i:i + 1], 0, 1) * (1 - g[..., 5 + i:6 + i]) * args.shadowfill * (1 - hook))
         e *= g[..., 0:1]
     G[..., 14:16] = 1e3
     T = C.terms(G, meta)
@@ -143,7 +170,18 @@ def render(path, work, args):
         hook = g[..., 8:9]
         sig = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
         trans = np.exp(-sig * g[..., 19:20]) * C.sstep(0.6, 0.0, g[..., 19:20])
-        T["E"][y0:y0 + 256] += SPARK_COL * args.spark * (g[..., 18:19] + 0.35 * trans)
+        # caduta con la distanza dalla scintilla (canale 23): stretta, cosi'
+        # scalda le facce interne vicine al contatto e lascia bianco il resto
+        dl = g[..., 23:24] if G.shape[2] > 23 else 0.0
+        att = 1.0 / (1.0 + dl * dl / args.sparkfall)
+        T["E"][y0:y0 + 256] += SPARK_COL * args.spark * att * (g[..., 18:19] + 0.35 * trans)
+        # controluce freddo: solo di taglio (fresnel sulla forma liscia).
+        # Va nel termine speculare: non passa dalla diffusione sottopelle,
+        # cosi' il bordo resta netto, e non prende il colore del tessuto
+        n0 = g[..., 20:23] if G.shape[2] > 22 else g[..., 1:4]
+        fres = 1 - np.clip(n0 @ Vv, 0, 1)[..., None]
+        r = sum(np.clip(n0 @ Lr, 0, 1)[..., None] for Lr in RIM_DIRS)
+        T["S"][y0:y0 + 256] += RIM_COL * a_rim * fres ** args.rimpow * r * g[..., 0:1] * (1 - 0.6 * hook)
     del G
     T = C.downsample(T, work)
     W = work[0]
@@ -163,21 +201,69 @@ def render(path, work, args):
     return P, a
 
 
+def grade(img, a, ow, oh):
+    """Resa da copertina: contrasto locale, curva a S, saturazione, vignetta."""
+    s = ow / 1280
+    # contrasto locale ("chiarezza"): stacca pieghe e volumi senza toccare i neri
+    if a.clarity > 0:
+        lum = img.mean(axis=2, keepdims=True)
+        loc = cv2.GaussianBlur(lum, (0, 0), 14 * s)[..., None]
+        img = img + a.clarity * (lum - loc) * np.clip(lum * 2.5, 0, 1)
+    # curva a S attorno a 0.45
+    if a.contrast > 0:
+        x = np.clip(img, 0, 1)
+        sc = x * x * (3 - 2 * x)
+        img = img * (1 - a.contrast) + sc * a.contrast
+    # saturazione
+    lum = (img * np.array([0.2126, 0.7152, 0.0722], np.float32)).sum(axis=2, keepdims=True)
+    img = lum + (img - lum) * a.sat
+    # viraggio: ombre verso il blu-verde del fondo, luci appena calde; le zone
+    # scure del tessuto diventano ombra fredda invece che marrone sporco
+    if a.split > 0:
+        t = C.sstep(0.08, 0.65, lum)
+        cool = np.array([0.86, 1.00, 1.10], np.float32)
+        warm = np.array([1.05, 1.00, 0.93], np.float32)
+        img = img * (1 + a.split * (cool * (1 - t) + warm * t - 1))
+    # vignetta: angoli piu' scuri, centro intatto
+    yy, xx = np.mgrid[0:oh, 0:ow].astype(np.float32)
+    r2 = ((xx / ow - 0.5) * 1.25) ** 2 + ((yy / oh - 0.48) * 1.0) ** 2
+    img = img * (1 - a.vignette * C.sstep(0.10, 0.42, r2))[..., None]
+    return np.clip(img, 0, None)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene")
     ap.add_argument("--out", required=True)
     ap.add_argument("--size", default="1280x720")
     ap.add_argument("--work", type=float, default=2.0)
-    ap.add_argument("--exposure", type=float, default=0.50)
+    ap.add_argument("--exposure", type=float, default=0.75)
     ap.add_argument("--sss", type=float, default=1.0)
     ap.add_argument("--dof", type=float, default=1.0)
-    ap.add_argument("--spark", type=float, default=1.5, help="intensita' della luce della scintilla")
+    ap.add_argument("--spark", type=float, default=6.0, help="intensita' della luce della scintilla")
     ap.add_argument("--grain", type=float, default=0.012)
     ap.add_argument("--sharpen", type=float, default=0.35)
     ap.add_argument("--seed", type=int, default=11)
+    ap.add_argument("--rim", type=float, default=6.0, help="intensita' del controluce freddo")
+    ap.add_argument("--keys", type=float, default=0.40, help="luci bianche da dietro")
+    ap.add_argument("--fill", type=float, default=0.12, help="riempimento frontale")
+    ap.add_argument("--shadowfill", type=float, default=0.03, help="luce calda che rientra in ombra")
+    ap.add_argument("--trans", type=float, default=2.2, help="luce delle key che passa nel tessuto sottile")
+    ap.add_argument("--sparkfall", type=float, default=0.15, help="raggio^2 della caduta della luce della scintilla")
+    ap.add_argument("--rimpow", type=float, default=3.0, help="quanto e' stretto il controluce")
+    ap.add_argument("--clarity", type=float, default=0.35)
+    ap.add_argument("--contrast", type=float, default=0.50)
+    ap.add_argument("--sat", type=float, default=1.30)
+    ap.add_argument("--vignette", type=float, default=0.45)
+    ap.add_argument("--split", type=float, default=0.8, help="viraggio ombre fredde / luci calde")
+    ap.add_argument("--nebula", type=float, default=1.8, help="luminosita' della nebulosa")
+    ap.add_argument("--nsparks", type=int, default=360)
+    ap.add_argument("--sparkw", type=float, default=1.6, help="spessore delle scie delle scintille")
+    ap.add_argument("--halo", type=float, default=1.0, help="alone caldo nel fondo dietro il contatto")
     a = ap.parse_args()
 
+    C.LIGHT_INT[0] = C.LIGHT_INT[1] = a.keys
+    C.LIGHT_INT[2] = a.fill
     ow, oh = (int(x) for x in a.size.split("x"))
     work = (int(round(ow * a.work)), int(round(oh * a.work)))
     P, alpha = render(a.scene, work, a)
@@ -190,8 +276,15 @@ def main():
     rng = np.random.default_rng(a.seed)
     fx, fy = (float(v) for v in open(a.scene + ".txt").read().split())
     cx, cy = fx * ow, fy * oh
-    bg = background(ow, oh, rng)
-    sp, flash = sparks(ow, oh, cx, cy, rng)
+    bg = background(ow, oh, rng, a.nebula)
+    # alone caldo dietro il contatto: il centro della copertina e' la parte
+    # calda, i bordi restano freddi
+    if a.halo > 0:
+        yy, xx = np.mgrid[0:oh, 0:ow].astype(np.float32)
+        r2 = ((xx - cx) ** 2 + ((yy - cy) * 1.25) ** 2) / ow ** 2
+        bg = bg + a.halo * (np.exp(-r2 / (2 * 0.13 ** 2)) * 0.35 + np.exp(-r2 / (2 * 0.05 ** 2)) * 0.65)[..., None] \
+            * np.array([0.60, 0.24, 0.06], np.float32)
+    sp, flash = sparks(ow, oh, cx, cy, rng, a.nsparks, a.sparkw)
     img = P + bg * (1 - alpha)
     # alone delle scintille e del lampo
     glow = sp + flash
@@ -199,6 +292,7 @@ def main():
     img = img + sp + flash + glow_wide
 
     img = C.aces(np.maximum(img, 0) * a.exposure) ** (1 / 2.2)
+    img = grade(img, a, ow, oh)
     if a.sharpen > 0:
         img = img + a.sharpen * (img - cv2.GaussianBlur(img, (0, 0), 0.7 * ow / 1280))
     lum = img.mean(axis=2, keepdims=True)
