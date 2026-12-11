@@ -113,30 +113,37 @@ def render(path, work, args):
     # normale della forma senza rilievo (canali 20-22), non con quella delle
     # micro-pieghe, che la farebbe accendere a chiazze. La versione interna di
     # terms() si spegne con una corda enorme
-    hook = G[..., 8:9]
     Ltr = meta[:9].reshape(3, 3)
-    n0 = G[..., 20:23] if G.shape[2] > 22 else G[..., 1:4]
-    nl0 = n0 @ Ltr.T
-    sigt = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
     Etr = np.zeros(G.shape[:2] + (3,), np.float32)
-    for i in range(2):
-        w = C.sstep(0.3, -0.25, nl0[..., i:i + 1])
-        Etr += (C.LIGHT_COL[i] * C.LIGHT_INT[i]) * np.exp(-sigt * G[..., 14 + i:15 + i]) * w * (0.35 - 0.15 * hook)
-    # nelle zone in ombra il tessuto chiaro e traslucido resta caldo: un poco
-    # della luce bloccata rientra per diffusione, calcolata sulla forma liscia
-    # (cosi' le ombre non diventano chiazze grigie granulose)
-    for i in range(3):
-        Etr += (C.LIGHT_COL[i] * C.LIGHT_INT[i] * SHADOW_WARM) * (
-            np.clip(nl0[..., i:i + 1], 0, 1) * (1 - G[..., 5 + i:6 + i]) * 0.55 * (1 - hook))
+    # a strisce: a piena risoluzione (4K x2) i temporanei non stanno in memoria
+    for y0 in range(0, G.shape[0], 256):
+        g = G[y0:y0 + 256]
+        hook = g[..., 8:9]
+        n0 = g[..., 20:23] if G.shape[2] > 22 else g[..., 1:4]
+        nl0 = n0 @ Ltr.T
+        sigt = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
+        e = Etr[y0:y0 + 256]
+        for i in range(2):
+            w = C.sstep(0.3, -0.25, nl0[..., i:i + 1])
+            e += (C.LIGHT_COL[i] * C.LIGHT_INT[i]) * np.exp(-sigt * g[..., 14 + i:15 + i]) * w * (0.35 - 0.15 * hook)
+        # nelle zone in ombra il tessuto chiaro e traslucido resta caldo: un
+        # poco della luce bloccata rientra per diffusione, calcolata sulla
+        # forma liscia (cosi' le ombre non diventano chiazze grigie granulose)
+        for i in range(3):
+            e += (C.LIGHT_COL[i] * C.LIGHT_INT[i] * SHADOW_WARM) * (
+                np.clip(nl0[..., i:i + 1], 0, 1) * (1 - g[..., 5 + i:6 + i]) * 0.55 * (1 - hook))
+        e *= g[..., 0:1]
     G[..., 14:16] = 1e3
     T = C.terms(G, meta)
-    T["E"] = T["E"] + Etr * cov[..., None]
+    T["E"] += Etr
+    del Etr
     # luce della scintilla: diretta (con ombra) e trasmessa nel tessuto sottile
-    hook = G[..., 8:9]
-    sig = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
-    trans = np.exp(-sig * G[..., 19:20]) * C.sstep(0.6, 0.0, G[..., 19:20])
-    Esp = SPARK_COL * args.spark * (G[..., 18:19] + 0.35 * trans)
-    T["E"] = T["E"] + Esp
+    for y0 in range(0, G.shape[0], 256):
+        g = G[y0:y0 + 256]
+        hook = g[..., 8:9]
+        sig = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
+        trans = np.exp(-sig * g[..., 19:20]) * C.sstep(0.6, 0.0, g[..., 19:20])
+        T["E"][y0:y0 + 256] += SPARK_COL * args.spark * (g[..., 18:19] + 0.35 * trans)
     del G
     T = C.downsample(T, work)
     W = work[0]
