@@ -42,6 +42,7 @@ from mathutils import Matrix, Quaternion, Vector  # noqa: E402
 
 from fb import controlli, gn, rig  # noqa: E402
 from fb.moto import integrale, rumore  # noqa: E402
+from fb.stadi import cercaria as m_ce, redia as m_re  # noqa: E402
 
 FPS = 24
 T_TOTAL = 72.0
@@ -55,7 +56,7 @@ TL = dict(
     exit0=6.3, exit1=8.2,
     shed0=14.65, shed1=16.6,
     spor0=16.3, spor1=17.9, sg2=21.8,
-    rx0=21.9, rx1=24.3, rc1=25.6, rg1=28.3,
+    rx0=21.9, rx1=24.3, rc1=25.6, rg1=28.3, rv0=33.2, rv1=34.6,
     cx0=28.4, cx1=30.7, cc1=31.9, sw1=37.3,
     td0=37.65, td1=39.75, ct0=37.9, ct1=40.1, cy0=38.8, cy1=41.5,
     dig0=44.0, ex0=45.8, ex1=48.8, jc1=50.2,
@@ -66,8 +67,8 @@ TL = dict(
 
 # ampiezza dell'inquadratura (µm al centro della scena), interpolata in scala logaritmica
 W_KEYS = [(0.0, 250.0), (6.2, 250.0), (7.6, 380.0), (9.6, 265.0), (TL['spor1'], 265.0), (TL['sg2'], 600.0), (TL['rx0'], 600.0), (TL['rx1'], 640.0),
-          (TL['rc1'], 330.0), (TL['rg1'], 3800.0), (TL['cx0'], 3800.0), (29.6, 2100.0), (TL['cx1'], 2000.0),
-          (TL['cc1'], 1700.0), (TL['sw1'], 1700.0),
+          (TL['rc1'], 330.0), (TL['rg1'], 4900.0), (TL['cx0'], 4900.0), (29.6, 2600.0), (TL['cx1'], 2400.0),
+          (TL['cc1'], 2100.0), (34.5, 1500.0), (TL['sw1'], 1500.0),
           (TL['ct1'], 700.0), (TL['cy1'], 520.0), (TL['ex0'], 520.0), (TL['ex1'], 680.0), (TL['jc1'], 580.0),
           (TL['gr0'], 580.0), (TL['gr3'], 46000.0), (TL['dive0'], 46000.0), (TL['dive1'], 8000.0), (71.0, 250.0),
           (T_TOTAL, 250.0)]
@@ -276,6 +277,83 @@ def tutti(mappa):
 
 def sotto(ob):
     return [o for o in ob.children_recursive if o.type != 'EMPTY']
+
+
+def muta_in_sporocisti(S, E, mir, B_mir, M_S):
+    """Il miracidio, perse le placche ciliate, diventa la sporocisti: chiave di forma 'miracidio' su parete, cavità
+    e resti delle macchie oculari, che nel momento del cambio (TL['spor0']) hanno la forma e il posto del corpo del
+    miracidio e poi si gonfiano nel sacco (fino a TL['spor1'] + 1,4 s).
+
+    Corrispondenza fra le due superfici: stessa frazione s della lunghezza e stesso angolo attorno all'asse (le due
+    forme sono allungate lungo lo stesso asse, Y del modello); la distanza dall'asse si scala con il rapporto fra il
+    raggio del miracidio e quello della parete in quel punto (raggi misurati lanciando raggi dall'esterno verso
+    l'asse, su una griglia 120 × 96), così lo spessore della parete e la cavità restano proporzionati."""
+    from mathutils.bvhtree import BVHTree
+    from scipy.interpolate import RegularGridInterpolator
+    from fb.stadi import sporocisti as m_sp
+
+    def mondo(ob, M_radice, sost=None):
+        """Matrice nel mondo di ob con la radice della gerarchia a M_radice (e sost = {oggetto: matrix_basis})."""
+        if ob.parent is None:
+            return M_radice
+        B = (sost or {}).get(ob, ob.matrix_basis)
+        return mondo(ob.parent, M_radice, sost) @ ob.matrix_parent_inverse @ B
+
+    def vertici(ob):
+        V = np.empty(len(ob.data.vertices) * 3)
+        ob.data.vertices.foreach_get('co', V)
+        return V.reshape(-1, 3)
+
+    def poligoni(ob):
+        return [tuple(p.vertices) for p in ob.data.polygons]
+    corpo = E['miracidio · corpo']
+    radice_m = mir
+    while radice_m.parent is not None:
+        radice_m = radice_m.parent
+    parete = S['sporocisti · parete']
+    M_par = mondo(parete, M_S)
+    T_ = np.array(M_par.inverted() @ mondo(corpo, radice_m.matrix_basis, {mir: B_mir}))
+    Vm = vertici(corpo) @ T_[:3, :3].T + T_[:3, 3]       # il miracidio nel sistema della parete
+    cx, cz = 0.5 * (Vm[:, 0].min() + Vm[:, 0].max()), 0.5 * (Vm[:, 2].min() + Vm[:, 2].max())
+    y0m, y1m = Vm[:, 1].min(), Vm[:, 1].max()
+    Lp = m_sp.L
+    bvh_m = BVHTree.FromPolygons([tuple(v) for v in Vm], poligoni(corpo))
+    Vp = vertici(parete)
+    bvh_p = BVHTree.FromPolygons([tuple(v) for v in Vp], poligoni(parete))
+    sg = np.linspace(0.0, 1.0, 120)
+    fg = np.linspace(-math.pi, math.pi, 97)
+
+    def raggi(bvh, asse):
+        R_ = np.zeros((len(sg), len(fg)))
+        for i, s in enumerate(sg):
+            a = asse(s)
+            for j, f in enumerate(fg):
+                d = Vector((math.cos(f), 0.0, math.sin(f)))
+                hit = bvh.ray_cast(a + 400.0 * d, -d)
+                R_[i, j] = max(400.0 - hit[3], 0.5) if hit[0] is not None else 0.5
+        return RegularGridInterpolator((sg, fg), R_)
+    r_par = raggi(bvh_p, lambda s: Vector(m_sp.axis_point(min(max(s, 0.01), 0.99))))
+    r_mir = raggi(bvh_m, lambda s: Vector((cx, y0m + min(max(s, 0.01), 0.99) * (y1m - y0m), cz)))
+    for nome, ob in S.items():
+        if ob.type != 'MESH' or not any(k in nome for k in ('parete', 'cavità', 'macchie oculari')):
+            continue
+        T2 = np.array(M_par.inverted() @ mondo(ob, M_S))
+        V = vertici(ob) @ T2[:3, :3].T + T2[:3, 3]       # nel sistema della parete
+        s = np.clip((V[:, 1] + Lp / 2) / Lp, 0.0, 1.0)
+        A = m_sp.axis_point(s)
+        dx, dz = V[:, 0] - A[:, 0], V[:, 2] - A[:, 2]
+        f = np.arctan2(dz, dx)
+        k = np.clip(r_mir(np.stack([s, f], -1)) / np.maximum(r_par(np.stack([s, f], -1)), 0.5), 0.15, 3.0)
+        W = np.stack([cx + dx * k, y0m + s * (y1m - y0m), cz + dz * k], -1)
+        iT2 = np.linalg.inv(T2)
+        W = W @ iT2[:3, :3].T + iT2[:3, 3]                # di nuovo nel sistema dell'oggetto
+        ob.data = ob.data.copy()
+        ob.shape_key_add(name='Basis', from_mix=False)
+        kb = ob.shape_key_add(name='miracidio', from_mix=False)
+        kb.data.foreach_set('co', W.astype(np.float32).ravel())
+        for tt, v in ((TL['spor0'], 1.0), (TL['spor1'] + 1.4, 0.0)):
+            kb.value = v
+            kb.keyframe_insert('value', frame=int(round(tt * FPS)) + 1)
 
 
 def muta_in_adulto(G, L_G, L_A):
@@ -507,14 +585,19 @@ def costruisci(o):
     s_in = M0.to_scale()                                  # nell'uovo è contratto: scala diversa sui tre assi
     M_POS = Vector((0.0, 230.0, 0.0))                     # nel sistema dell'uovo: 230 µm davanti
 
+    # nuota ruotando attorno al suo asse (circa un giro ogni 3 s), con l'asse che oscilla appena; mentre perde le
+    # placche rallenta e si ferma: la sporocisti nasce ferma, con la sua forma
+    giro = integrale(lambda t: 2 * math.pi / 3.0 * ramp(t, TL['exit0'], TL['exit0'] + 0.3) *
+                     (1.0 - ramp(t, TL['shed0'], TL['spor0'])), T_TOTAL)
+
     def posa_miracidio(t):
         w = ramp(t, TL['exit0'], TL['exit1'])
         p = p_in.lerp(M_POS, w)
         w_s = ramp(t, TL['exit0'], TL['exit1'] + 0.8)
         s = tuple(lerp(s_in[i], 1.0, w_s) for i in range(3))
-        # nuota ruotando attorno al suo asse (circa un giro ogni 3 s), con l'asse che oscilla appena
-        a = 2 * math.pi / 3.0 * max(0.0, t - TL['exit0']) * (1 - 0.5 * ramp(t, TL['shed0'], TL['spor1']))
-        prec = 0.06 * ramp(t, TL['exit1'], TL['exit1'] + 1.0) * math.sin(2 * math.pi * t / 3.0)
+        a = giro(t)
+        prec = 0.06 * ramp(t, TL['exit1'], TL['exit1'] + 1.0) * (1.0 - ramp(t, TL['shed0'], TL['spor0'])) * \
+            math.sin(2 * math.pi * t / 3.0)
         Rr = rot((0, 0, 1), prec) @ rot((0, 1, 0), a)
         return mat(Rr, p, s)
     R.posa(mir, posa_miracidio)
@@ -549,6 +632,7 @@ def costruisci(o):
     parete_s = sel(S, 'parete', 'macchie', 'cavità')
     cont_s = sel(S, 'redie', 'masse', escludi=('redia 1',))
     red1 = sotto(r1)
+    muta_in_sporocisti(S, E, mir, posa_miracidio(TL['spor0']), mat(RM, C['M'], scala_spor(TL['spor0'])))
     R.svanito(parete_s, [(TL['spor0'], 1.0), (TL['spor1'], 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
     R.svanito(cont_s, [(TL['spor1'], 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
     R.svanito(red1, [(TL['spor1'], 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 0.9, 1.0)])
@@ -561,7 +645,8 @@ def costruisci(o):
     # ---------------------------------------------------------------- redia
     D = carica('05_redia', 'Redia', coll('05 redia'))
     rd = radice(D)
-    s_r0 = float(r1.get('lunghezza_um', 150.0)) / 2000.0 * W_R1.to_scale()[0]
+    L_RD = float(rd.get('lunghezza_um', 2600.0))
+    s_r0 = float(r1.get('lunghezza_um', 150.0)) / L_RD * W_R1.to_scale()[0]
 
     def scala_redia(t):
         return math.exp(lerp(math.log(s_r0), 0.0, ramp(t, TL['rc1'], TL['rg1'])))
@@ -571,54 +656,113 @@ def costruisci(o):
     cerc1 = sotto(c1)
     parete_r = sel(D, 'redia · corpo', 'redia · faringe', 'redia · intestino')
     cont_r = [o for o in tutti(D) if o not in parete_r and o not in cerc1]
-    R.svanito(parete_r, [(TL['rc1'], 1.0), (TL['rc1'] + 0.9, 0.0), (31.5, 0.0), (33.5, 1.0)])
-    R.svanito(cont_r, [(TL['rc1'] + 0.5, 1.0), (TL['rg1'] - 0.3, 0.0), (31.5, 0.0), (33.5, 1.0)])
-    # la cercaria 1 esce dal poro di nascita (lato -X della redia, all'altezza 0,835 L) e si allinea al mondo
+    # la redia resta indietro mentre la cercaria si allontana nuotando: svanisce quando è uscita dall'inquadratura
+    R.svanito(parete_r, [(TL['rc1'], 1.0), (TL['rc1'] + 0.9, 0.0), (TL['rv0'], 0.0), (TL['rv1'], 1.0)])
+    R.svanito(cont_r, [(TL['rc1'] + 0.5, 1.0), (TL['rg1'] - 0.3, 0.0), (TL['rv0'], 0.0), (TL['rv1'], 1.0)])
+    W_RD = mat(R_R1, C['R1'], 1.0)
+    poro_r = Vector(m_re.axis_point(m_re.S_PORE)) + Vector((-float(m_re.radius(m_re.S_PORE)) - 3.0, 0.0, 0.0))
+    C['PORO'] = W_RD @ poro_r                             # la camera si avvicina al poro mentre la cercaria esce
+
+    # ---------------------------------------------------------------- la cercaria esce dal poro di nascita
+    # Corpo e coda scorrono lungo un percorso (modificatore Curva): dentro la redia il percorso è l'asse della
+    # cercaria a riposo, poi piega verso il poro di nascita (lato -X della redia, a 0,835 L), lo attraversa e fuori
+    # va dritto, in avanti e lontano dalla redia. Ogni punto del verme segue il corpo, quindi la coda passa dal poro
+    # e non attraversa la parete. La cercaria non cambia dimensione: è la stessa (scala sc0) dentro e fuori.
     C0 = c1.matrix_basis.copy()
     p0 = C0.to_translation()
-    q0 = C0.to_quaternion()
     sc0 = C0.to_scale()[0]
-    poro = Vector((-187.6, 670.0, -8.6))
-    path = [p0, Vector((-120.0, 630.0, -6.0)), poro, Vector((-330.0, 700.0, -6.0)), Vector((-560.0, 720.0, 0.0))]
-    W_RD = mat(R_R1, C['R1'], 1.0)
-    C['PORO'] = W_RD @ poro                               # la camera si avvicina al poro mentre la cercaria esce
-    q_fin = (W_RD.to_3x3().inverted() @ RM).to_quaternion()
+    a_r = C0.to_3x3().normalized() @ Vector((0.0, 1.0, 0.0))          # asse anteriore, nella redia
+    su_r = R_R1.transposed() @ Vector((0.0, 0.0, 1.0))                 # l'alto del mondo, nella redia
+    Rq = frame_from(a_r, su_r)                                          # col dorso in su, come la cercaria libera
+    c1.matrix_basis = mat(Rq, p0, sc0)
+    for ob in cerc1:
+        for m in ob.modifiers:
+            if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
+                gn.set_input(m, 'Ricciolo', 0.0)
+    y_punta = m_ce.TAIL_BASE - m_ce.TAIL                                # punta della coda (modello, µm)
+    D0 = -y_punta * sc0                                                 # radice dalla punta, lungo il percorso
+    M_CU = mat(Rq, p0 + Rq @ Vector((0.0, y_punta * sc0, 0.0)), 1.0)   # sistema del percorso, nella redia
+    iRq = Rq.transposed()
+    pl = M_CU.inverted() @ poro_r
+    n_l = iRq @ Vector((-1.0, 0.0, 0.0))                                # normale uscente del poro
+    # direzione di nuoto: avanti (+X del mondo, come gli altri stadi) e via dalla redia (-Y)
+    h_l = iRq @ (R_R1.transposed() @ Vector((0.8, -0.6, 0.0)).normalized())
+    h_l.z = 0.0
+    h_l.normalize()
+    Y = Vector((0.0, 1.0, 0.0))
+    t_p = (0.75 * n_l + 0.66 * Y).normalized()                          # attraversa la parete di sbieco
+    A1 = Vector((0.0, D0 + 0.5 * m_ce.L * sc0 + 15.0, 0.0))
+    E0 = pl + 150.0 * t_p + 110.0 * h_l
+    E0.z = pl.z
 
-    def posa_c1(t):
-        u = ramp(t, TL['cx0'], TL['cx1'])
-        p = catmull(path, u)
-        tan = catmull(path, min(u + 0.02, 1.0)) - catmull(path, max(u - 0.02, 0.0))
-        q_path = frame_from(tan if tan.length > 1e-6 else Vector((-1, 0, 0)),
-                            C0.to_3x3() @ Vector((0, 0, 1))).to_quaternion()
-        q = q0.slerp(q_path, ramp(t, TL['cx0'], TL['cx0'] + 0.7))
-        q = q.slerp(q_fin, ramp(t, TL['cx1'] - 0.3, TL['cx1'] + 0.5))
-        s = lerp(sc0, 1.0, ramp(t, TL['cx1'], TL['cx1'] + 0.5))
-        return mat(q.to_matrix(), p, s)
-    R.posa(c1, posa_c1)
-    R.svanito(cerc1, [(TL['rc1'] + 0.5, 1.0), (TL['rg1'] - 0.3, 0.0), (TL['cx1'] + 0.5, 0.0),
-                      (TL['cx1'] + 1.2, 1.0)])
-    W_C1 = W_RD @ posa_c1(TL['cx1'] + 0.5)
-    C['C'] = W_C1.to_translation()
+    def hermite(p, tp, q, tq, n):
+        c = (q - p).length
+        out = []
+        for i in range(1, n + 1):
+            u = i / n
+            h00, h10 = 2 * u ** 3 - 3 * u ** 2 + 1, u ** 3 - 2 * u ** 2 + u
+            h01, h11 = -2 * u ** 3 + 3 * u ** 2, u ** 3 - u ** 2
+            out.append(h00 * p + h10 * c * tp + h01 * q + h11 * c * tq)
+        return out
+    pts = [Y * (A1.y * i / 140.0) for i in range(141)]
+    pts += hermite(A1, Y, pl, t_p, 40)
+    k_poro = len(pts) - 1
+    pts += hermite(pl, t_p, E0, h_l, 40)
+    pts += [E0 + h_l * (8.0 * i) for i in range(1, 500)]
+    S_cu = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        S_cu.append(S_cu[-1] + (b - a).length)
+    s_poro, s_dritto = S_cu[k_poro], S_cu[k_poro + 40]
 
-    # ---------------------------------------------------------------- cercaria libera
+    def sul_percorso(s):
+        i = max(0, min(int(np.searchsorted(S_cu, s)) - 1, len(pts) - 2))
+        f = (s - S_cu[i]) / max(S_cu[i + 1] - S_cu[i], 1e-9)
+        return pts[i].lerp(pts[i + 1], min(max(f, 0.0), 1.0))
+    cu = bpy.data.curves.new('cercaria · percorso di uscita', 'CURVE')
+    cu.dimensions = '3D'
+    cu.twist_mode = 'Z_UP'
+    sp = cu.splines.new('POLY')
+    sp.points.add(len(pts) - 1)
+    for pt, v in zip(sp.points, pts):
+        pt.co = (v.x, v.y, v.z, 1.0)
+        pt.tilt = math.pi / 2                                           # così la sezione non ruota (provato)
+    cu_ob = bpy.data.objects.new('cercaria · percorso di uscita', cu)
+    rd.users_collection[0].objects.link(cu_ob)
+    cu_ob.parent = rd
+    cu_ob.matrix_basis = M_CU
+    cu_ob.hide_render = True
+    cu_ob.hide_viewport = True
+    for ob in cerc1:
+        if ob.type == 'MESH':
+            md = ob.modifiers.new('percorso', 'CURVE')
+            md.object = cu_ob
+            md.deform_axis = 'POS_Y'
+
+    # ---------------------------------------------------------------- nuoto: scatti e pause
+    # A bassi numeri di Reynolds la cercaria non plana: avanza solo mentre la coda batte. Nuota a scatti di 1–2 s
+    # (onda che corre dalla base alla punta, circa 4,5 battiti al secondo, la punta che spazza circa ±50°) con
+    # pause brevi in cui la coda smette di battere e si distende; la velocità segue il battito.
     K = carica('06_cercaria', 'Cercaria', coll('06 cercaria'))
     rk = radice(K)
     CODA = float(rk.get('lunghezza_coda_um', 980.0))
-    # come nelle clip (anima_stadi.m_cercaria): la coda batte a scatti, circa 4 battiti al secondo con la frequenza
-    # che varia del 30 %, onde ampie che a volte arrotolano la punta
-    nf_k, na_k, nc_k = rumore(61, 0.5), rumore(62, 0.7), rumore(63, 0.9)
-    fase_k = integrale(lambda t: 2 * math.pi * 4.0 * (1.0 + 0.3 * nf_k(t)), T_TOTAL)
+    SCATTI = [(TL['cx1'] + 0.15, 32.7, 1.0), (33.1, 34.6, 1.0), (35.0, 36.3, 0.9), (36.7, 37.3, 0.55)]
+
+    def scatto(t):
+        return max(f * ramp(t, a - 0.12, a + 0.12) * (1.0 - ramp(t, b - 0.18, b + 0.18)) for a, b, f in SCATTI)
+    nf_k, na_k, nc_k, nv_k, nh_k = rumore(61, 0.5), rumore(62, 0.7), rumore(63, 0.9), rumore(66, 0.6), \
+        rumore(67, 1.6)
+    fase_k = integrale(lambda t: 2 * math.pi * 4.5 * (1.0 + 0.15 * nf_k(t)) * (0.2 + 0.8 * scatto(t)), T_TOTAL)
 
     def angolo_k(t):
-        return 2.3 + 0.5 * na_k(t)
+        return 0.08 + scatto(t) * (1.05 + 0.2 * na_k(t))
 
     def ricciolo_k(t):
-        return 0.6 * nc_k(t)
+        return 0.12 * nc_k(t) * (0.4 + 0.6 * scatto(t))
 
     def onda_libera(ob, m):
         gn.set_input(m, 'Velocità', 0.0)
-        gn.set_input(m, "Lunghezza d'onda", 0.8 * CODA)
-        gn.set_input(m, 'Inviluppo', 0.5)
+        gn.set_input(m, "Lunghezza d'onda", 1.0 * CODA)
+        gn.set_input(m, 'Inviluppo', 0.3)
         R.ingresso(ob, m, 'Fase', lambda t: 1.3 + fase_k(t))
     for ob in sel(K, 'coda', 'papille'):
         for m in ob.modifiers:
@@ -626,45 +770,109 @@ def costruisci(o):
                 onda_libera(ob, m)
                 R.ingresso(ob, m, 'Angolo', angolo_k)
                 R.ingresso(ob, m, 'Ricciolo', ricciolo_k)
-    # la coda della cercaria 1 comincia a battere mentre esce dal poro e arriva, nell'istante del cambio di
-    # modello, alla stessa forma e alla stessa fase della coda della cercaria libera: stesso gruppo di nodi e
-    # stessa geometria, quindi nella dissolvenza incrociata non si vedono due code
-    t_cambio = TL['cx1'] + 0.5
+    # la coda della cercaria 1 resta quasi dritta finché è nella redia e comincia a battere quando la punta è
+    # fuori (TL['cx1']); nell'istante del cambio di modello ha la stessa forma e la stessa fase della cercaria libera
+    t_cambio = TL['cx1'] + 0.6
     for ob in cerc1:
         for m in ob.modifiers:
             if m.type == 'NODES' and m.node_group and m.node_group.name.startswith('Flessione'):
                 onda_libera(ob, m)
-                for n, fn in (('Angolo', angolo_k), ('Ricciolo', ricciolo_k)):
-                    v0 = gn.get_input(m, n)
-                    R.ingresso(ob, m, n, lambda t, v0=v0, fn=fn: lerp(v0, fn(t), ramp(t, TL['cx0'], t_cambio)))
-    # il corpo rincula contro ogni colpo di coda e rolla avanti e indietro (come nelle clip); parte da zero
-    # nell'istante del cambio, quando la posa coincide con la cercaria 1, e si calma prima che la coda si stacchi
+                v0 = gn.get_input(m, 'Angolo')
+                R.ingresso(ob, m, 'Angolo', lambda t, v0=v0: lerp(lerp(v0, 0.06, ramp(t, TL['cx0'], TL['cx0'] + 0.6)),
+                                                                angolo_k(t), ramp(t, TL['cx1'], TL['cx1'] + 0.3)))
+                R.ingresso(ob, m, 'Ricciolo', lambda t: ricciolo_k(t) * ramp(t, TL['cx1'], TL['cx1'] + 0.3))
+
+    # velocità lungo il percorso e poi in acqua (µm/s): spinta costante mentre si strizza fuori dal poro, poi gli
+    # scatti; la spinta è scelta perché la punta della coda sia fuori dal poro in TL['cx1']
+    V_NUOTO = 800.0
+
+    def v_nuoto(t):
+        return V_NUOTO * scatto(t) * (1.0 + 0.15 * nv_k(t))
+    dt_ = 1.0 / 240.0
+    tg = np.arange(TL['cx0'], T_TOTAL + dt_, dt_)
+    spinta = np.array([ramp(t, TL['cx0'], TL['cx0'] + 0.5) * (1.0 - ramp(t, TL['cx1'], TL['cx1'] + 0.3))
+                       for t in tg])
+    nuoto_v = np.array([v_nuoto(t) * ramp(t, TL['cx1'], TL['cx1'] + 0.3) for t in tg])
+    i1 = int(round((TL['cx1'] - TL['cx0']) / dt_))
+    V_SPINTA = (s_poro + 50.0 - np.sum(nuoto_v[:i1]) * dt_) / (np.sum(spinta[:i1]) * dt_)
+    d_g = np.concatenate([[0.0], np.cumsum((V_SPINTA * spinta + nuoto_v)[:-1]) * dt_])
+
+    def avanza(t):                                    # distanza percorsa dalla punta della coda (µm)
+        return float(np.interp(t, tg, d_g))
+    assert avanza(t_cambio) > s_dritto + 10.0, 'al cambio di modello la cercaria non è ancora sul tratto dritto'
+    print('cercaria: spinta %.0f µm/s, poro a %.0f µm, al cambio %.0f µm (tratto dritto da %.0f)' %
+          (V_SPINTA, s_poro, avanza(t_cambio), s_dritto))
+    Wc = W_RD @ M_CU
+
+    # nel sistema del percorso la cercaria sta sull'asse Y: la radice ha la rotazione del percorso (Rq, già in M_CU)
+    R.posa(c1, lambda t: M_CU @ mat(None, (0.0, D0 + avanza(t), 0.0), sc0))
+    R.svanito(cerc1, [(TL['rc1'] + 0.5, 1.0), (TL['rg1'] - 0.3, 0.0), (t_cambio - 0.1, 0.0), (t_cambio + 0.15, 1.0)])
+
+    # in acqua: posizione dal percorso nel momento del cambio, poi integrata con la velocità e una rotta che
+    # cambia piano; l'orientamento è quello della fine del percorso (stesso dorso), girato attorno all'alto
+    up_w = (W_RD.to_3x3() @ Rq) @ Vector((0.0, 0.0, 1.0))
+    h_w = ((W_RD.to_3x3() @ Rq) @ h_l).normalized()
+    P_cambio = Wc @ sul_percorso(D0 + avanza(t_cambio))
+
+    def rotta(t):
+        return 0.35 * (nh_k(t) - nh_k(t_cambio)) * ramp(t, t_cambio, t_cambio + 1.5)
+    tw = np.arange(t_cambio, T_TOTAL + dt_, dt_)
+    passi = [rot(up_w, rotta(t)) @ h_w * (v_nuoto(t) * dt_) for t in tw]
+    P_w = [P_cambio]
+    for p_ in passi[:-1]:
+        P_w.append(P_w[-1] + p_)
+    P_w = np.array([tuple(v) for v in P_w])
+
+    def pos_libera(t):
+        if t <= t_cambio:
+            return P_cambio.copy()
+        return Vector([float(np.interp(t, tw, P_w[:, i])) for i in range(3)])
+
+    def corpo_w(t):                                   # dove sta il corpo della cercaria, nel mondo
+        if t < t_cambio:
+            return Wc @ sul_percorso(D0 + avanza(t))
+        return pos_libera(t)
+    C['corpo_c'] = corpo_w
+    t_ferma = SCATTI[-1][1] + 0.3
+
+    # il corpo rincula contro ogni colpo di coda (imbardata attorno a un perno sulla coda) e rolla appena
     yb_k = float(rk.get('base_coda_y', -132.0))
     perno_k = Vector((0.0, yb_k - 0.25 * CODA, 0.0))
     p1_k, roll_k = rumore(65, 1.1), rumore(64, 0.9)
 
     def nuoto(t):
-        w = ramp(t, t_cambio, t_cambio + 1.0) * (1.0 - ramp(t, TL['td0'] - 1.0, TL['td0']))
-        yaw = 0.45 * (1.0 + 0.3 * na_k(t)) * math.sin(fase_k(t) + 1.3)
-        Rk = rot((1, 0, 0), 0.2 * p1_k(t)) @ rot((0, 1, 0), 0.5 * roll_k(t)) @ rot((0, 0, 1), yaw)
+        w = ramp(t, t_cambio, t_cambio + 0.8) * (1.0 - ramp(t, TL['td0'] - 0.8, TL['td0']))
+        yaw = 0.3 * angolo_k(t) * math.sin(fase_k(t) + 1.3)
+        Rk = rot((1, 0, 0), 0.12 * p1_k(t)) @ rot((0, 1, 0), 0.35 * roll_k(t)) @ rot((0, 0, 1), yaw)
         Rk = Quaternion().slerp(Rk.to_quaternion(), w).to_matrix()
         return mat(None, perno_k) @ mat(Rk) @ mat(None, -perno_k)
-    R.posa(rk, lambda t: mat(RM, C['C'], 1.0) @ nuoto(t))
+    R.posa(rk, lambda t: mat(frame_from(rot(up_w, rotta(t)) @ h_w, up_w), pos_libera(t), sc0) @ nuoto(t))
     coda = sel(K, 'coda', 'papille')
     corpo_k = [o for o in tutti(K) if o not in coda and not o.hide_render]
-    # il corpo si arrotonda attorno a un perno (figlio della radice)
-    perno = bpy.data.objects.new('cercaria · perno del corpo', None)
-    rk.users_collection[0].objects.link(perno)
-    perno.parent = rk
-    for ob in corpo_k:
-        Mw = ob.matrix_basis.copy()
-        ob.parent = perno
-        ob.matrix_parent_inverse = Matrix.Identity(4)
-        ob.matrix_basis = Mw
-    # il disco (280 × 250 × 80 µm) si contrae verso la sfera della cisti (230 µm): più corto, più spesso
-    R.posa(perno, lambda t: mat(None, (0, 0, 0), (lerp(1.0, 0.94, ramp(t, TL['ct0'], TL['ct1'])),
-                                                  lerp(1.0, 0.84, ramp(t, TL['ct0'], TL['ct1'])),
-                                                  lerp(1.0, 1.9, ramp(t, TL['ct0'], TL['ct1'])))))
+    # perduta la coda il corpo si arrotonda: chiave di forma 'sfera' sul corpo e sul tegumento. Ogni punto va sulla
+    # sfera nella direzione che ha nel disco normalizzato (diviso per i semiassi), così la superficie si distribuisce
+    # in modo uniforme; raggio 92 µm nel mondo, appena dentro il guscio che cresce attorno (vedi metacercaria)
+    c_k, semi_k = None, None
+    for ob in sorted(corpo_k, key=lambda o: 'tegumento' in o.name):
+        if ob.type != 'MESH':
+            continue
+        V = np.empty(len(ob.data.vertices) * 3)
+        ob.data.vertices.foreach_get('co', V)
+        V = V.reshape(-1, 3)
+        if c_k is None:                                   # il corpo detta centro e semiassi anche al tegumento
+            c_k, semi_k = V.mean(0), (V.max(0) - V.min(0)) / 2
+        U = (V - c_k) / semi_k
+        r_s = 92.0 / sc0 * (1.04 if 'tegumento' in ob.name else 1.0)
+        S_ = c_k + r_s * U / np.linalg.norm(U, axis=1, keepdims=True).clip(1e-6)
+        ob.data = ob.data.copy()
+        ob.shape_key_add(name='Basis', from_mix=False)
+        kb = ob.shape_key_add(name='sfera', from_mix=False)
+        kb.data.foreach_set('co', S_.astype(np.float32).ravel())
+        for tt, v in ((TL['ct0'], 0.0), (TL['ct1'], 1.0)):
+            kb.value = v
+            kb.keyframe_insert('value', frame=int(round(tt * FPS)) + 1)
+    # la cisti si forma attorno al centro del corpo, dove la cercaria si è fermata
+    C['C'] = pos_libera(t_ferma) + frame_from(rot(up_w, rotta(t_ferma)) @ h_w, up_w) @ Vector(c_k * sc0)
     base = Vector((0.0, float(rk.get('base_coda_y', -132.0)), 0.0))
     for ob in coda:
         B = ob.matrix_basis.copy()
@@ -674,8 +882,8 @@ def costruisci(o):
             return mat(None, base + Vector((0.0, -260.0 * w, 30.0 * w))) @ \
                 mat(rot((0, 0, 1), 0.7 * w)) @ mat(None, -base) @ B
         R.posa(ob, posa_coda)
-    R.svanito(coda, [(TL['cx1'] + 0.5, 1.0), (TL['cx1'] + 1.2, 0.0), (TL['td0'] + 1.0, 0.0), (TL['td1'] + 0.6, 1.0)])
-    R.svanito(corpo_k, [(TL['cx1'] + 0.5, 1.0), (TL['cx1'] + 1.2, 0.0), (TL['cy0'] + 1.0, 0.0), (TL['cy1'], 1.0)])
+    R.svanito(coda, [(t_cambio - 0.1, 1.0), (t_cambio + 0.15, 0.0), (TL['td0'] + 1.0, 0.0), (TL['td1'] + 0.6, 1.0)])
+    R.svanito(corpo_k, [(t_cambio - 0.1, 1.0), (t_cambio + 0.15, 0.0), (TL['cy0'] + 1.0, 0.0), (TL['cy1'], 1.0)])
 
     # ---------------------------------------------------------------- metacercaria
     Mt = carica('07_metacercaria', 'Metacercaria', coll('07 metacercaria'))
@@ -684,8 +892,9 @@ def costruisci(o):
     # è a -Z del modello, che qui va a +X del mondo: la giovane esce in avanti
     RC = Matrix(((0.0, 0.0, -1.0), (0.0, -1.0, 0.0), (-1.0, 0.0, 0.0)))
     P0 = C['C'].copy()
-    R.posa(rm, lambda t: mat(RC, P0, lerp(1.15, 1.0, ramp(t, TL['cy0'], TL['cy1']))))
-    R.addensa(tutti(Mt), lambda t: lerp(1.15, 1.0, ramp(t, TL['cy0'], TL['cy1'])))
+    # il guscio è secreto dal corpo già arrotondato: compare aderente al corpo e si ispessisce verso l'esterno
+    R.posa(rm, lambda t: mat(RC, P0, lerp(0.82, 1.0, ramp(t, TL['cy0'], TL['cy1']))))
+    R.addensa(tutti(Mt), lambda t: lerp(0.82, 1.0, ramp(t, TL['cy0'], TL['cy1'])))
     dentro = sotto(Mt['metacercaria · giovane'])
     esterna = sel(Mt, 'parete esterna')                  # guscio bruno, alone e velo di fibrille
     interna = sel(Mt, 'cisti interna')
@@ -827,8 +1036,20 @@ def costruisci(o):
         rad.data.keyframe_insert('energy', frame=f)
     hfov_t = math.tan(math.radians(24.0) / 2) * 16 / 9
 
+    # la camera insegue la cercaria che nuota con un ritardo di circa 0,4 s: negli scatti il verme avanza
+    # nell'inquadratura, nelle pause torna al centro
+    tf = np.arange(TL['cx0'], TL['ct1'] + 1.0, 1.0 / 96.0)
+    seg = [C['corpo_c'](t) for t in tf]
+    lag = [seg[0]]
+    for p_ in seg[1:]:
+        lag.append(lag[-1].lerp(p_, 1.0 - math.exp(-(1.0 / 96.0) / 0.4)))
+    lag = np.array([tuple(v) for v in lag])
+
+    def insegue(t):
+        return Vector([float(np.interp(t, tf, lag[:, i])) for i in range(3)])
     FOCUS = [(0.0, Vector((0, 0, 0))), (6.5, Vector((0, 0, 0))), (9.0, C['M']), (TL['rx1'], C['M']),
-             (TL['rc1'], C['R1']), (TL['cx0'], C['R1']), (29.6, C['PORO']), (TL['cc1'], C['C']), (TL['ex0'], C['C']),
+             (TL['rc1'], C['R1']), (TL['cx0'], C['R1']), (29.6, C['PORO']), (TL['cx1'] + 0.4, insegue),
+             (TL['td0'], insegue), (TL['ct1'], C['C']), (TL['ex0'], C['C']),
              (TL['jc1'], C['J']), (TL['dive0'], C['J']), (TL['dive1'], C['PD'])]
 
     def focus(t):
@@ -837,6 +1058,8 @@ def costruisci(o):
             return C['PD'].lerp(C['uovo'](t).to_translation(), ramp(t, TL['dive1'], TL['trk1']))
         for (t0, a), (t1, b) in zip(FOCUS, FOCUS[1:]):
             if t <= t1:
+                a = a(t) if callable(a) else a
+                b = b(t) if callable(b) else b
                 return a.lerp(b, ramp(t, t0, t1))
         return FOCUS[-1][1]
 

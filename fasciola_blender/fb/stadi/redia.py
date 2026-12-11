@@ -7,9 +7,11 @@ microvilli o brevi lamelle (Køie et al. 1977). Dai manuali: intestino a sacco c
 lumaca digerito), poro di nascita appena dietro il collare, due processi posteriori (procrusculi), cavità del
 corpo con masse germinali, embrioni e cercarie a vari stadi.
 
-Stime mie: lunghezza 2,0 mm (fra R2a e R1b), forma e posizione dei procrusculi, lunghezza dell'intestino,
-numero e disposizione del contenuto (4 cercarie quasi mature, 2 giovani, 3 embrioni, 8 masse germinali).
-Le cercarie mature sono copie della cercaria libera (scala 0,8–0,9) con la coda poco piegata.
+Stime mie: lunghezza 2,6 mm (verso la R1b) e larghezza circa 0,43 mm, scelte perché le cercarie mature, che
+sono copie della cercaria libera alla scala 0,75–0,9, stiano dentro con agio: corpo largo circa metà della redia
+(la cercaria che esce non cresce, nel film nuota alla stessa scala); forma e posizione dei procrusculi, lunghezza
+dell'intestino, numero e disposizione del contenuto (4 cercarie quasi mature con la coda poco piegata, 2 giovani,
+3 embrioni, 8 masse germinali).
 """
 import math
 
@@ -22,20 +24,22 @@ from .sacco import developing_cercaria, morula, sac_mesh
 
 APERTURA = 0.06   # raggio dell'apertura / dimensione dell'oggetto: profondità di campo (vedi anima_stadi.fuoco)
 
-L = 2000.0
+K = 1.3                        # la forma è disegnata su 2 mm e ingrandita a 2,6 mm; il contenuto non si ingrandisce
+L = 2000.0 * K
 S_COLLAR = 0.86                # 0 = punta posteriore, 1 = anteriore: collare a 0,14 L dalla punta
 S_PORE = 0.835
 S_PROC = 0.2
 
 _R = PchipInterpolator([0.0, 0.03, 0.08, 0.2, 0.4, 0.6, 0.76, 0.83, 0.86, 0.9, 0.95, 0.98, 1.0],
-                       [15.0, 85.0, 125.0, 155.0, 165.0, 166.0, 162.0, 155.0, 150.0, 140.0, 115.0, 80.0, 25.0])
+                       [K * r for r in (15.0, 85.0, 125.0, 155.0, 165.0, 166.0, 162.0, 155.0, 150.0, 140.0, 115.0,
+                                        80.0, 25.0)])
 
 
 def axis_point(s):
     s = np.asarray(s, dtype=np.float64)
-    x = 30.0 * np.sin(math.pi * s * 1.3 + 0.4) - 30.0 * math.sin(0.4)
+    x = K * (30.0 * np.sin(math.pi * s * 1.3 + 0.4) - 30.0 * math.sin(0.4))
     y = -L / 2 + L * s
-    z = 10.0 * np.sin(2 * math.pi * s)
+    z = K * 10.0 * np.sin(2 * math.pi * s)
     return np.stack([x, y, z], -1)
 
 
@@ -73,6 +77,11 @@ EMBRYOS = [((-90.0, -150.0, -60.0), (25.0, 45.0, 25.0)), ((100.0, -300.0, 50.0),
 BALLS = [((0.0, -880.0, 0.0), 32.0), ((-70.0, -790.0, 55.0), 22.0), ((85.0, -830.0, -30.0), 26.0),
          ((-95.0, -620.0, -70.0), 18.0), ((110.0, -470.0, 70.0), 16.0), ((-110.0, 60.0, 80.0), 20.0),
          ((110.0, 560.0, -70.0), 18.0), ((-20.0, 780.0, 100.0), 15.0)]
+# il disegno del contenuto è sulla redia di 2 mm: le posizioni si allargano con la redia, le dimensioni no
+MATURE = [(tuple(K * v for v in c), a, sc, cu, ph) for (c, a, sc, cu, ph) in MATURE]
+YOUNG = [(tuple(K * v for v in c), a, sd, bl, m) for (c, a, sd, bl, m) in YOUNG]
+EMBRYOS = [(tuple(K * v for v in c), r) for (c, r) in EMBRYOS]
+BALLS = [(tuple(K * v for v in c), r) for (c, r) in BALLS]
 
 
 def build(coll, parent=None, seed=5, materials=None, name='Redia', contents=True):
@@ -92,13 +101,13 @@ def build(coll, parent=None, seed=5, materials=None, name='Redia', contents=True
         sc = S_COLLAR                                             # collare
         ca = axis_point(sc)
         tng = axis_point(sc + 0.01) - axis_point(sc - 0.01)
-        sdf.add(g, sdf.torus(ca, float(radius(sc)) - 2.0, 24.0, core.rot_between((0, 0, 1), tng)), k=14.0)
+        sdf.add(g, sdf.torus(ca, float(radius(sc)) - 2.0, 24.0 * K, core.rot_between((0, 0, 1), tng)), k=14.0 * K)
         pa = axis_point(S_PROC)                                   # procrusculi: lobi corti e smussati
         rp = float(radius(S_PROC))
         for sgn in (-1, 1):
             base = pa + np.array([sgn * 0.7 * rp, 0.0, 0.0])
-            tip = pa + np.array([sgn * (rp + 42.0), -55.0, 8.0])
-            sdf.add(g, sdf.capsule(base, tip, 42.0, 24.0), k=22.0)
+            tip = pa + K * np.array([sgn * 42.0, -55.0, 8.0]) + np.array([sgn * rp, 0.0, 0.0])
+            sdf.add(g, sdf.capsule(base, tip, 42.0 * K, 24.0 * K), k=22.0 * K)
         pp = axis_point(S_PORE) + np.array([-float(radius(S_PORE)) - 3.0, 0.0, 0.0])   # poro di nascita
         sdf.add(g, sdf.torus(pp, 14.0, 6.0, core.rot_between((0, 0, 1), (1, 0, 0))), k=6.0)
         sdf.add(g, sdf.sphere(pp + np.array([-3.0, 0, 0]), 9.0), op='subtract', k=4.0)
@@ -122,7 +131,7 @@ def build(coll, parent=None, seed=5, materials=None, name='Redia', contents=True
     # intestino a sacco, contenuto scuro e irregolare
     gs = np.linspace(0.935, 0.66, 16)
     gP = axis_point(gs)
-    gr = 52.0 * (0.7 + 0.3 * np.sin(np.linspace(0.2, math.pi, len(gs)))) * rng.uniform(0.85, 1.12, len(gs))
+    gr = 52.0 * K * (0.7 + 0.3 * np.sin(np.linspace(0.2, math.pi, len(gs)))) * rng.uniform(0.85, 1.12, len(gs))
     gV, gF = sac_mesh(gP, gr, (), h=1.5, k_body=14.0)
     gV = core.surface_bumps(gV, gF, rng, spacing=16.0, amp=4.0, sharp=1.5)
     core.mesh_object('redia · intestino', gV, gF, coll, parent=root, material=M['intestino'])
