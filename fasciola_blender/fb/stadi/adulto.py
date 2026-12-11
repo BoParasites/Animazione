@@ -49,9 +49,12 @@ _SPESSORE = [(0.0, 0.0), (0.01, 0.012), (0.06, 0.03), (0.25, 0.048), (0.5, 0.058
 class RuffledLeaf(Leaf):
     """Foglia con il margine a pieghe: il terzo esterno della lamina si piega in su e in giù in lembi larghi
     (8–10 per lato nel video, 3:43), diversi sui due lati; il contorno in pianta ondeggia con le pieghe. Dietro la
-    ventosa ventrale il corpo fa pieghe ad arco (gli archi chiari del video sono creste, non disegni)."""
+    ventosa ventrale il corpo fa pieghe ad arco (gli archi chiari del video sono creste, non disegni).
+    I lembi sono bassi (amp 0,011 L): con lembi alti il margine visto di lato sembrava una lasagna. Il SEM
+    dell'adulto intero mostra un margine quasi dritto con pieghe trasversali corte: 'pieghe' per lato, a distanze
+    casuali, ognuna un solco stretto in cui la lamina si piega in giù, con una piccola tacca nel contorno."""
 
-    def __init__(self, *a, waves=8.5, amp=0.023, scallop=0.007, crespa=0.0, archi=0.011, seed=0, **k):
+    def __init__(self, *a, waves=8.5, amp=0.011, scallop=0.004, crespa=0.0, archi=0.011, pieghe=13, seed=0, **k):
         super().__init__(*a, **k)
         rng = np.random.default_rng(seed)
         self.waves = waves
@@ -61,6 +64,12 @@ class RuffledLeaf(Leaf):
         self.archi = archi
         self.ph = rng.uniform(0, 2 * np.pi, (2, 4))
         self.jit = rng.uniform(0.85, 1.2, (2, 4))
+        # pieghe trasversali del margine (SEM dell'adulto intero: il margine laterale è quasi dritto, interrotto da
+        # solchi corti perpendicolari al bordo, a distanze irregolari, diversi sui due lati)
+        self.solchi = []
+        for side in (0, 1):
+            tk = np.sort(rng.uniform(0.06, T_CONE - 0.04, pieghe))
+            self.solchi.append((tk, rng.uniform(0.5, 1.0, pieghe), rng.uniform(0.12, 0.3, pieghe)))
 
     def _onda(self, t, side):
         ph, jt = self.ph[side], self.jit[side]
@@ -90,6 +99,22 @@ class RuffledLeaf(Leaf):
         # più lobi piccoli fra un lembo e l'altro: il contorno del video non è liscio
         lobi = np.sin(2.3 * fase + 3 * self.ph[0, 2] * (1 - 2 * side)) * 0.2
         P[..., 0] *= 1.0 + self.scallop * (np.sin(fase + 1.2) + lobi) * edge ** 1.5 * body
+        # solchi trasversali: una gola stretta che entra dal bordo per il 12–30 % della semilarghezza, con una piccola
+        # tacca nel contorno
+        if self.solchi:
+            gola = np.zeros_like(t)
+            tacca = np.zeros_like(t)
+            for sd in (0, 1):
+                tk, hk, lk = self.solchi[sd]
+                for tt, hh, ll in zip(tk, hk, lk):
+                    g = hh * np.exp(-((t - tt) / 0.0035) ** 2) * np.clip((u - (1.0 - ll)) / ll, 0, 1) ** 1.3
+                    g = np.where(side == sd, g, 0.0)
+                    gola += g
+                    tacca += np.where(side == sd, hh * np.exp(-((t - tt) / 0.005) ** 2) *
+                                      np.clip((u - 0.9) / 0.1, 0, 1), 0.0)
+            # la lamina si piega in giù lungo il solco (le due facce insieme: nessuna compenetrazione)
+            P[..., 2] -= 0.008 * self.L * gola * body
+            P[..., 0] *= 1.0 - 0.02 * tacca * body
         if self.crespa:
             orlo = np.clip((u - 0.85) / 0.15, 0, 1) ** 2 * body
             P[..., 0] *= 1.0 + self.crespa * np.sin(2 * np.pi * 61.0 * t + 3 * self.ph[0, 3]) * orlo

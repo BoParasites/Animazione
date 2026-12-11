@@ -636,8 +636,8 @@ def costruisci(o):
     red1 = sotto(r1)
     muta_in_sporocisti(S, E, mir, posa_miracidio(TL['spor0']), mat(RM, C['M'], scala_spor(TL['spor0'])))
     R.svanito(parete_s, [(TL['spor0'], 1.0), (TL['spor1'], 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
-    R.svanito(cont_s, [(TL['spor0'] + 0.6, 1.0), (TL['spor1'] + 2.0, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
-    R.svanito(red1, [(TL['spor1'], 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 0.9, 1.0)])
+    R.svanito(cont_s, [(TL['spor1'] + 0.6, 1.0), (TL['spor1'] + 2.4, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
+    R.svanito(red1, [(TL['spor1'] + 0.6, 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 0.9, 1.0)])
     # posa finale della redia 1 nel mondo
     W_S = mat(RM, C['M'], 1.0)
     W_R1 = W_S @ posa_r1(TL['rx1'] + 3.0)

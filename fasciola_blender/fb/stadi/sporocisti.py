@@ -95,19 +95,24 @@ def build(coll, parent=None, seed=11, materials=None, name='Sporocisti', content
     core.mesh_object('sporocisti · intestini delle redie', V, F, coll, parent=root, material=M['intestino'])
     parts = [morula(np.array(c), (r, r * rng.uniform(0.85, 1.15), r * rng.uniform(0.85, 1.1)), int(5 + (r / 4.5) ** 2),
                     rng, h=0.5) for (c, r) in BALLS]
-    # cellule germinali sparse lungo la parete
-    cells = []
-    for _ in range(400):
-        if len(cells) >= 22:
+    # cellule germinali: lungo la parete e sparse in tutta la cavità (una sporocisti matura è piena di cellule e
+    # di masse germinali, come nelle foto a fresco)
+    cells, centri = [], []
+    for _ in range(4000):
+        if len(cells) >= 170:
             break
-        sv = rng.uniform(0.1, 0.9)
+        sv = rng.uniform(0.06, 0.94)
         a = axis_point(sv)
         ang = rng.uniform(0, 2 * math.pi)
-        rr = float(radius(sv)) - 8.0 - 5.0
+        rmax = float(radius(sv)) - 8.0 - 5.0
+        rr = rmax if len(cells) < 30 else rmax * math.sqrt(rng.uniform(0.0, 1.0))
         p = a + np.array([rr * math.cos(ang), 0.0, rr * math.sin(ang)])
+        if any(np.linalg.norm(p - q_) < 7.0 for q_ in centri):
+            continue
         if all(np.linalg.norm(p - np.array(c)) > r + 8 for (c, r) in BALLS) and \
                 all(np.linalg.norm(p - np.array(c)) > 0.5 * lr for (c, ax, lr) in REDIAE):
-            cells.append(core.uv_ellipsoid(p, rng.uniform(3.2, 4.8, 3), nu=8, nv=10))
+            cells.append(core.uv_ellipsoid(p, rng.uniform(3.0, 5.0, 3), nu=8, nv=10))
+            centri.append(p)
     V, F = core.join_arrays(parts + cells)
     core.mesh_object('sporocisti · masse e cellule germinali', V, F, coll, parent=root, material=M['morula'])
     return root
