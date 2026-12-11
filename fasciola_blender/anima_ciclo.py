@@ -70,7 +70,7 @@ W_KEYS = [(0.0, 250.0), (6.2, 250.0), (7.6, 380.0), (9.6, 265.0), (TL['spor1'], 
           (TL['rc1'], 330.0), (TL['rg1'], 4900.0), (TL['cx0'], 4900.0), (29.6, 2600.0), (TL['cx1'], 2400.0),
           (TL['cc1'], 2100.0), (34.5, 1500.0), (TL['sw1'], 1500.0),
           (TL['ct1'], 700.0), (TL['cy1'], 520.0), (TL['ex0'], 520.0), (TL['ex1'], 680.0), (TL['jc1'], 580.0),
-          (TL['gr0'], 580.0), (TL['gr3'], 46000.0), (TL['dive0'], 46000.0), (TL['dive1'], 8000.0), (71.0, 250.0),
+          (TL['gr0'], 580.0), (TL['gr3'], 46000.0), (TL['dive0'], 46000.0), (TL['dive1'], 5500.0), (71.0, 250.0),
           (T_TOTAL, 250.0)]
 
 # luci (energia dei soli): controluce totale e luce frontale; gli stadi opachi vogliono luce dal davanti
@@ -90,7 +90,7 @@ APERTURA = [(0.0, 0.045), (TL['cx1'], 0.045), (TL['cc1'], 0.026), (TL['ex0'], 0.
 # forma a foglia; nella discesa passa sotto l'adulto per vedere la faccia ventrale e il poro genitale, poi torna
 # al valore iniziale per chiudere l'anello
 EL_KEYS = [(0.0, 0.45), (12.0, 0.45), (20.0, 0.55), (31.0, 0.55), (34.0, 0.70), (42.0, 0.75), (49.0, 0.85),
-           (56.0, 1.0), (TL['dive0'], 1.0), (TL['dive1'], -0.30), (68.5, -0.10), (71.3, 0.45), (T_TOTAL, 0.45)]
+           (56.0, 1.0), (TL['dive0'], 1.0), (TL['dive1'], 0.75), (68.5, 0.6), (71.3, 0.45), (T_TOTAL, 0.45)]
 
 # rotazione comune degli organismi: asse anteriore (+Y del modello) lungo +X del mondo, dorso (+Z) in su, come un
 # esemplare adagiato su un piatto girevole; la camera gira attorno all'asse Z e li guarda dall'alto di 23-34°, così
@@ -396,7 +396,9 @@ def muta_in_adulto(G, L_G, L_A):
         if 'corpo' in nome:
             V, _ = la.mesh(nu=220, nv=144)
             assert len(V) == len(ob.data.vertices), 'la griglia del corpo della giovane è cambiata'
-            chiave(ob, V * s)
+            # appena dentro il contorno dell'adulto (3 % in larghezza e spessore): quando l'adulto compare sopra
+            # di lei il bordo più scuro della giovane non deve sporgere
+            chiave(ob, V * s * np.array([0.97, 0.985, 0.97]))
         elif 'intestino' in nome:
             chiave(ob, campo(vertici(ob)))
         elif 'granuli' in nome:
@@ -634,7 +636,7 @@ def costruisci(o):
     red1 = sotto(r1)
     muta_in_sporocisti(S, E, mir, posa_miracidio(TL['spor0']), mat(RM, C['M'], scala_spor(TL['spor0'])))
     R.svanito(parete_s, [(TL['spor0'], 1.0), (TL['spor1'], 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
-    R.svanito(cont_s, [(TL['spor1'], 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
+    R.svanito(cont_s, [(TL['spor0'] + 0.6, 1.0), (TL['spor1'] + 2.0, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
     R.svanito(red1, [(TL['spor1'], 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 0.9, 1.0)])
     # posa finale della redia 1 nel mondo
     W_S = mat(RM, C['M'], 1.0)
@@ -966,7 +968,7 @@ def costruisci(o):
         R.ingresso(ob, mo, 'Fase increspatura', fi_a)
         R.ingresso(ob, mo, 'Allungamento', lambda t: vivo(t) * (0.04 + 0.2 * math.sin(fc_a(t))))
         R.ingresso(ob, mo, 'Peristalsi', lambda t: 0.03 * vivo(t))
-        R.ingresso(ob, mo, 'Increspatura', lambda t: 0.007 * L_A * vivo(t))
+        R.ingresso(ob, mo, 'Increspatura', lambda t: 0.0035 * L_A * vivo(t))
         ond = gn.add_wave(ob, 0.15 * L_A, 0.7 * L_A, angle=0.0, wavelength=2.6 * L_A, phase=math.pi, envelope=1.0)
         if len(ob.modifiers) > 2:
             ob.modifiers.move(len(ob.modifiers) - 1, 1)    # dopo le contrazioni, prima delle istanze (spine)
@@ -981,9 +983,11 @@ def costruisci(o):
     scelto = 4
     # le uova escono dal poro (ventrale, alla base del cono) e si allontanano verso il basso, di lato e in avanti;
     # quella che la camera segue esce oltre il margine delle spalle (semilarghezza ~4,3 mm all'altezza del poro)
-    EF = PG + RM @ Vector((-4600.0, 1200.0, -900.0))    # dove si ferma l'uovo che la camera segue fino alla fine
+    EF = PG + RM @ Vector((-6200.0, 1400.0, -400.0))    # dove si ferma l'uovo che la camera segue fino alla fine
     C['EF'] = EF
-    C['PD'] = PG + RM @ Vector((-1800.0, 600.0, -500.0))   # dove guarda la camera alla fine della discesa
+    # dove guarda la camera alla fine della discesa: il margine del corpo dal lato della camera, che resta sopra il
+    # verme (di tre quarti, mai di taglio): le uova escono da sotto il margine
+    C['PD'] = PG + RM @ Vector((-4300.0, 900.0, -300.0))
     import random
     rnd = random.Random(7)
     for k in range(N_UOVA):
@@ -996,8 +1000,8 @@ def costruisci(o):
             dest = EF
         else:
             lato = 1.0 if k % 3 == 2 else -1.0              # quasi tutte dal lato della camera
-            dest = PG + RM @ Vector((lato * (1200.0 + rnd.uniform(0, 2800)), rnd.uniform(0, 1500),
-                                     -rnd.uniform(400, 1400)))
+            dest = PG + RM @ Vector((lato * (4800.0 + rnd.uniform(0, 2400)), rnd.uniform(0, 1500),
+                                     -rnd.uniform(150, 700)))
 
         def posa_uovo(t, t0=t0, dest=dest, q_r=q_r, k=k):
             u = ramp(t, t0, (T_TOTAL - 1.0) if k == scelto else t0 + 4.5)

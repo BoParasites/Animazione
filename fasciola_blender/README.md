@@ -84,13 +84,14 @@ genera, quindi basta animare quello. Una prima versione leggeva proprietà perso
 con le ~38 000 istanze dell'adulto la memoria di Cycles passava da 0,7 a oltre 9 GB, per questo è stata cambiata.
 
 La coda della cercaria si piega col gruppo di nodi "Flessione a onda" (modificatore `onda`): `Velocità` in rad/s
-fa correre l'onda col tempo della scena (nella scena animata 2π·2,5, cioè 2,5 battiti al secondo); `Fase`,
-`Angolo`, `Ricciolo` e `Inviluppo` danno la posa. Gli ingressi del modificatore si possono animare: nella scena
-la cercaria che esce dalla redia passa dalla coda arrotolata (`Angolo` 0,25, `Ricciolo` 0,8) a quella della
-cercaria libera (0,55 e 0) con la stessa fase, così nel cambio di modello le due code coincidono.
+fa correre l'onda col tempo della scena; `Fase`, `Angolo`, `Ricciolo` e `Inviluppo` danno la posa. Gli ingressi
+del modificatore si possono animare. Nella scena animata la cercaria ha `Velocità` 0 e una `Fase` animata
+(l'integrale della frequenza, circa 4,5 battiti al secondo durante gli scatti e meno nelle pause), così la
+frequenza può cambiare senza scatti; `Angolo` sale negli scatti (fino a circa 1,05 rad) e scende nelle pause,
+quando la coda resta distesa.
 
-`Velocità` va tenuta costante: la fase è `Fase + Velocità · secondi` calcolata sul tempo assoluto, quindi una
-`Velocità` che cambia nel tempo fa scattare l'onda.
+Con `Velocità` diversa da 0 va tenuta costante: la fase è `Fase + Velocità · secondi` calcolata sul tempo
+assoluto, quindi una `Velocità` che cambia nel tempo fa scattare l'onda.
 
 ## Gli stadi
 
@@ -98,15 +99,15 @@ Ogni modulo in `fb/stadi/` dice in testa quali misure vengono dalle fonti, che c
 riferimento e quali sono stime mie. Il video è *Life cycle of the Liver Fluke (Fasciola hepatica)* (Bennett &
 Barlow 2021, Ridgeway Research, <https://youtu.be/CV5liUm5it4>): l'ho usato solo per guardare forme, colori,
 proporzioni e movimenti, misurando sagome e colori sui fotogrammi; nessuna sua immagine è dentro i modelli o il
-film. Sporocisti e redie nel video non ci sono (si vedono solo i miracidi che si attaccano alla lumaca): per quei
-due stadi restano le fonti scritte. In breve:
+film. Sporocisti e redie nel video non ci sono (si vedono solo i miracidi che si attaccano alla lumaca e perdono le
+placche): per quei due stadi restano le fonti scritte. In breve:
 
 | Stadio | Dal video | Dalle fonti | Stime mie |
 |---|---|---|---|
 | Uovo | ambrato, circa 1,8:1, opercolo a un polo; il miracidio esce strizzandosi dall'opercolo aperto | ellissoidale, opercolato, 130–150 × 60–90 µm (qui 142 × 80); cuscinetto viscoso sotto l'opercolo prima della schiusa | spessore del guscio, diametro dell'opercolo, numero e forma delle cellule vitelline |
 | Miracidio | allungato (circa 2,3:1), più largo davanti, papilla conica; macchia oculare a X scura; ciglia appena visibili | lunghezza 136 µm; placche ciliate, papilla apicale, due macchie oculari fuse, ghiandole, cellule germinali | larghezza 59 µm (dal video; la fonte dà 74), lunghezza (4,5 µm) e densità delle ciglia, dimensioni degli organi |
-| Sporocisti | — | sacco a parete sottile nato dal sincizio fra le placche; resti delle macchie oculari; redie che escono dal giorno 11 a 20 °C | lunghezza ~330 µm, parete ~8 µm, numero e dimensione delle redie interne |
-| Redia | — | prima generazione fino a ~3 mm, figlie ~1 mm; collare a 0,14 L dalla punta; faringe con lume ~49 µm; poro di nascita, procrusculi, intestino scuro | lunghezza 2 mm, forma dei procrusculi, contenuto (4 cercarie quasi mature con la coda distesa, 2 giovani, 3 embrioni, 8 masse germinali) |
+| Sporocisti | solo i miracidi appena attaccati alla lumaca, che perdono le placche: sacchi traslucidi col bordo chiaro e granuli dentro (usati per la resa della parete) | sacco a parete sottile nato dal sincizio fra le placche; resti delle macchie oculari; redie che escono dal giorno 11 a 20 °C | lunghezza ~330 µm, parete ~8 µm, numero e dimensione delle redie interne |
+| Redia | — | prima generazione fino a ~3 mm, figlie ~1 mm; collare a 0,14 L dalla punta; faringe con lume ~49 µm; poro di nascita, procrusculi, intestino scuro | lunghezza 2,6 mm (scelta perché la cercaria, che esce col suo corpo di 250 µm, stia in proporzione), forma dei procrusculi, contenuto (4 cercarie quasi mature con la coda distesa, 2 giovani, 3 embrioni, 8 masse germinali) |
 | Cercaria | corpo a disco bruno, opaco e granuloso, con un anello più chiaro attorno alla ventosa ventrale; coda lunga almeno 3,5 volte il corpo, spessa (0,3 della larghezza del corpo), rosata, traslucida, con una striscia chiara assiale, a onde a S ampie | corpo pieno di ghiandole cistogene; coda con creste laterali e 32 papille sulla linea ventrale; battito laterale | corpo 280 × 250 × 80 µm a coppa, coda 980 µm larga 92 µm alla base, colori |
 | Metacercaria | sfera bruno scura con un alone chiaro sfrangiato; dopo la digestione resta una sfera trasparente a parete doppia, con la giovane ripiegata e piena di granuli rifrangenti | parete esterna spessa, color cuoio, di fibrille dai granuli delle ghiandole cistogene; cisti interna; tappo ventrale | guscio 230 µm, alone fino a 290 µm, cisti interna 190 µm con parete di 10 µm, giovane all'80 % ripiegata |
 | Giovane (NEJ) | allungata e molto contrattile (da 2:1 a 6:1), testa arrotondata, traslucida, granuli rotondi rifrangenti in due fasce | spine semplici, ~3000, ad anelli davanti alla ventosa ventrale; intestino a due rami; movimento con le ventose e onde peristaltiche | 330 × 80 µm a riposo, 150 granuli, spine di 2,2 µm |
@@ -121,41 +122,50 @@ Stessa regia della bozza (tempi in `TL` dentro `anima_ciclo.py`). Gli organismi 
 esemplari adagiati su un piatto girevole; la camera fa due giri attorno all'asse verticale, con una velocità che
 varia dolcemente (circa da 4 a 16 gradi al secondo) perché nei momenti principali (cercaria che nuota, giovane,
 adulto) l'organismo si veda di fianco e non di testa. Guarda dall'alto: 26° sull'uovo, poi sempre più in alto
-fino a 57° sull'adulto, perché un verme piatto visto quasi di taglio sembra una linea. Nella discesa verso il
-poro genitale passa sotto l'adulto (fino a −17°) per vederne il lato ventrale, da cui escono le uova, poi risale
-seguendo un uovo. L'ultimo fotogramma precede il primo, quindi il film si può ripetere senza stacco.
+fino a 57° sull'adulto, perché un verme piatto visto quasi di taglio sembra una linea. Nella discesa sul poro
+genitale resta sopra l'adulto, di tre quarti (da 57° a 43°): una versione precedente passava sotto il verme e,
+di taglio, il margine ondulato da vicino sembrava una lasagna. Le uova escono da sotto il margine verso la camera,
+che poi ne segue una. L'ultimo fotogramma precede il primo, quindi il film si può ripetere senza stacco.
 
 | s | Cosa succede |
 |---|---|
 | 0–6 | nell'uovo le cellule vitelline lasciano il posto al miracidio (time-lapse) |
 | 6–8 | si apre l'opercolo, il miracidio esce; l'uovo resta indietro |
 | 8–14 | il miracidio nuota ruotando sul suo asse |
-| 14–18 | perde le placche ciliate e diventa sporocisti |
+| 14–18 | perde le placche ciliate, rallenta e si ferma; la parete della sporocisti nasce con la sua forma e si gonfia nel sacco |
 | 18–22 | la sporocisti cresce, dentro maturano le redie |
 | 22–26 | una redia esce dalla parete; la sporocisti resta indietro |
-| 26–28 | la redia cresce fino a 2 mm, piena di cercarie ed embrioni |
-| 28–32 | la camera si avvicina al poro di nascita: ne esce una cercaria, che comincia a battere la coda |
-| 32–37 | la cercaria nuota battendo la coda |
-| 37–42 | la coda si stacca e si allontana, il corpo si arrotonda, si forma la cisti bruna con l'alone di fibrille |
+| 26–28 | la redia cresce fino a 2,6 mm, piena di cercarie ed embrioni |
+| 28–31 | la camera si avvicina al poro di nascita: una cercaria scivola dentro la redia e ne esce dal poro, la coda per ultima |
+| 31–37 | la cercaria nuota a scatti, con la coda distesa nelle pause, e si allontana; la redia esce dall'inquadratura |
+| 37–42 | la coda si stacca e si allontana, il corpo si arrotonda in sfera e attorno cresce la cisti bruna con l'alone di fibrille |
 | 42–49 | il guscio scuro sparisce (digestione) e resta la cisti interna trasparente; la giovane esce contratta dal tappo, si distende e si piega a onde; la cisti resta indietro |
 | 49–53 | la giovane si allunga e si accorcia, poi comincia a crescere; la camera si allontana |
 | 53–58 | crescendo cambia forma: si allarga dietro, fa le spalle e il cono, si appiattisce e piega il margine |
 | 57–60 | il corpo diventa opaco e color crema (le ghiandole vitelline e l'utero lo riempiono): è l'adulto di 22 mm |
 | 61–63 | l'adulto intero |
-| 63–67 | la camera scende sul poro genitale, da cui escono le uova |
+| 63–67 | la camera scende verso il poro genitale; le uova escono da sotto il margine del corpo |
 | 67–72 | la camera segue un uovo e l'adulto resta indietro: l'ultimo fotogramma precede il primo |
 
 Limiti, detti chiaramente:
 
 - La giovane diventa adulto deformandosi davvero: corpo, intestino e granuli hanno una chiave di forma con la
   sagoma dell'adulto (stessa superficie parametrica, stessa griglia; `muta_in_adulto` in `anima_ciclo.py`).
-  Solo il cambio da trasparente a opaco è una dissolvenza (2,4 s), quando le due forme coincidono. Gli altri
-  passaggi (miracidio → sporocisti, cercaria → cisti) sono ancora dissolvenze fra modelli diversi nello stesso
-  punto.
-- La coda batte a circa 4 Hz (con un rumore del 30 %) invece dei ~8 Hz reali: a 24 fotogrammi al secondo 8 Hz
-  darebbe tre fotogrammi per battito.
+  Solo il cambio da trasparente a opaco è una dissolvenza (2,4 s), quando le due forme coincidono.
+- Miracidio → sporocisti: parete, cavità e resti delle macchie oculari della sporocisti hanno una chiave di forma
+  con la forma del corpo del miracidio fermo (`muta_in_sporocisti`: stessa frazione della lunghezza e stesso
+  angolo attorno all'asse, raggio scalato con raggi lanciati sulle due superfici). Il miracidio svanisce mentre la
+  parete compare con la sua forma; da lì la parete si gonfia. Gli organi interni del miracidio però svaniscono,
+  non diventano quelli della sporocisti.
+- Cercaria → cisti: il corpo ha una chiave di forma 'sfera' (si arrotonda), poi il guscio della cisti compare
+  attorno; il guscio stesso cresce in dissolvenza, non si deposita strato per strato.
+- La cercaria esce dalla redia lungo un percorso (modificatore Curve) che passa dal poro: corpo e coda lo seguono e
+  non attraversano la parete; la parete però non si dilata al passaggio.
+- La coda batte a circa 4,5 Hz negli scatti (con un rumore del 15 %) invece dei ~8 Hz reali: a 24 fotogrammi al
+  secondo 8 Hz darebbe tre fotogrammi per battito.
 - Il nuoto è una posa animata (rotazione del miracidio, oscillazione della cercaria), non una simulazione.
-- Le uscite (redia, cercaria, giovane) seguono un percorso; la parete non si apre davvero al passaggio.
+- Le uscite della redia dalla sporocisti e della giovane dalla cisti seguono un percorso rettilineo; la parete non
+  si apre davvero al passaggio.
 
 ## Rigenerare
 

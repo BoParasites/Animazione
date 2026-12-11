@@ -115,21 +115,22 @@ def build(coll, parent=None, seed=11, materials=None, name='Sporocisti', content
 
 def make_materials():
     return {
-        # parete opaca e granulosa: niente riflessi da vetro; grana e chiazze a scala di cellula (5–15 µm)
-        'parete': mat.tissue('sporocisti · parete', density=0.01, color=(0.93, 0.88, 0.76), roughness=0.6,
-                             gloss=0.05, absorption=(0.85, 0.76, 0.56), granules=(2.5, 2.2), cells=(9.0, 0.35),
-                             mottle=(14.0, 0.6), rim=(0.008, (0.95, 0.93, 0.87), 0.25)),
-        'cavita': mat.organ('sporocisti · cavità', density=0.0016, color=(0.92, 0.88, 0.78),
+        # sacco traslucido come nel video: parete sottile e granulosa che si illumina di taglio, cavità di liquido
+        # appena torbido; dentro si leggono le cellule germinali, le masse e le redie con l'intestino scuro
+        'parete': mat.tissue('sporocisti · parete', density=0.0045, color=(0.93, 0.88, 0.76), roughness=0.35,
+                             gloss=0.15, absorption=(0.85, 0.76, 0.56), granules=(2.5, 2.2), cells=(9.0, 0.35),
+                             mottle=(14.0, 0.5), rim=(0.014, (0.95, 0.93, 0.87), 0.35)),
+        'cavita': mat.organ('sporocisti · cavità', density=0.0006, color=(0.92, 0.88, 0.78),
                             absorption=(0.86, 0.78, 0.6), granules=(2.0, 2.0), cells=(8.0, 0.1),
-                            mottle=(20.0, 0.95)),
+                            mottle=(20.0, 0.6)),
         'pigmento': mat.organ('sporocisti · pigmento', density=0.4, color=(0.12, 0.07, 0.03),
                               absorption=(0.08, 0.04, 0.02)),
-        'redia': mat.organ('sporocisti · redie', density=0.008, color=(0.92, 0.89, 0.8),
-                           absorption=(0.85, 0.8, 0.68), granules=(1.0, 3.0), cells=(6.0, 0.25)),
-        'faringe': mat.organ('sporocisti · faringi', density=0.02, color=(0.94, 0.92, 0.87),
-                             absorption=(0.85, 0.8, 0.72)),
-        'intestino': mat.organ('sporocisti · intestini', density=0.012, color=(0.75, 0.6, 0.38),
-                               absorption=(0.55, 0.4, 0.2)),
-        'morula': mat.organ('sporocisti · masse germinali', density=0.014, color=(0.9, 0.88, 0.8),
-                            absorption=(0.82, 0.76, 0.62), granules=(1.0, 3.0)),
+        'redia': mat.organ('sporocisti · redie', density=0.005, color=(0.92, 0.89, 0.8),
+                           absorption=(0.82, 0.76, 0.62), granules=(1.0, 3.0), cells=(6.0, 0.25)),
+        'faringe': mat.organ('sporocisti · faringi', density=0.03, color=(0.94, 0.92, 0.87),
+                             absorption=(0.8, 0.74, 0.64)),
+        'intestino': mat.organ('sporocisti · intestini', density=0.07, color=(0.55, 0.37, 0.16),
+                               absorption=(0.42, 0.27, 0.1)),
+        'morula': mat.organ('sporocisti · masse germinali', density=0.012, color=(0.9, 0.88, 0.8),
+                            absorption=(0.8, 0.73, 0.58), granules=(1.0, 3.0)),
     }
