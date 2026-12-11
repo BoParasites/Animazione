@@ -1,0 +1,50 @@
+# Scolici di *Taenia solium*, *T. asiatica* e *T. saginata*: fonti e scelte
+
+Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
+
+- `index.html`: la scena. Va aperta tramite un server locale (i moduli ES non si caricano da `file://`),
+  per esempio `npx serve .` oppure `python3 -m http.server` dentro questa cartella.
+  Comandi: spazio = pausa, ←/→ = ±2 s, H = mostra/nasconde i testi. `?labels=0` la avvia senza testi, `?t=12` da un istante preciso.
+- `render.js`: esporta l'MP4 (`node render.js --out scolici_taenia.mp4`, oppure `--labels 0`; `--preview 4,15,38` salva solo alcuni fotogrammi).
+- `vendor/`: three.js r187 (licenza MIT) e il font Inter (licenza OFL).
+
+## Cosa mostra, e su che base
+
+| | *T. solium* | *T. asiatica* | *T. saginata* |
+|---|---|---|---|
+| Ventose | 4 | 4 | 4 |
+| Rostello | presente, a cupola | presente, "più o meno rilevato" | assente: apice piatto o introflesso |
+| Uncini | doppia corona, grandi e piccoli alternati | assenti nell'adulto | assenti |
+
+- **Chai J-Y (2013)**, *Korean J Parasitol* 51(1), fig. 1, con foto di scolici di pazienti coreani:
+  *T. solium* con 4 ventose e 30 uncini sul rostello; *T. asiatica* con 4 ventose, senza uncini, con
+  rostello "more or less elevated"; *T. saginata* uguale a *T. asiatica* tranne il rostello, "flat or invaginated".
+  [doi:10.3347/kjp.2013.51.1.9](https://doi.org/10.3347/kjp.2013.51.1.9)
+- **Eom KS, Rim HJ (1993)**, *Korean J Parasitol* 31:1–6, descrizione originale di *T. asiatica*: si distingue da
+  *T. saginata* per il "rostello inerme" sullo scolice dell'adulto. Le "formazioni verrucose" citate nell'abstract
+  riguardano la parete della vescicola della larva (*Cysticercus viscerotropica*), non lo scolice dell'adulto.
+  [doi:10.3347/kjp.1993.31.1.1](https://doi.org/10.3347/kjp.1993.31.1.1) (letto solo l'abstract)
+- **CDC DPDx, Taeniasis**: *T. solium* con rostello e uncini, di solito 13 per ciascuna taglia (quindi qui 13 + 13);
+  *T. saginata* senza rostello e senza uncini. La pagina non era raggiungibile da qui: la conosco tramite riassunti
+  di ricerca, non letta per intero.
+- Il numero "in genere 22–32 uncini" è l'intervallo che ho trovato in più fonti di consultazione (per esempio la voce
+  Wikipedia su *T. solium*), ma non l'ho controllato su un testo primario. Il campione fotografato da Chai (2013) ne ha 30,
+  e 13 + 13 della CDC sta dentro l'intervallo.
+
+## Punti incerti o variabili (da sapere prima di usarla)
+
+1. **Uncini rudimentali in *T. asiatica***: secondo il riassunto della pagina CDC, lo scolice ha "rudimentary
+   hooklets in a wart-like formation". Zhang et al. (1999) descrivono due file di uncini rudimentali nel protoscolice
+   della **larva** (*Zhongguo Ji Sheng Chong Xue Yu Ji Sheng Chong Bing Za Zhi* 17:95–6, abstract in inglese). Per l'**adulto**, Eom & Rim (1993) e Chai (2013)
+   parlano di rostello inerme senza uncini. Nell'animazione l'adulto non ha uncini, e il testo dice "Nell'adulto non ci sono uncini".
+2. **Variabilità del rostello di *T. asiatica***: Zein et al. (2021, *Med Arch* 75:382–5) in uno scolice di Sumatra
+   non trovano né rostello né fossetta apicale, solo un apice ricurvo.
+   [doi:10.5455/medarh.2021.75.382-385](https://doi.org/10.5455/medarh.2021.75.382-385)
+3. **Dimensioni**: i tre scolici hanno la stessa taglia. Le fonti consultate danno 1–2 mm (CDC) o 0.6–2.0 mm (la tavola
+   comparativa che mi hai passato), senza un valore per specie che io abbia potuto verificare: per questo in chiusura
+   compare "proporzioni indicative". Lo stesso vale per i rapporti tra uncini e rostello. Qui gli uncini grandi sono lunghi circa 1.5 volte i piccoli;
+   con le misure che si trovano in giro (160–180 contro 110–140 µm, diverse da fonte a fonte) il rapporto è più vicino a 1.3.
+4. **Resa**: forme e superfici sono una ricostruzione schematica, ispirata alle immagini SEM di riferimento
+   (rostello a cupola con gli uncini sul margine, ventose a coppa, collo più stretto della testa con pieghe trasversali).
+   Rotazione, oscillazione del collo e contrazione delle ventose sono decorative, non un modello del movimento reale.
+   I colori sono di fantasia (tessuto avorio, uncini ambra), come nelle SEM colorate.

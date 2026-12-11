@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scolici di Taenia a confronto</title>
+<style>
+  @font-face { font-family: 'InterV'; font-style: normal; font-weight: 300; src: url(vendor/fonts/inter-latin-300-normal.woff2) format('woff2'); }
+  @font-face { font-family: 'InterV'; font-style: normal; font-weight: 400; src: url(vendor/fonts/inter-latin-400-normal.woff2) format('woff2'); }
+  @font-face { font-family: 'InterV'; font-style: normal; font-weight: 500; src: url(vendor/fonts/inter-latin-500-normal.woff2) format('woff2'); }
+  @font-face { font-family: 'InterV'; font-style: normal; font-weight: 600; src: url(vendor/fonts/inter-latin-600-normal.woff2) format('woff2'); }
+  @font-face { font-family: 'InterV'; font-style: italic; font-weight: 300; src: url(vendor/fonts/inter-latin-300-italic.woff2) format('woff2'); }
+  @font-face { font-family: 'InterV'; font-style: italic; font-weight: 400; src: url(vendor/fonts/inter-latin-400-italic.woff2) format('woff2'); }
+  @font-face { font-family: 'InterV'; font-style: italic; font-weight: 500; src: url(vendor/fonts/inter-latin-500-italic.woff2) format('woff2'); }
+  @font-face { font-family: 'InterV'; font-style: italic; font-weight: 600; src: url(vendor/fonts/inter-latin-600-italic.woff2) format('woff2'); }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+  #ui { position: fixed; left: 16px; right: 16px; bottom: 10px; display: flex; align-items: center; gap: 12px;
+        font: 12px/1.3 InterV, system-ui, sans-serif; color: rgba(255,255,255,.55); opacity: 0; transition: opacity .3s; }
+  body:hover #ui { opacity: 1; }
+  #ui input { flex: 1; accent-color: #d9a04a; }
+  .capture #ui { display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="ov"></canvas>
+<div id="ui"><span id="tlabel">0.0 s</span><input id="scrub" type="range" min="0" max="43" step="0.01" value="0">
+  <span>spazio: pausa · ←/→: ±2 s · H: testi</span></div>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+
+// =====================================================================
+//  Scolici di Taenia solium, T. asiatica e T. saginata (adulti).
+//  Morfologia schematica ricostruita dalla letteratura (vedi FONTI.md):
+//   - T. solium: 4 ventose, rostello armato con doppia corona di uncini
+//     grandi e piccoli alternati (qui 13 + 13).
+//   - T. asiatica: 4 ventose, rostello più o meno rilevato, senza uncini.
+//   - T. saginata: 4 ventose, apice piatto o lievemente introflesso,
+//     niente rostello, niente uncini.
+//  Unità: 1 = 1 mm. Le tre teste hanno la stessa taglia: le dimensioni
+//  relative sono indicative.
+// =====================================================================
+
+const P = new URLSearchParams(location.search);
+const CAPTURE = P.has('capture');
+let LABELS = P.get('labels') !== '0';
+const DURATION = 43;
+if (CAPTURE) document.body.classList.add('capture');
+
+// ---------------------------------------------------------------- utilità
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const ease = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); };
+const win = (t, a, b, f = 0.7) => Math.min(sstep(a, a + f, t), 1 - sstep(b - f, b, t));
+// traccia a chiavi [[t, v], ...] con raccordi morbidi
+function track(keys, t) {
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) return lerp(keys[i - 1][1], keys[i][1], ease(keys[i - 1][0], keys[i][0], t));
+  }
+  return keys[keys.length - 1][1];
+}
+
+// ------------------------------------------------------ profilo meridiano
+// Catmull-Rom centripeta in 2D (rho, y)
+function crPoint(p0, p1, p2, p3, u) {
+  const d = (a, b) => Math.max(Math.pow(Math.hypot(b[0] - a[0], b[1] - a[1]), 0.5), 1e-5);
+  const t0 = 0, t1 = t0 + d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
+  const t = lerp(t1, t2, u);
+  const m = (a, b, ta, tb) => [ (tb - t) / (tb - ta) * a[0] + (t - ta) / (tb - ta) * b[0],
+                                (tb - t) / (tb - ta) * a[1] + (t - ta) / (tb - ta) * b[1] ];
+  const A1 = m(p0, p1, t0, t1), A2 = m(p1, p2, t1, t2), A3 = m(p2, p3, t2, t3);
+  const B1 = m(A1, A2, t0, t2), B2 = m(A2, A3, t1, t3);
+  return m(B1, B2, t1, t2);
+}
+
+const BODY = [[0.35, 0.350], [0.43, 0.302], [0.48, 0.205], [0.508, 0.065], [0.50, -0.06], [0.46, -0.18],
+              [0.38, -0.28], [0.295, -0.35], [0.238, -0.43], [0.216, -0.56], [0.208, -0.8], [0.205, -1.2],
+              [0.205, -1.8], [0.205, -2.6]];
+
+const APEX = {
+  // rostello largo a cupola (circa metà della larghezza della testa),
+  // con la corona di uncini sul margine
+  solium:   [[0, 0.585], [0.08, 0.578], [0.15, 0.556], [0.20, 0.528], [0.235, 0.494], [0.255, 0.458],
+             [0.268, 0.425], [0.285, 0.396], [0.31, 0.374]],
+  // rostello "più o meno rilevato", inerme: una piccola cupola
+  asiatica: [[0, 0.468], [0.06, 0.462], [0.10, 0.446], [0.135, 0.421], [0.165, 0.395], [0.21, 0.375],
+             [0.27, 0.364]],
+  // apice piatto, al centro appena introflesso
+  saginata: [[0, 0.366], [0.04, 0.372], [0.08, 0.384], [0.14, 0.389], [0.22, 0.381], [0.29, 0.366]],
+};
+
+function buildProfile(species) {
+  const pts = [...APEX[species], ...BODY];
+  const n = pts.length;
+  const all = [[-pts[1][0], pts[1][1]], ...pts, [2 * pts[n - 1][0] - pts[n - 2][0], 2 * pts[n - 1][1] - pts[n - 2][1]]];
+  const dense = [];
+  for (let k = 1; k < all.length - 2; k++)
+    for (let s = 0; s < 120; s++) dense.push(crPoint(all[k - 1], all[k], all[k + 1], all[k + 2], s / 120));
+  dense.push(pts[n - 1]);
+  dense[0] = [0, dense[0][1]];
+  // lunghezza pesata: più campioni sulla testa che sul collo
+  const dens = y => lerp(0.22, 1, sstep(-1.1, -0.55, y));
+  const cum = [0];
+  for (let i = 1; i < dense.length; i++) {
+    const ds = Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
+    cum.push(cum[i - 1] + ds * dens(0.5 * (dense[i][1] + dense[i - 1][1])));
+  }
+  const NU = 330, out = [];
+  let j = 0;
+  for (let i = 0; i < NU; i++) {
+    const target = cum[cum.length - 1] * i / (NU - 1);
+    while (j < cum.length - 2 && cum[j + 1] < target) j++;
+    const f = (target - cum[j]) / Math.max(cum[j + 1] - cum[j], 1e-9);
+    out.push([lerp(dense[j][0], dense[j + 1][0], f), lerp(dense[j][1], dense[j + 1][1], f)]);
+  }
+  out[0][0] = 0;
+  // altezza della superficie in funzione di rho vicino all'apice (per gli uncini)
+  const ySurf = rho => {
+    for (let i = 1; i < dense.length; i++) {
+      if (dense[i][0] >= rho) {
+        const f = (rho - dense[i - 1][0]) / Math.max(dense[i][0] - dense[i - 1][0], 1e-9);
+        return lerp(dense[i - 1][1], dense[i][1], f);
+      }
+    }
+    return dense[0][1];
+  };
+  return { prof: out, ySurf, yApex: pts[0][1] };
+}
+
+// -------------------------------------------------------- mesh di uno scolice
+const NV = 256;
+const SUCK_Y = 0.095;        // quota del centro delle ventose
+const SUCK_R = 0.205;        // raggio d'influenza della ventosa (diametro ~0.4 mm)
+
+function buildScolexGeometry(species) {
+  const { prof, ySurf, yApex } = buildProfile(species);
+  const NU = prof.length;
+  const nVert = 1 + (NU - 1) * NV;
+  const base = new Float32Array(nVert * 3);
+  const quad = y => 0.07 * sstep(-0.42, -0.12, y) * (1 - sstep(0.30, 0.40, y));
+  const ring = (i, j) => 1 + (i - 1) * NV + (j % NV);
+  base[0] = 0; base[1] = prof[0][1]; base[2] = 0;
+  for (let i = 1; i < NU; i++) {
+    const [rho, y] = prof[i];
+    for (let j = 0; j < NV; j++) {
+      const ph = 2 * Math.PI * j / NV;
+      const q = 1 + quad(y) * Math.cos(4 * (ph - Math.PI / 4));
+      const k = ring(i, j) * 3;
+      base[k] = rho * q * Math.cos(ph); base[k + 1] = y; base[k + 2] = rho * q * Math.sin(ph);
+    }
+  }
+  const idx = [];
+  for (let j = 0; j < NV; j++) idx.push(0, ring(1, j + 1), ring(1, j));
+  for (let i = 1; i < NU - 1; i++)
+    for (let j = 0; j < NV; j++) {
+      const a = ring(i, j), b = ring(i, j + 1), c = ring(i + 1, j), d = ring(i + 1, j + 1);
+      idx.push(a, b, c, b, d, c);
+    }
+  const normalsOf = pos => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setIndex(idx); g.computeVertexNormals();
+    return g.getAttribute('normal').array;
+  };
+  const nBase = normalsOf(base);
+
+  // centri delle ventose sulla superficie di base
+  let iS = 1, best = 1e9;
+  for (let i = 1; i < NU; i++) {
+    if (prof[i][0] < 0.3) continue;
+    const dd = Math.abs(prof[i][1] - SUCK_Y);
+    if (dd < best) { best = dd; iS = i; }
+  }
+  const centers = [];
+  for (let s = 0; s < 4; s++) {
+    const j = Math.round((Math.PI / 4 + s * Math.PI / 2) / (2 * Math.PI) * NV) % NV;
+    const k = ring(iS, j) * 3;
+    centers.push(new THREE.Vector3(base[k], base[k + 1], base[k + 2]));
+  }
+
+  // ventosa: cuscinetto rilevato + orlo muscolare + coppa profonda
+  const suckerDisp = (s, st) => {
+    const D = st ? 0.135 : 0.118, rc = st ? 0.56 : 0.66, rr = st ? 0.74 : 0.80, Hr = st ? 0.040 : 0.030;
+    const mound = 0.055 * (1 - sstep(0.80, 1.25, s));
+    const rim = Hr * Math.exp(-(((s - rr) / 0.17) ** 2));
+    const x = Math.min(s / rc, 1);
+    const cav = D * Math.pow(Math.cos(x * Math.PI / 2), 1.4);
+    return { d: mound + rim - cav, cav: cav / D };
+  };
+  const posR = new Float32Array(nVert * 3), posC = new Float32Array(nVert * 3);
+  const sid = new Float32Array(nVert), ao = new Float32Array(nVert);
+  const v = new THREE.Vector3();
+  for (let n = 0; n < nVert; n++) {
+    const k = n * 3;
+    v.set(base[k], base[k + 1], base[k + 2]);
+    let si = -1, sd = 1e9;
+    for (let s = 0; s < 4; s++) { const dd = v.distanceTo(centers[s]); if (dd < sd) { sd = dd; si = s; } }
+    const s = sd / SUCK_R;
+    let dR = 0, dC = 0, a = 1;
+    if (s < 1.35) {
+      const r = suckerDisp(s, 0), c = suckerDisp(s, 1);
+      dR = r.d; dC = c.d;
+      a -= 0.62 * Math.pow(r.cav, 0.75);
+      a -= 0.22 * Math.exp(-(((s - 1.06) / 0.09) ** 2));   // piega alla base della ventosa
+      sid[n] = si;
+    } else sid[n] = -1;
+    a -= 0.28 * Math.exp(-(((base[k + 1] + 0.33) / 0.07) ** 2));  // piega sotto la testa
+    if (species === 'saginata') a -= 0.35 * (1 - sstep(0.0, 0.10, Math.hypot(base[k], base[k + 2]))) * sstep(0.3, 0.36, base[k + 1]);
+    ao[n] = clamp(a, 0.12, 1);
+    for (let c = 0; c < 3; c++) {
+      posR[k + c] = base[k + c] + nBase[k + c] * dR;
+      posC[k + c] = base[k + c] + nBase[k + c] * dC;
+    }
+  }
+  const nR = normalsOf(posR), nC = normalsOf(posC);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(posR, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nR, 3));
+  g.setAttribute('aPos2', new THREE.BufferAttribute(posC, 3));
+  g.setAttribute('aNor2', new THREE.BufferAttribute(nC, 3));
+  g.setAttribute('aSucker', new THREE.BufferAttribute(sid, 1));
+  g.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  g.boundingSphere.radius += 0.6;   // margine per l'oscillazione del collo
+  return { geometry: g, ySurf, yApex };
+}
+
+// -------------------------------------------------------------- uncini
+// Uncino tenide: manico appoggiato sul rostello, guardia, lama ricurva
+// che sporge verso l'esterno e piega all'indietro.
+function hookPath(ySurf, rho0, Lh, Lb, rH, rB) {
+  const pts = [];
+  const nh = 16;
+  for (let k = 0; k <= nh; k++) {
+    const rho = rho0 + Lh * k / nh;
+    const f = k / nh;
+    const r = rH * (0.35 + 0.65 * sstep(0, 0.22, f)) * lerp(1, rB / rH, sstep(0.6, 1, f));
+    pts.push({ p: [rho, ySurf(rho) + r * 0.85], r });
+  }
+  const J = pts[pts.length - 1].p;
+  const e = 0.004;
+  const tang = Math.atan2(ySurf(J[0] + e) - ySurf(J[0] - e), 2 * e);
+  let a = tang + 0.85, x = J[0], y = J[1];
+  const nb = 28, turn = 2.25, ds = Lb / nb;
+  for (let k = 1; k <= nb; k++) {
+    const f = k / nb;
+    a = tang + 0.85 - turn * Math.pow(f, 1.25);
+    x += ds * Math.cos(a); y += ds * Math.sin(a);
+    pts.push({ p: [x, y], r: rB * Math.pow(1 - f, 0.85) + 0.0007 });
+  }
+  // guardia: piccolo processo verso il tessuto
+  const g = [];
+  const ag = tang - 1.25;
+  for (let k = 0; k <= 6; k++) {
+    const f = k / 6;
+    g.push({ p: [J[0] - 0.006 + 0.024 * f * Math.cos(ag), J[1] + 0.024 * f * Math.sin(ag)], r: rB * 0.62 * (1 - 0.7 * f) + 0.0015 });
+  }
+  return { blade: pts, guard: g, tip: pts[pts.length - 1].p };
+}
+
+function tubeInMeridian(path, alpha, flat, pos, nor, idx) {
+  const M = 12;
+  const ca = Math.cos(alpha), sa = Math.sin(alpha);
+  const B = new THREE.Vector3(-sa, 0, ca);
+  const start = pos.length / 3;
+  const P3 = q => new THREE.Vector3(q[0] * ca, q[1], q[0] * sa);
+  for (let k = 0; k < path.length; k++) {
+    const p = P3(path[k].p);
+    const pa = P3(path[Math.max(k - 1, 0)].p), pb = P3(path[Math.min(k + 1, path.length - 1)].p);
+    const T = pb.sub(pa).normalize();
+    const N = new THREE.Vector3().crossVectors(B, T).normalize();
+    const r = path[k].r;
+    for (let m = 0; m < M; m++) {
+      const th = 2 * Math.PI * m / M;
+      const cn = Math.cos(th), sn = Math.sin(th);
+      pos.push(p.x + (N.x * cn + B.x * sn * flat) * r, p.y + (N.y * cn + B.y * sn * flat) * r, p.z + (N.z * cn + B.z * sn * flat) * r);
+      const nn = new THREE.Vector3().addScaledVector(N, cn).addScaledVector(B, sn / flat).normalize();
+      nor.push(nn.x, nn.y, nn.z);
+    }
+  }
+  for (let k = 0; k < path.length - 1; k++)
+    for (let m = 0; m < M; m++) {
+      const a = start + k * M + m, b = start + k * M + (m + 1) % M;
+      const c = a + M, d = b + M;
+      idx.push(a, b, c, b, d, c);
+    }
+  // tappo all'estremità iniziale
+  const p0 = P3(path[0].p), p1 = P3(path[1].p);
+  const tipBack = p0.clone().addScaledVector(p0.clone().sub(p1).normalize(), path[0].r * 0.8);
+  const ci = pos.length / 3;
+  pos.push(tipBack.x, tipBack.y, tipBack.z);
+  const nb = p0.clone().sub(p1).normalize(); nor.push(nb.x, nb.y, nb.z);
+  for (let m = 0; m < M; m++) idx.push(ci, start + (m + 1) % M, start + m);
+}
+
+function buildHooks(ySurf) {
+  const pos = [], nor = [], idx = [];
+  const NH = 13;
+  const tips = { large: [], small: [] };
+  const large = hookPath(ySurf, 0.112, 0.108, 0.092, 0.0122, 0.0158);
+  const small = hookPath(ySurf, 0.166, 0.068, 0.064, 0.0096, 0.0124);
+  for (let k = 0; k < NH; k++) {
+    const aL = 2 * Math.PI * k / NH, aS = aL + Math.PI / NH;
+    tubeInMeridian(large.blade, aL, 0.72, pos, nor, idx);
+    tubeInMeridian(small.blade, aS, 0.72, pos, nor, idx);
+    const tl = large.blade[large.blade.length - 6].p, ts = small.blade[small.blade.length - 6].p;
+    tips.large.push(new THREE.Vector3(tl[0] * Math.cos(aL), tl[1], tl[0] * Math.sin(aL)));
+    tips.small.push(new THREE.Vector3(ts[0] * Math.cos(aS), ts[1], ts[0] * Math.sin(aS)));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return { geometry: g, tips };
+}
+
+// ------------------------------------------------------------- shader
+const NOISE = /* glsl */`
+  float hash3(vec3 p){ p = fract(p*0.3183099 + vec3(0.71,0.113,0.419)); p *= 17.0;
+    return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+  float vnoise(vec3 x){ vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
+    return mix(mix(mix(hash3(i+vec3(0,0,0)),hash3(i+vec3(1,0,0)),f.x), mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),
+               mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x), mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y), f.z); }
+  float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++){ s += a*vnoise(p); p = p*2.03 + 7.1; a *= 0.5; } return s/0.9375; }
+`;
+
+const L1 = new THREE.Vector3(-0.55, 0.75, 0.55).normalize();
+const L2 = new THREE.Vector3(0.75, -0.15, 0.45).normalize();
+
+function tissueMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uContract: { value: new THREE.Vector4() },
+      uSway: { value: new THREE.Vector2() },
+      uFade: { value: 1 },
+      uL1: { value: L1 }, uL2: { value: L2 },
+      uBase: { value: new THREE.Color(0.92, 0.84, 0.71) },
+      uRim: { value: new THREE.Color(0.78, 0.84, 0.95) },
+    },
+    vertexShader: /* glsl */`
+      attribute vec3 aPos2; attribute vec3 aNor2; attribute float aSucker; attribute float aAO;
+      uniform vec4 uContract; uniform vec2 uSway;
+      varying vec3 vW; varying vec3 vN; varying vec3 vO; varying float vAO; varying vec3 vUp;
+      void main(){
+        float c = 0.0;
+        if (aSucker > -0.5) {
+          int k = int(aSucker + 0.5);
+          c = k == 0 ? uContract.x : (k == 1 ? uContract.y : (k == 2 ? uContract.z : uContract.w));
+        }
+        vec3 p = mix(position, aPos2, c);
+        vec3 n = normalize(mix(normal, aNor2, c));
+        float w = smoothstep(-0.32, -2.2, p.y); w *= w;
+        p.xz += uSway * w;
+        vO = p; vAO = aAO;
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vW = wp.xyz; vN = normalize(mat3(modelMatrix) * n);
+        vUp = normalize(mat3(modelMatrix) * vec3(0.0, 1.0, 0.0));
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uL1, uL2, uBase, uRim; uniform float uFade;
+      varying vec3 vW; varying vec3 vN; varying vec3 vO; varying float vAO; varying vec3 vUp;
+      ${NOISE}
+      void main(){
+        vec3 N = normalize(vN); vec3 V = normalize(cameraPosition - vW);
+        // pieghe trasversali fini sul collo
+        float neck = smoothstep(-0.30, -0.48, vO.y);
+        float ph = vO.y * 210.0 + 5.0 * fbm(vO * 6.0) + 1.5 * sin(atan(vO.z, vO.x) * 3.0);
+        float groove = neck * (0.55 + 0.45 * vnoise(vO * 30.0));
+        vec3 upW = normalize(vUp);
+        N = normalize(N - upW * cos(ph) * 0.22 * groove);
+        float creaseAO = 1.0 - 0.22 * groove * smoothstep(0.55, 1.0, sin(ph));
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        float fres = pow(1.0 - ndv, 2.3);
+        float d1 = clamp((dot(N, uL1) + 0.45) / 1.45, 0.0, 1.0);
+        float d2 = clamp((dot(N, uL2) + 0.6) / 1.6, 0.0, 1.0);
+        float tex = fbm(vO * 24.0);
+        float tex2 = vnoise(vO * 140.0);
+        vec3 alb = uBase * (0.74 + 0.36 * tex + 0.07 * tex2);
+        float ao = vAO * creaseAO;
+        vec3 col = alb * (0.022 + 0.44 * d1 * d1 * ao + 0.10 * d2 * ao);
+        vec3 H = normalize(uL1 + V);
+        col += vec3(1.0, 0.96, 0.88) * pow(max(dot(N, H), 0.0), 38.0) * 0.10 * ao;
+        col += uRim * fres * (0.25 + 0.75 * ao) * 0.50;
+        float fy = smoothstep(-1.75, -0.45, vO.y);
+        col *= fy * uFade;
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+}
+
+function hookMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uFade: { value: 1 }, uGlow: { value: 0 },
+      uL1: { value: L1 }, uL2: { value: L2 },
+      uBase: { value: new THREE.Color(1.0, 0.50, 0.10) },
+    },
+    vertexShader: /* glsl */`
+      varying vec3 vW; varying vec3 vN;
+      void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz;
+        vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uL1, uL2, uBase; uniform float uFade, uGlow;
+      varying vec3 vW; varying vec3 vN;
+      void main(){
+        vec3 N = normalize(vN); vec3 V = normalize(cameraPosition - vW);
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        float fres = pow(1.0 - ndv, 2.0);
+        float d1 = clamp((dot(N, uL1) + 0.3) / 1.3, 0.0, 1.0);
+        float d2 = clamp((dot(N, uL2) + 0.5) / 1.5, 0.0, 1.0);
+        vec3 col = uBase * (0.06 + 0.62 * d1 + 0.18 * d2);
+        vec3 H = normalize(uL1 + V);
+        col += vec3(1.0, 0.88, 0.65) * pow(max(dot(N, H), 0.0), 50.0) * 0.8;
+        col += uBase * fres * 0.55;
+        col *= 1.0 + 0.9 * uGlow;
+        gl_FragColor = vec4(col * uFade, 1.0);
+      }`,
+  });
+}
+
+// --------------------------------------------------------------- scena
+const glCanvas = document.getElementById('gl');
+const ov = document.getElementById('ov');
+const octx = ov.getContext('2d');
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: false, preserveDrawingBuffer: CAPTURE, powerPreference: 'high-performance' });
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.setClearColor(0x000000, 1);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.05, 50);
+
+const SPECIES = [
+  { key: 'solium',   name: 'Taenia solium',   x: -1.8, spin0: 0.30 },
+  { key: 'asiatica', name: 'Taenia asiatica', x: 0.0,  spin0: 1.10 },
+  { key: 'saginata', name: 'Taenia saginata', x: 1.8,  spin0: 2.00 },
+];
+for (const sp of SPECIES) {
+  const { geometry, ySurf, yApex } = buildScolexGeometry(sp.key);
+  sp.yApex = yApex;
+  sp.group = new THREE.Group();
+  sp.group.rotation.order = 'XYZ';
+  sp.group.position.set(sp.x, 0, 0);
+  sp.mat = tissueMaterial();
+  sp.group.add(new THREE.Mesh(geometry, sp.mat));
+  if (sp.key === 'solium') {
+    const h = buildHooks(ySurf);
+    sp.hookMat = hookMaterial();
+    sp.group.add(new THREE.Mesh(h.geometry, sp.hookMat));
+    sp.tips = h.tips;
+  }
+  scene.add(sp.group);
+}
+const [SOL, ASI, SAG] = SPECIES;
+
+// post-produzione: bagliore morbido, vignettatura, grana minima (anti-banding)
+let W = 1920, H = 1080;
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }));
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 0.22, 0.45, 0.70);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const finalPass = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(W, H) }, uTime: { value: 0 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uTime; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec2 q = vUv - 0.5; q.x *= uRes.x / uRes.y;
+      c *= 1.0 - 0.30 * smoothstep(0.38, 1.05, length(q));
+      float g = fract(sin(dot(floor(vUv * uRes) + fract(uTime * 7.31) * 97.0, vec2(12.9898, 78.233))) * 43758.5453);
+      c += (g - 0.5) * (1.6 / 255.0);
+      gl_FragColor = vec4(max(c, 0.0), 1.0);
+    }`,
+});
+composer.addPass(finalPass);
+
+let DPR = 1;
+function resize() {
+  if (CAPTURE) { W = 1920; H = 1080; DPR = 1; }
+  else { W = window.innerWidth; H = window.innerHeight; DPR = Math.min(window.devicePixelRatio || 1, 2); }
+  renderer.setPixelRatio(DPR);
+  renderer.setSize(W, H, false);
+  composer.setPixelRatio(DPR);
+  composer.setSize(W, H);
+  finalPass.uniforms.uRes.value.set(W * DPR, H * DPR);
+  ov.width = Math.round(W * DPR); ov.height = Math.round(H * DPR);
+  if (CAPTURE) { glCanvas.style.width = ov.style.width = W + 'px'; glCanvas.style.height = ov.style.height = H + 'px'; }
+  camera.aspect = W / H; camera.updateProjectionMatrix();
+}
+resize();
+if (!CAPTURE) window.addEventListener('resize', resize);
+
+// ------------------------------------------------------------ timeline
+//  0 –  7  tre scolici, vista frontale
+//  7 – 17  T. solium: profilo del rostello, poi vista apicale della corona
+// 17 – 25  T. asiatica: rostello rilevato senza uncini
+// 25 – 33  T. saginata: apice piatto, niente rostello
+// 33 – 43  riepilogo, dissolvenza
+const SIDE = 0.26, TOP = 1.22, SUM = 0.62;
+const TILT = {
+  solium:   [[0, 0.12], [7, 0.12], [9, SIDE], [12, SIDE], [13.6, TOP], [17, TOP], [19, SUM]],
+  asiatica: [[0, 0.12], [17, 0.12], [19, SIDE], [21.6, SIDE], [23.2, TOP], [25, TOP], [27, SUM]],
+  saginata: [[0, 0.12], [25, 0.12], [27, SIDE], [29.6, SIDE], [31.2, TOP], [33, TOP], [35, SUM]],
+};
+
+// intervalli in cui ciascuno scolice è inquadrato da solo (gli altri si spengono)
+const FOCUS = [[7.2, 18.0], [16.8, 26.0], [24.8, 34.2]];
+
+function poseScolices(t) {
+  for (const [i, sp] of SPECIES.entries()) {
+    const tilt = track(TILT[sp.key], t) + 0.025 * Math.sin(0.7 * t + i * 2.1);
+    const spin = sp.spin0 + 0.11 * t;
+    sp.group.rotation.set(tilt, spin, 0.03 * Math.sin(0.5 * t + i));
+    sp.group.position.set(sp.x, 0.02 * Math.sin(0.6 * t + i * 1.7), 0);
+    sp.group.updateMatrixWorld(true);
+    // ventose che si contraggono in modo indipendente
+    const cv = sp.mat.uniforms.uContract.value;
+    const pulse = (ph, f) => { const s = Math.sin(f * t + ph); return Math.pow(Math.max(s, 0), 3); };
+    cv.set(pulse(i * 1.3, 1.1), pulse(i * 0.7 + 2.0, 0.93), pulse(i * 2.1 + 4.0, 1.23), pulse(i * 0.4 + 1.0, 1.02));
+    sp.mat.uniforms.uSway.value.set(0.10 * Math.sin(0.45 * t + i), 0.07 * Math.sin(0.37 * t + i * 2.3));
+    const f = FOCUS.map(([a0, b0]) => win(t, a0, b0, 1.2));
+    const vis = clamp(1 - f.reduce((x, y) => x + y, 0) + 2 * f[i], 0, 1);
+    const fade = sstep(0.2 + i * 0.35, 2.2 + i * 0.35, t) * (1 - sstep(41.2, 42.8, t)) * vis;
+    sp.mat.uniforms.uFade.value = fade;
+    if (sp.hookMat) {
+      sp.hookMat.uniforms.uFade.value = fade;
+      sp.hookMat.uniforms.uGlow.value = 0.55 * win(t, 13.8, 16.4, 1.0) * (0.6 + 0.4 * Math.sin(3 * t) ** 2);
+    }
+  }
+}
+
+const tmpV = new THREE.Vector3();
+const local = (sp, x, y, z) => sp.group.localToWorld(tmpV.set(x, y, z)).clone();
+
+function shotWide(t) {
+  return { pos: new THREE.Vector3(0.12 * Math.sin(t * 0.21), 0.32, 7.0), tgt: new THREE.Vector3(0, -0.02, 0) };
+}
+function shotSummary(t) {
+  return { pos: new THREE.Vector3(0.10 * Math.sin(t * 0.19), 1.05, 6.75), tgt: new THREE.Vector3(0, 0.02, 0) };
+}
+function shotFocus(sp, t, keysDist) {
+  const dist = track(keysDist, t);
+  const tgt = local(sp, 0, 0.12, 0);
+  const off = 0.30 * dist / 2.4;     // lo scolice sta a destra, i testi a sinistra
+  tgt.x -= off;
+  const pos = tgt.clone().add(new THREE.Vector3(0.06 * Math.sin(0.3 * t), 0.10, dist));
+  return { pos, tgt };
+}
+const SHOTS = [
+  [0,  t => shotWide(t)],
+  [7,  t => shotFocus(SOL, t, [[7, 3.9], [12, 3.7], [13.6, 3.2]])],
+  [17, t => shotFocus(ASI, t, [[17, 3.9], [21.6, 3.6], [23.2, 3.2]])],
+  [25, t => shotFocus(SAG, t, [[25, 3.9], [29.6, 3.6], [31.2, 3.2]])],
+  [33, t => shotSummary(t)],
+];
+const TRANS = 2.2;
+function placeCamera(t) {
+  let k = 0;
+  for (let i = 0; i < SHOTS.length; i++) if (t >= SHOTS[i][0]) k = i;
+  let s = SHOTS[k][1](t);
+  if (k > 0 && t < SHOTS[k][0] + TRANS) {
+    const a = SHOTS[k - 1][1](t), w = ease(SHOTS[k][0], SHOTS[k][0] + TRANS, t);
+    s = { pos: a.pos.lerp(s.pos, w), tgt: a.tgt.lerp(s.tgt, w) };
+  }
+  camera.position.copy(s.pos);
+  camera.lookAt(s.tgt);
+  camera.updateMatrixWorld(true);
+}
+
+// ------------------------------------------------------------- testi
+const FONT = 'InterV, Inter, system-ui, sans-serif';
+const toScreen = v => { const p = v.clone().project(camera); return [(p.x * 0.5 + 0.5) * W, (-p.y * 0.5 + 0.5) * H]; };
+
+// spans: [[testo, corsivo?], ...]
+function text(spans, x, y, { size = 28, weight = 400, align = 'left', alpha = 1, color = [255, 255, 255] } = {}) {
+  if (alpha <= 0.002) return;
+  const fonts = spans.map(([, it]) => `${it ? 'italic ' : ''}${weight} ${size * DPR}px ${FONT}`);
+  let total = 0;
+  const ws = spans.map(([s], i) => { octx.font = fonts[i]; const w = octx.measureText(s).width; total += w; return w; });
+  let cx = x * DPR - (align === 'center' ? total / 2 : align === 'right' ? total : 0);
+  octx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${alpha})`;
+  octx.textBaseline = 'alphabetic';
+  spans.forEach(([s], i) => { octx.font = fonts[i]; octx.textAlign = 'left'; octx.fillText(s, cx, y * DPR); cx += ws[i]; });
+}
+
+function leader(from, to, label, alpha, { color = [255, 255, 255], size = 22, side = 'left' } = {}) {
+  if (alpha <= 0.002) return;
+  const [x0, y0] = from, [x1, y1] = to;
+  const c = `rgba(${color[0]},${color[1]},${color[2]},`;
+  octx.strokeStyle = c + (0.75 * alpha) + ')';
+  octx.lineWidth = 1.4 * DPR;
+  octx.beginPath();
+  const xm = x0 + (side === 'left' ? 26 : -26);
+  octx.moveTo(x0 * DPR, y0 * DPR); octx.lineTo(xm * DPR, y0 * DPR); octx.lineTo(x1 * DPR, y1 * DPR);
+  octx.stroke();
+  octx.fillStyle = c + (0.95 * alpha) + ')';
+  octx.beginPath(); octx.arc(x1 * DPR, y1 * DPR, 3.2 * DPR, 0, 2 * Math.PI); octx.fill();
+  text([[label, false]], x0 + (side === 'left' ? -10 : 10), y0 + size * 0.35, { size, weight: 400, align: side === 'left' ? 'right' : 'left', alpha, color });
+}
+
+// uncino da indicare: scelto una volta sola, il più vicino al punto voluto a un istante fisso
+const hookPick = {};
+function pickHook(kind, tRef, aim) {
+  if (hookPick[kind] !== undefined) return hookPick[kind];
+  poseScolices(tRef); placeCamera(tRef);
+  let best = 0, bd = 1e9;
+  SOL.tips[kind].forEach((v, i) => {
+    const s = toScreen(SOL.group.localToWorld(v.clone()));
+    const d = Math.hypot(s[0] - aim[0] * W, s[1] - aim[1] * H);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return (hookPick[kind] = best);
+}
+
+const AMBER = [240, 190, 110];
+const DIM = [200, 205, 215];
+
+function drawOverlay(t) {
+  octx.clearRect(0, 0, ov.width, ov.height);
+  if (!LABELS) return;
+  const S = H / 1080;                 // scala dei testi rispetto a 1080p
+  const L = 120 * S;                  // margine sinistro dei blocchi di testo
+
+  // ---- apertura
+  let a = win(t, 0.6, 6.6, 0.8);
+  text([['Scolici a confronto', false]], W / 2, 118 * S, { size: 50 * S, weight: 500, align: 'center', alpha: a });
+  a = win(t, 2.6, 6.6, 0.8);
+  text([['Tutte e tre hanno quattro ventose. La differenza è all’apice.', false]], W / 2, 168 * S, { size: 27 * S, weight: 300, align: 'center', alpha: a * 0.9, color: DIM });
+  a = win(t, 1.4, 7.2, 0.8);
+  for (const sp of SPECIES) {
+    const [x] = toScreen(local(sp, 0, -0.5, 0));
+    text([[sp.name, true]], x, H - 150 * S, { size: 31 * S, weight: 400, align: 'center', alpha: a });
+  }
+
+  // ---- T. solium
+  a = win(t, 9.0, 16.6, 0.8);
+  text([['Taenia solium', true]], L, 330 * S, { size: 56 * S, weight: 500, alpha: a });
+  text([['Rostello armato', false]], L, 400 * S, { size: 36 * S, weight: 500, alpha: a, color: AMBER });
+  a = win(t, 10.2, 16.6, 0.8);
+  text([['Doppia corona di uncini,', false]], L, 455 * S, { size: 27 * S, weight: 300, alpha: a });
+  text([['grandi e piccoli alternati', false]], L, 492 * S, { size: 27 * S, weight: 300, alpha: a });
+  a = win(t, 11.0, 16.6, 0.8);
+  text([['In genere 22–32 uncini in tutto', false]], L, 548 * S, { size: 22 * S, weight: 300, alpha: a * 0.85, color: DIM });
+  a = win(t, 9.6, 12.6, 0.6);
+  if (a > 0) leader([W * 0.40, 300 * S], toScreen(local(SOL, 0, SOL.yApex, 0)), 'rostello', a, { size: 22 * S });
+  a = win(t, 14.0, 16.6, 0.6);
+  if (a > 0) {
+    const iL = pickHook('large', 14.6, [0.47, 0.30]);
+    const iS = pickHook('small', 14.6, [0.47, 0.72]);
+    leader([W * 0.40, 330 * S], toScreen(SOL.group.localToWorld(SOL.tips.large[iL].clone())), 'uncino grande', a, { color: AMBER, size: 22 * S });
+    leader([W * 0.40, 760 * S], toScreen(SOL.group.localToWorld(SOL.tips.small[iS].clone())), 'uncino piccolo', a, { color: AMBER, size: 22 * S });
+  }
+
+  // ---- T. asiatica
+  a = win(t, 19.0, 24.6, 0.8);
+  text([['Taenia asiatica', true]], L, 330 * S, { size: 56 * S, weight: 500, alpha: a });
+  text([['Rostello rilevato, inerme', false]], L, 400 * S, { size: 36 * S, weight: 500, alpha: a });
+  a = win(t, 20.0, 24.6, 0.8);
+  text([['Nell’adulto non ci sono uncini', false]], L, 455 * S, { size: 27 * S, weight: 300, alpha: a });
+  a = win(t, 19.6, 22.4, 0.6);
+  if (a > 0) leader([W * 0.40, 300 * S], toScreen(local(ASI, 0, ASI.yApex, 0)), 'rostello', a, { size: 22 * S });
+
+  // ---- T. saginata
+  a = win(t, 27.0, 32.6, 0.8);
+  text([['Taenia saginata', true]], L, 330 * S, { size: 56 * S, weight: 500, alpha: a });
+  text([['Nessun rostello', false]], L, 400 * S, { size: 36 * S, weight: 500, alpha: a });
+  a = win(t, 28.0, 32.6, 0.8);
+  text([['Apice piatto o appena introflesso,', false]], L, 455 * S, { size: 27 * S, weight: 300, alpha: a });
+  text([['nessun uncino', false]], L, 492 * S, { size: 27 * S, weight: 300, alpha: a });
+  a = win(t, 27.6, 30.4, 0.6);
+  if (a > 0) leader([W * 0.40, 300 * S], toScreen(local(SAG, 0, SAG.yApex, 0)), 'apice', a, { size: 22 * S });
+
+  // ---- riepilogo
+  a = win(t, 35.2, 42.6, 0.9);
+  const sums = [
+    [[['rostello ', false], ['con uncini', false]], [AMBER]],
+    [[['rostello senza uncini', false]], [DIM]],
+    [[['né rostello né uncini', false]], [DIM]],
+  ];
+  SPECIES.forEach((sp, i) => {
+    const [x] = toScreen(local(sp, 0, -0.5, 0));
+    text([[sp.name, true]], x, H - 190 * S, { size: 31 * S, weight: 400, align: 'center', alpha: a });
+    text(sums[i][0], x, H - 146 * S, { size: 25 * S, weight: 300, align: 'center', alpha: a * 0.95, color: i === 0 ? AMBER : DIM });
+  });
+  a = win(t, 36.0, 42.6, 0.9);
+  text([['Ricostruzione schematica · proporzioni indicative', false]], W - 40 * S, H - 34 * S, { size: 16 * S, weight: 300, align: 'right', alpha: a * 0.55, color: DIM });
+}
+
+// ------------------------------------------------------------- rendering
+function renderAt(t) {
+  poseScolices(t);
+  placeCamera(t);
+  finalPass.uniforms.uTime.value = t;
+  composer.render();
+  drawOverlay(t);
+}
+
+const fontsReady = Promise.all(['300', '400', '500'].flatMap(w => [
+  document.fonts.load(`${w} 20px InterV`), document.fonts.load(`italic ${w} 20px InterV`)])).catch(() => {});
+
+if (CAPTURE) {
+  window.sceneReady = fontsReady.then(() => { renderAt(0); return { duration: DURATION }; });
+  window.renderFrame = t => { renderAt(t); return true; };
+} else {
+  const scrub = document.getElementById('scrub'), tl = document.getElementById('tlabel');
+  let t = parseFloat(P.get('t') || '0'), playing = true, last = performance.now();
+  scrub.addEventListener('input', () => { t = parseFloat(scrub.value); });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { playing = !playing; e.preventDefault(); }
+    if (e.code === 'ArrowRight') t = Math.min(DURATION, t + 2);
+    if (e.code === 'ArrowLeft') t = Math.max(0, t - 2);
+    if (e.code === 'KeyH') LABELS = !LABELS;
+  });
+  fontsReady.then(() => {
+    const loop = now => {
+      const dt = Math.min((now - last) / 1000, 0.1); last = now;
+      if (playing) { t += dt; if (t > DURATION) t = 0; }
+      scrub.value = t; tl.textContent = t.toFixed(1) + ' s';
+      renderAt(t);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
+}
+</script>
+</body>
+</html>
