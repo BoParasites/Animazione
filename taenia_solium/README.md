@@ -43,6 +43,8 @@ Ci sono due versioni con la stessa regia:
   - diffusione sottosuperficiale (random walk) con il percorso medio in scala reale (decimi di millimetro);
   - velo umido lucido, a chiazze (più bagnato in alcuni punti, più opaco in altri);
   - micro-rugosità del tegumento: solchi fini e grana, più fitti in senso trasversale;
+  - il velo lucido usa la micro-rugosità solo dove è più grande di un pixel: nel campo largo i suoi
+    riflessi altrimenti si accendevano e spegnevano a ogni minimo movimento della camera (sfarfallio);
   - grana e colore ancorati al tessuto (non "scivolano" quando il verme si muove).
 - **Groviglio simulato** (`pila.py`): il nastro viene lasciato cadere e si ammassa da solo. È una
   simulazione fisica: gravità, collisioni del nastro con se stesso con lo spessore reale delle
@@ -90,7 +92,7 @@ Altre opzioni: `--fotogrammi a:b` (solo un intervallo), `--res LxA`, `--mb` (con
 `--blend file.blend` (salva la scena per aprirla in Blender). La geometria dello scolice e l'atlante vengono
 calcolati una volta e messi in `blender/cache/`.
 Su una CPU a 4 core un fotogramma 1080p a 48 campioni ha richiesto 120–560 s (mediana ~250 s; i più lenti
-sono i primi piani sullo scolice, con il groviglio sfocato dietro): il video intero circa 52 ore.
+sono i primi piani sullo scolice, con il groviglio sfocato dietro): il video intero circa 52 ore. Dopo la correzione dello sfarfallio i primi 300 fotogrammi sono stati rifatti (circa 30 ore).
 
 ### Limiti (da sapere prima di usarlo a scopo didattico)
 
