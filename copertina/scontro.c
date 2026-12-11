@@ -384,10 +384,18 @@ int main(int argc, char **argv) {
     /* le due teste: assi in diagonale verso il centro e in su, un po' verso
      * la camera; i corpi scendono dritti lungo gli stessi assi (una V
      * rovesciata). Tra gli apici resta uno spiraglio per la scintilla */
-    const float gap = 0.16f;
-    make_head(&HD[0], 1, V(-gap, 0.32f, 0.05f), V(0.58f, 0.70f, 0.36f), 0.50f);
-    make_head(&HD[1], 0, V(gap, 0.32f, 0.05f), V(-0.55f, 0.68f, 0.44f), -0.50f);
-    SPARK = V(0.f, 0.33f, 0.08f);
+    /* assi a 30 gradi dalla verticale (in proiezione sullo schermo restano
+     * fra 29 e 31). Cosi' dritte le teste si toccano di fianco prima che con
+     * gli apici: la distanza tra gli apici e' quella che lascia fra le due
+     * superfici uno spiraglio di circa 0.016 (misurato col campionamento
+     * della SDF), e la scintilla sta nel punto di contatto */
+    const float tilt = 30.f * (float)M_PI / 180.f, gap = 0.318f;
+    v3 hz0 = nrm(V(0.58f, 0.f, 0.36f)), hz1 = nrm(V(-0.55f, 0.f, 0.44f));
+    v3 a0 = V(sinf(tilt) * hz0.x, cosf(tilt), sinf(tilt) * hz0.z);
+    v3 a1 = V(sinf(tilt) * hz1.x, cosf(tilt), sinf(tilt) * hz1.z);
+    make_head(&HD[0], 1, V(-gap, 0.32f, 0.05f), a0, 0.50f);
+    make_head(&HD[1], 0, V(gap, 0.32f, 0.05f), a1, -0.50f);
+    SPARK = V(0.03f, 0.08f, -0.03f);
     for (int k = 0; k < 2; k++) {
         const Head *h = &HD[k];
         v3 p0 = add(h->c, mul(h->ey, -0.25f));
@@ -397,7 +405,7 @@ int main(int argc, char **argv) {
     /* camera un po' dall'alto, quanto basta per vedere la corona di uncini */
     const char *ev = getenv("ELEV"), *fv = getenv("FOV"), *ty = getenv("TGTY");
     const float elev = (ev ? atof(ev) : 26.f) * (float)M_PI / 180.f, dist = 9.f;
-    const float fov = (fv ? atof(fv) : 14.5f) * (float)M_PI / 180.f;
+    const float fov = (fv ? atof(fv) : 12.1f) * (float)M_PI / 180.f;
     v3 ta = V(0.f, ty ? atof(ty) : 0.0f, 0.f);
     v3 ro = V(0.f, ta.y + dist * sinf(elev), dist * cosf(elev));
     v3 fw = nrm(sub(ta, ro));
