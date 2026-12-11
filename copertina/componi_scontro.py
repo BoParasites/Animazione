@@ -18,11 +18,11 @@ import numpy as np
 
 import componi as C
 
-# illuminazione da copertina: la scintilla e' la luce principale calda al
-# centro; due controluce freddi disegnano un bordo azzurro sulle sagome esterne
-# (staccano le teste dal fondo); le luci da dietro restano bianche e il
-# riempimento frontale e' piu' basso per avere contrasto. Il tessuto resta
-# bianco: i colori sono solo delle luci
+# illuminazione sobria: luci bianche da dietro, riempimento frontale freddo,
+# la scintilla scalda solo le facce vicine al contatto e un controluce freddo
+# leggero stacca le sagome dal fondo. Il tessuto resta bianco: i colori sono
+# solo delle luci. (Una resa piu' spinta, con controluce, viraggio e contrasto
+# forti, e' stata provata e scartata: sembrava finta)
 C.LIGHT_COL[0] = C.LIGHT_COL[1] = np.array([1.00, 0.97, 0.93], np.float32)
 C.LIGHT_INT[0] = C.LIGHT_INT[1] = 0.60
 # riempimento frontale appena freddo (la luce dell'ambiente): lontano dalla
@@ -237,29 +237,29 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--size", default="1280x720")
     ap.add_argument("--work", type=float, default=2.0)
-    ap.add_argument("--exposure", type=float, default=0.75)
+    ap.add_argument("--exposure", type=float, default=0.62)
     ap.add_argument("--sss", type=float, default=1.0)
     ap.add_argument("--dof", type=float, default=1.0)
-    ap.add_argument("--spark", type=float, default=6.0, help="intensita' della luce della scintilla")
+    ap.add_argument("--spark", type=float, default=4.0, help="intensita' della luce della scintilla")
     ap.add_argument("--grain", type=float, default=0.012)
-    ap.add_argument("--sharpen", type=float, default=0.35)
+    ap.add_argument("--sharpen", type=float, default=0.20)
     ap.add_argument("--seed", type=int, default=11)
-    ap.add_argument("--rim", type=float, default=6.0, help="intensita' del controluce freddo")
-    ap.add_argument("--keys", type=float, default=0.40, help="luci bianche da dietro")
-    ap.add_argument("--fill", type=float, default=0.12, help="riempimento frontale")
-    ap.add_argument("--shadowfill", type=float, default=0.03, help="luce calda che rientra in ombra")
-    ap.add_argument("--trans", type=float, default=2.2, help="luce delle key che passa nel tessuto sottile")
-    ap.add_argument("--sparkfall", type=float, default=0.15, help="raggio^2 della caduta della luce della scintilla")
-    ap.add_argument("--rimpow", type=float, default=3.0, help="quanto e' stretto il controluce")
-    ap.add_argument("--clarity", type=float, default=0.35)
-    ap.add_argument("--contrast", type=float, default=0.50)
-    ap.add_argument("--sat", type=float, default=1.30)
+    ap.add_argument("--rim", type=float, default=1.5, help="intensita' del controluce freddo")
+    ap.add_argument("--keys", type=float, default=0.55, help="luci bianche da dietro")
+    ap.add_argument("--fill", type=float, default=0.30, help="riempimento frontale")
+    ap.add_argument("--shadowfill", type=float, default=0.08, help="luce calda che rientra in ombra")
+    ap.add_argument("--trans", type=float, default=1.6, help="luce delle key che passa nel tessuto sottile")
+    ap.add_argument("--sparkfall", type=float, default=0.10, help="raggio^2 della caduta della luce della scintilla")
+    ap.add_argument("--rimpow", type=float, default=3.5, help="quanto e' stretto il controluce")
+    ap.add_argument("--clarity", type=float, default=0.15)
+    ap.add_argument("--contrast", type=float, default=0.25)
+    ap.add_argument("--sat", type=float, default=1.05)
     ap.add_argument("--vignette", type=float, default=0.45)
-    ap.add_argument("--split", type=float, default=0.8, help="viraggio ombre fredde / luci calde")
-    ap.add_argument("--nebula", type=float, default=1.8, help="luminosita' della nebulosa")
-    ap.add_argument("--nsparks", type=int, default=360)
-    ap.add_argument("--sparkw", type=float, default=1.6, help="spessore delle scie delle scintille")
-    ap.add_argument("--halo", type=float, default=1.0, help="alone caldo nel fondo dietro il contatto")
+    ap.add_argument("--split", type=float, default=0.25, help="viraggio ombre fredde / luci calde")
+    ap.add_argument("--nebula", type=float, default=1.2, help="luminosita' della nebulosa")
+    ap.add_argument("--nsparks", type=int, default=300)
+    ap.add_argument("--sparkw", type=float, default=1.0, help="spessore delle scie delle scintille")
+    ap.add_argument("--halo", type=float, default=0.5, help="alone caldo nel fondo dietro il contatto")
     a = ap.parse_args()
 
     C.LIGHT_INT[0] = C.LIGHT_INT[1] = a.keys
