@@ -159,13 +159,15 @@ Limiti, detti chiaramente:
   non diventano quelli della sporocisti.
 - Cercaria → cisti: il corpo ha una chiave di forma 'sfera' (si arrotonda), poi il guscio della cisti compare
   attorno; il guscio stesso cresce in dissolvenza, non si deposita strato per strato.
-- La cercaria esce dalla redia lungo un percorso (modificatore Curve) che passa dal poro: corpo e coda lo seguono e
-  non attraversano la parete; la parete però non si dilata al passaggio.
+- La cercaria esce dalla redia lungo un percorso (modificatore Curve) che passa dal poro di nascita, subito dietro
+  il collare: corpo e coda lo seguono. Il poro si apre attorno alla sezione che sta passando e si richiude dopo
+  (gruppo di nodi 'Poro che si apre' in `fb/gn.py`); la redia esce allo stesso modo da un'apertura nella punta
+  anteriore della sporocisti. Se *F. hepatica* abbia un vero canale di nascita nella sporocisti o se la parete si
+  laceri non l'ho verificato: l'apertura che si richiude è una scelta di regia.
 - La coda batte a circa 4,5 Hz negli scatti (con un rumore del 15 %) invece dei ~8 Hz reali: a 24 fotogrammi al
   secondo 8 Hz darebbe tre fotogrammi per battito.
 - Il nuoto è una posa animata (rotazione del miracidio, oscillazione della cercaria), non una simulazione.
-- Le uscite della redia dalla sporocisti e della giovane dalla cisti seguono un percorso rettilineo; la parete non
-  si apre davvero al passaggio.
+- L'uscita della giovane dalla cisti segue un percorso rettilineo attraverso il tappo; lì la parete non si apre.
 
 ## Rigenerare
 
