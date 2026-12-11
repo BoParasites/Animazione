@@ -5,13 +5,18 @@ riferimento; una scena animata di 72 s che li collega come la bozza (`fasciola_c
 camera che gira lentamente attorno all'organismo, che resta al centro e diventa lo stadio successivo. Nessuna
 scritta.
 
-Stato: modelli, clip degli stadi e scena animata sono la versione attuale. Il film `../fasciola_ciclo_blender.mp4`
-è un'anteprima veloce (640×360, 4 campioni) per giudicare la sequenza; il render definitivo si fa dopo.
+Stato: il lavoro attuale è l'animazione dedicata all'adulto (`anima_adulto.py`, sezione "L'adulto da vicino"):
+una ripresa continua che parte dal verme intero e arriva alle spine del tegumento. Il film del ciclo completo
+(`../fasciola_ciclo_blender.mp4`, anteprima a 640×360) è fermo alla versione precedente e non viene più
+sviluppato.
 
 | File | Cosa contiene |
 |---|---|
 | `modelli/01_uovo.blend` … `09_adulto.blend` | un modello per file, con camera, luci e impostazioni di Cycles |
 | `anteprime/*.png` | un'immagine per modello (1280×720, 48 campioni) |
+| `fasciola_adulto.blend` | l'adulto da vicino: 636 fotogrammi a 24 fps, una sola ripresa continua (vedi sotto) |
+| `../fasciola_adulto.mp4` | il film renderizzato da questa scena (960×540, 8 campioni) |
+| `anima_adulto.py` | rigenera `fasciola_adulto.blend` |
 | `fasciola_ciclo.blend` | la scena animata (1728 fotogrammi a 24 fps); collega le mesh dai file di `modelli/` |
 | `../fasciola_ciclo_blender.mp4` | il film renderizzato da questa scena, in qualità di anteprima (640×360, 4 campioni, con la post-produzione) |
 | `stadi_uno_per_uno.mp4` | le nove clip una dopo l'altra (960×540, 8 campioni, 5 s ciascuna, con la post-produzione) |
@@ -22,6 +27,54 @@ Stato: modelli, clip degli stadi e scena animata sono la versione attuale. Il fi
 | `fb/` | il codice: geometria (`core`, `sdf`), nodi geometrici (`gn`), materiali (`mat`, `controlli`), luci e camera (`rig`), rumore liscio per il movimento (`moto`), un modulo per stadio (`stadi/`) |
 
 ![anteprime](anteprime/09_adulto.png)
+
+## L'adulto da vicino
+
+`anima_adulto.py` costruisce `fasciola_adulto.blend`: solo l'adulto, 26,5 s (636 fotogrammi a 24 fps), un'unica
+ripresa continua. Niente stacchi, niente dissolvenze, niente profondità di campo: tutto quello che si vede è
+geometria a fuoco. Fondo nero, nessuna scritta. Il verme resta fermo al centro e respira appena (i margini
+ondeggiano, la sezione si gonfia di poco; stesse onde per corpo, spine e papille). Le luci sono agganciate alla
+camera, quindi l'aspetto non cambia quando la camera passa sotto il verme; il colore viene da un'unica mappa
+dipinta, la stessa in tutte le inquadrature.
+
+| s | Cosa si vede |
+|---|---|
+| 0–4 | il verme intero dall'alto, di tre quarti, la camera gira piano |
+| 4–9 | la camera scende al margine destro e lo guarda quasi di taglio: lo spessore (circa 1,4 mm al centro, la lamina sottile al bordo) e le pieghe del margine |
+| 9–12 | passa sotto il margine, verso il ventre e la testa |
+| 12–16 | la ventosa ventrale: cupola muscolare, labbro, lume profondo; accanto il poro genitale |
+| 16–22 | il cono cefalico e la ventosa orale, con l'anello di papille sul labbro |
+| 22–26,5 | le spine del tegumento accanto alla ventosa orale, con un'inquadratura larga circa 0,2–0,3 mm |
+
+Il modello è `fb/stadi/adulto_vicino.py`: la stessa foglia di `adulto.py` (sagoma, spessori, colori misurati sul
+video, margine dal SEM) con il dettaglio che regge da vicino.
+
+- Ventose scolpite come coppe (SEM dell'adulto, Parasitol Res 2009, 105:757, figg. 1, 7 e 11): la ventrale è una
+  cupola rilevata all'altezza delle spalle, con un labbro spesso e un lume profondo; l'orale è un'apertura ovale
+  con il labbro rilevato sulla faccia ventrale dell'apice, che qui è arrotondato; il poro genitale è una papilla
+  con un'apertura, fra la ventosa ventrale e la base del cono. Dove la cupola è muscolo il colore è più chiaro e
+  ci sono strie radiali e concentriche; il lume è scuro.
+- La maglia del corpo (circa 960 000 facce) è infittita attorno alla ventosa ventrale e al poro genitale, con una
+  deformazione liscia della griglia dei parametri: le pareti ripide restano senza sfaccettature anche da vicino.
+- Spine: circa 164 000 scaglie piatte, strette alla base e larghe al bordo libero, che è dentellato (15 denti) e
+  rivolto all'indietro; la parte anteriore resta sotto il tegumento (figg. 2–5 e inserto della fig. 7 del SEM).
+  Sono in file trasversali a quinconce (fig. 11; nel video, a 0:42–0:51, si vedono come punti chiari in file
+  regolari), dense e grandi davanti, rade e piccole dietro (fig. 6). Mancano sulla cupola della ventosa ventrale
+  e fra questa e il poro genitale, dove il SEM mostra tegumento liscio con papille sensoriali (qui ~330 piccole
+  cupole, più un anello sul labbro della ventosa orale).
+- Tegumento: pieghe trasversali corte e interrotte (~70 µm), pieghe fini (16 µm) con una grana di celle di ~9 µm,
+  ondulazioni lente; le scale fini si spengono quando un pixel ne copre più di un quarto del passo, così da
+  lontano non sfarfallano. Velo bagnato leggero sopra il tessuto (foto dal vivo).
+
+Stime mie, non misure: dimensioni delle spine (46 × 38 µm davanti), passo delle file (38 µm davanti, fino a
+circa 3,4 volte dietro), numero dei denti; altezza della cupola (320 µm) e profondità del lume (760 µm) della
+ventosa ventrale, misure di ventosa orale e poro; numero e posizione delle papille; ampiezze del rilievo fine.
+Le figure SEM che ho avuto non hanno una scala leggibile per la singola spina.
+
+Limiti: il colore è quello del video (ocra e bruno), non quello, più bianco-crema, della foto dal vivo che mi è
+arrivata; da vicino il tessuto resta più liscio del SEM, perché la diffusione sotto la superficie ammorbidisce il
+rilievo fine; il verme non si sposta e non si contrae davvero (respira e basta); gli organi interni non ci sono,
+si vedono solo come chiazze di colore attraverso il tegumento.
 
 ## Aprire e renderizzare
 
@@ -178,6 +231,7 @@ il modulo `bpy` in un ambiente virtuale.
 ```
 python costruisci_modelli.py -- [--solo uovo,cercaria] [--campioni 48] [--senza-anteprime]
 python anima_ciclo.py -- [--anteprima 640x360] [--campioni 16]
+python anima_adulto.py -- [--anteprima 640x360] [--campioni 8] [--senza-spine]
 python anima_stadi.py -- [--solo 06,09] [--secondi 5] [--res 960x540] [--campioni 8] [--render] [--fotogrammi 1,60]
 python post_micro.py clip/09_adulto [--forza 1.0] [--alone 0.25]
 ```

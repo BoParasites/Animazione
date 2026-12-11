@@ -54,9 +54,11 @@ class RuffledLeaf(Leaf):
     dell'adulto intero mostra un margine quasi dritto con pieghe trasversali corte: 'pieghe' per lato, a distanze
     casuali, ognuna un solco stretto in cui la lamina si piega in giù, con una piccola tacca nel contorno."""
 
-    def __init__(self, *a, waves=8.5, amp=0.011, scallop=0.004, crespa=0.0, archi=0.011, pieghe=13, seed=0, **k):
+    def __init__(self, *a, waves=8.5, amp=0.011, scallop=0.004, crespa=0.0, archi=0.011, pieghe=13, seed=0,
+                 t_vs=T_VS, t_gp=T_GP, t_cone=T_CONE, **k):
         super().__init__(*a, **k)
         rng = np.random.default_rng(seed)
+        self.t_vs, self.t_gp, self.t_cone = t_vs, t_gp, t_cone
         self.waves = waves
         self.amp = amp
         self.scallop = scallop
@@ -68,7 +70,7 @@ class RuffledLeaf(Leaf):
         # solchi corti perpendicolari al bordo, a distanze irregolari, diversi sui due lati)
         self.solchi = []
         for side in (0, 1):
-            tk = np.sort(rng.uniform(0.06, T_CONE - 0.04, pieghe))
+            tk = np.sort(rng.uniform(0.06, t_cone - 0.04, pieghe))
             self.solchi.append((tk, rng.uniform(0.5, 1.0, pieghe), rng.uniform(0.12, 0.3, pieghe)))
 
     def _onda(self, t, side):
@@ -88,7 +90,7 @@ class RuffledLeaf(Leaf):
         u = np.abs(c)
         P = P.copy()
         # solo sul corpo, non sul cono né sulla punta posteriore
-        body = np.clip((t - 0.015) / 0.05, 0, 1) * np.clip((T_CONE - 0.005 - t) / 0.035, 0, 1)
+        body = np.clip((t - 0.015) / 0.05, 0, 1) * np.clip((self.t_cone - 0.005 - t) / 0.035, 0, 1)
         edge = np.clip((u - 0.38) / 0.62, 0, 1) ** 1.8
         o0, f0 = self._onda(t, 0)
         o1, f1 = self._onda(t, 1)
@@ -120,7 +122,7 @@ class RuffledLeaf(Leaf):
             P[..., 0] *= 1.0 + self.crespa * np.sin(2 * np.pi * 61.0 * t + 3 * self.ph[0, 3]) * orlo
         # pieghe ad arco dietro la ventosa ventrale: tutta la lamina sale in creste sottili
         if self.archi:
-            yv = float(self.y(T_VS))
+            yv = float(self.y(self.t_vs))
             dx, dy = P[..., 0], P[..., 1] - yv
             r = np.hypot(dx, dy * 1.05) / self.L
             ang = np.arctan2(-dy, np.abs(dx) + 1e-9)          # +pi/2 = dietro, 0 = di lato
@@ -176,6 +178,7 @@ def dipingi(leaf, rng, nx=1400, ny=2100):
     con il punto chiaro della ventosa ventrale; una linea bianca netta sulla linea mediana nella metà posteriore;
     strie sottili a ventaglio nella punta posteriore. Il resto (pieghe del margine, archi) è rilievo, non disegno.
     I colori qui sono più saturi di quelli misurati: la diffusione sotto la superficie e la luce li schiariscono."""
+    T_VS, T_GP, T_CONE = leaf.t_vs, leaf.t_gp, leaf.t_cone
     W = float(leaf.w(np.linspace(0, 1, 400)).max()) * 1.15
     x0, x1 = -W, W
     y0, y1 = float(leaf.y(0)) - 200.0, float(leaf.y(1)) + 200.0
