@@ -292,10 +292,24 @@ static float sd_head(const Head *h, v3 pw, int nz, float *ht, float *dk) {
          * (deformazione del dominio, nulla dove stanno le ventose), e la
          * distanza e' corretta per lo stiramento locale */
         float rxz = sqrtf(p.x * p.x + p.z * p.z);
-        const float kq = 7.0f;
-        float e = fmaxf(p.y - 0.15f, 0.f), wr = 1.f - sstep(0.15f, 0.32f, rxz);
+        /* la zona schiacciata arriva piu' in fuori tra le ventose (wa = 1)
+         * che verso le ventose (wa = 0, sulle diagonali), cosi' i loro bordi
+         * restano tondi */
+        float c4 = 0.f;
+        if (rxz > 1e-4f) { float cx = p.x / rxz, cz = p.z / rxz, c2 = cx * cx - cz * cz; c4 = 2.f * c2 * c2 - 1.f; }
+        float wa = 0.5f + 0.5f * c4;
+        const float kq = 12.0f;
+        float r0 = 0.15f + 0.07f * wa, r1 = 0.32f + 0.08f * wa;
+        /* e limitato: sopra la testa lo spostamento resta costante, cosi' la
+         * correzione della distanza non cresce senza fine lontano (una
+         * distanza troppo sottostimata ferma la marcia su superfici finte) */
+        float e = fminf(fmaxf(p.y - 0.12f, 0.f), 0.30f), wr = 1.f - sstep(r0, r1, rxz);
         v3 pb = V(p.x, p.y + kq * wr * e * e, p.z);
-        d = sd_body(pb, 0) / (1.f + 2.f * kq * wr * e);
+        /* correzione della distanza per lo stiramento: in verticale e di lato,
+         * dove wr cambia col raggio e con l'angolo (solo nella transizione) */
+        float t = fminf(fmaxf((rxz - r0) / (r1 - r0), 0.f), 1.f);
+        float gw = 6.f * t * (1.f - t) / (r1 - r0) * (1.f + 2.f * 0.15f / fmaxf(rxz, 0.05f));
+        d = sd_body(pb, 0) / (1.f + 2.f * kq * wr * e + kq * e * e * gw);
     } else {
         d = sd_body(p, 0);
     }
