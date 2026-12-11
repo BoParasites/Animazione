@@ -21,7 +21,7 @@
 #include "scolice.c"
 #undef main
 
-#define NCS 20
+#define NCS 23
 
 /* ------------------------------------------------------------ scena */
 typedef struct {
@@ -228,6 +228,16 @@ static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
     if (bi == 0) d = fmaxf(d, -dot(q, tb->t[0]));
     if (bi == TN - 2) d = fmaxf(d, dot(q, tb->t[TN - 1]));
     float fz = 1.f - sstep(0.03f, 0.15f, d);
+    if (d < 0.15f) {
+        /* piega longitudinale profonda vicino allo scolice, che divide il
+         * collo in due cordoni e si spiana allontanandosi, piu' qualche
+         * piega minore parallela. Fa parte della forma (anche senza rilievo
+         * fine), cosi' la luce trasmessa la segue */
+        float xn = x / w;
+        float fold = sstep(0.12f, 0.35f, s) * (1.f - sstep(0.9f, 2.0f, s));
+        float gx = (xn - 0.12f - 0.05f * sinf(3.1f * s + sd)) / 0.16f;
+        d += fz * (0.022f * fold * expf(-gx * gx) + 0.0035f * fold * sinf(xn * 11.f + 2.f * vnoise(mul(p, 5.f)) + sd));
+    }
     if (nz && d < 0.15f) {
         float d0 = d;
         /* vicino allo scolice il collo e' liscio, con pieghe morbide; piu'
@@ -237,14 +247,6 @@ static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
              0.00035f * (vnoise(mul(p, 230.f)) - 0.5f);
         float e = 2.f * vnoise(mul(add(p, V(1.3f, 4.1f, 0.7f)), 20.f)) - 1.f;
         d += rug * 0.0045f * (1.f - (sqrtf(e * e + 0.04f) - 0.2f) / 0.82f);
-        /* piega longitudinale profonda vicino allo scolice, che divide il
-         * collo in due cordoni e si spiana allontanandosi, piu' qualche
-         * piega minore parallela */
-        float xn = x / w;
-        float fold = sstep(0.12f, 0.35f, s) * (1.f - sstep(0.9f, 2.0f, s));
-        float gx = (xn - 0.12f - 0.05f * sinf(3.1f * s + sd)) / 0.16f;
-        d += 0.022f * fold * expf(-gx * gx);
-        d += 0.0035f * fold * sinf(xn * 11.f + 2.f * vnoise(mul(p, 5.f)) + sd);
         /* rughe trasversali fini dove il collo si attacca */
         float wv = 0.4f + 0.6f * vnoise(mul(p, 7.f));
         d += wv * 0.0011f * sinf(s * 190.f + 4.f * vnoise(mul(p, 9.f))) * sstep(0.25f, 0.45f, s) *
@@ -273,11 +275,29 @@ static float sd_tube(const Tube *tb, v3 p, int nz, float *sp) {
 /* parti: 0 nastro sx, 1 testa sx, 2 nastro dx, 3 testa dx */
 typedef struct { int part; float s, ht; } Hit;
 
-static float sd_head(const Head *h, v3 pw, int nz, float *ht) {
+/* corpo dello scolice; gli uncini a parte in *dk (1e9 per la saginata),
+ * perche' il raccordo fra le due teste non li impasti col tessuto */
+static float sd_head(const Head *h, v3 pw, int nz, float *ht, float *dk) {
     v3 p = to_head(h, pw);
     float r = len(p);
-    if (r > 1.0f) return r - 0.9f;
-    float d = sd_body(p, 0);
+    *dk = 1e9f;
+    /* stima grossolana solo lontano: deve restare sopra il raggio dei
+     * raccordi (FUSE_K, 0.12 col collo), altrimenti il suo salto a r = soglia
+     * diventa una piega sottile sull'altra testa */
+    if (r > 1.25f) { *dk = r - 0.9f; return r - 0.9f; }
+    float d;
+    if (h->sp == 1) {
+        /* saginata: niente rostello, e l'apice schiacciato invece che a
+         * cupola: la parte centrale alta del corpo e' compressa in verticale
+         * (deformazione del dominio, nulla dove stanno le ventose), e la
+         * distanza e' corretta per lo stiramento locale */
+        float rxz = sqrtf(p.x * p.x + p.z * p.z);
+        float e = fmaxf(p.y - 0.15f, 0.f), wr = 1.f - sstep(0.15f, 0.30f, rxz);
+        v3 pb = V(p.x, p.y + 3.0f * wr * e * e, p.z);
+        d = sd_body(pb, 0) / (1.f + 6.0f * wr * e);
+    } else {
+        d = sd_body(p, 0);
+    }
     /* il collo tozzo del modello singolo e' tagliato sotto le ventose: da
      * li' continua il nastro, che si stringe nel collo vero */
     d = smax(d, -(p.y + 0.36f), 0.10f);
@@ -290,24 +310,30 @@ static float sd_head(const Head *h, v3 pw, int nz, float *ht) {
         float dh = sd_hooks_t(p, &t);
         if (nz && dh < 0.01f) dh += hook_detail(p);
         if (ht) *ht = dh < d ? t : -1.f;
-        d = smin(d, dh, 0.010f);
+        *dk = dh;
     }
     return d;
 }
 
+/* le due teste si compenetrano appena e sono unite con un raccordo morbido,
+ * come se si stessero fondendo */
+static const float FUSE_K = 0.16f;
 static float scene(v3 p, int nz, Hit *hit) {
-    float best = 1e9f;
+    float best = 1e9f, db[2], hk = 1e9f;
     for (int k = 0; k < 2; k++) {
-        float s = 0.f, t = -1.f;
+        float s = 0.f, t = -1.f, dk;
         float dt = sd_tube(&TB[k], p, nz, &s);
-        float dh = sd_head(&HD[k], p, nz, &t);
+        float dh = sd_head(&HD[k], p, nz, &t, &dk);
         float d = smin(dh, dt, 0.12f);
-        if (d < best) {
-            best = d;
-            if (hit) { hit->part = dh < dt ? 2 * k + 1 : 2 * k; hit->s = s; hit->ht = t; }
+        db[k] = d;
+        hk = fminf(hk, dk);
+        float dd = fminf(d, dk);
+        if (dd < best) {
+            best = dd;
+            if (hit) { hit->part = fminf(dh, dk) < dt ? 2 * k + 1 : 2 * k; hit->s = s; hit->ht = t; }
         }
     }
-    return best;
+    return smin(smin(db[0], db[1], FUSE_K), hk, 0.010f);
 }
 static inline float smap(v3 p) { return scene(p, 1, 0); }
 static inline float smap0(v3 p) { return scene(p, 0, 0); }
@@ -386,16 +412,16 @@ int main(int argc, char **argv) {
      * rovesciata). Tra gli apici resta uno spiraglio per la scintilla */
     /* assi a 30 gradi dalla verticale (in proiezione sullo schermo restano
      * fra 29 e 31). Cosi' dritte le teste si toccano di fianco prima che con
-     * gli apici: la distanza tra gli apici e' quella che lascia fra le due
-     * superfici uno spiraglio di circa 0.016 (misurato col campionamento
-     * della SDF), e la scintilla sta nel punto di contatto */
-    const float tilt = 30.f * (float)M_PI / 180.f, gap = 0.318f;
+     * gli apici: la distanza tra gli apici e' quella che le fa compenetrare
+     * di 0.04 al massimo (misurato col campionamento della SDF); il resto lo
+     * fa il raccordo di scene() */
+    const float tilt = 30.f * (float)M_PI / 180.f, gap = 0.261f;
     v3 hz0 = nrm(V(0.58f, 0.f, 0.36f)), hz1 = nrm(V(-0.55f, 0.f, 0.44f));
     v3 a0 = V(sinf(tilt) * hz0.x, cosf(tilt), sinf(tilt) * hz0.z);
     v3 a1 = V(sinf(tilt) * hz1.x, cosf(tilt), sinf(tilt) * hz1.z);
     make_head(&HD[0], 1, V(-gap, 0.32f, 0.05f), a0, 0.50f);
     make_head(&HD[1], 0, V(gap, 0.32f, 0.05f), a1, -0.50f);
-    SPARK = V(0.03f, 0.08f, -0.03f);
+    SPARK = V(0.f, 0.f, 0.f);   /* posta dopo la camera, sul raccordo */
     for (int k = 0; k < 2; k++) {
         const Head *h = &HD[k];
         v3 p0 = add(h->c, mul(h->ey, -0.25f));
@@ -412,6 +438,16 @@ int main(int argc, char **argv) {
     v3 rt = nrm(cross(fw, V(0, 1, 0)));
     v3 up = cross(rt, fw);
     float tf = tanf(0.5f * fov), asp = (float)W / H;
+
+    /* la scintilla sta davanti al raccordo fra le teste: dal centro della
+     * zona di contatto si va verso la camera finche' si esce dal tessuto */
+    {
+        v3 c0 = V(0.022f, -0.06f, -0.06f), dv = nrm(sub(ro, c0));
+        float t = 0.f;
+        while (t < 2.f && smap0(add(c0, mul(dv, t))) < 0.035f) t += 0.004f;
+        SPARK = add(c0, mul(dv, t));
+        fprintf(stderr, "scintilla %.3f %.3f %.3f\n", SPARK.x, SPARK.y, SPARK.z);
+    }
 
     /* luci (direzioni verso la luce): due key da dietro in alto, fill frontale */
     v3 L[3] = {nrm(V(-0.75f, 0.60f, -0.25f)), nrm(V(0.75f, 0.60f, -0.25f)), nrm(V(0.f, 0.45f, 0.90f))};
@@ -441,6 +477,11 @@ int main(int argc, char **argv) {
             v3 p = add(ro, mul(rd, t));
             v3 n = s_normal(p);
             v3 ps = add(p, mul(n, 0.006f));
+            /* le ombre si calcolano sulla forma senza rilievo: nelle pieghe del
+             * tegumento il punto di partenza puo' finirci dentro e l'ombra
+             * diventa una chiazza scura. Lo si riporta appena fuori */
+            float h0 = smap0(ps);
+            if (h0 < 0.006f) ps = add(ps, mul(n, 0.006f - h0));
             float jit = hash3(i, j, 7);
             Hit hi = {0, 0.f, -1.f};
             scene(p, 1, &hi);
@@ -472,15 +513,27 @@ int main(int argc, char **argv) {
             o[10] = (hi.part == 0 || hi.part == 2) ? -hi.s : 0.f;
             o[11] = dep;
             o[13] = t;
-            o[14] = s_chord(p, n, L[0]);
-            o[15] = s_chord(p, n, L[1]);
+            /* la luce trasmessa dipende dalla forma, non dalle micro-pieghe del
+             * tegumento: corda e peso si calcolano con la normale della forma
+             * senza rilievo (canali 20-22), altrimenti il tessuto si accende a
+             * chiazze */
+            v3 n0;
+            {
+                const float e = 0.002f;
+                v3 k1 = V(1, -1, -1), k2 = V(-1, -1, 1), k3 = V(-1, 1, -1), k4 = V(1, 1, 1);
+                n0 = nrm(add(add(mul(k1, smap0(add(p, mul(k1, e)))), mul(k2, smap0(add(p, mul(k2, e))))),
+                             add(mul(k3, smap0(add(p, mul(k3, e)))), mul(k4, smap0(add(p, mul(k4, e)))))));
+            }
+            o[20] = n0.x; o[21] = n0.y; o[22] = n0.z;
+            o[14] = s_chord(p, n0, L[0]);
+            o[15] = s_chord(p, n0, L[1]);
             /* scintilla: luce puntiforme calda, con ombra e trasparenza */
             v3 ls = sub(SPARK, p);
             float dl = len(ls);
             ls = mul(ls, 1.f / dl);
             float ndl = dot(n, ls);
             o[18] = ndl > -0.2f ? fmaxf(ndl, 0.f) * s_shadow(ps, ls, 6.f, jit, dl - 0.02f) / (1.f + dl * dl / 0.04f) : 0.f;
-            o[19] = dl < 0.9f ? s_chord(p, n, ls) : 0.6f;
+            o[19] = dl < 0.9f ? s_chord(p, n0, ls) : 0.6f;
         }
     }
 

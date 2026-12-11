@@ -18,6 +18,7 @@ import numpy as np
 
 import componi as C
 
+SHADOW_WARM = np.array([1.00, 0.80, 0.60], np.float32)
 SPARK_COL = np.array([1.00, 0.62, 0.28], np.float32)   # luce della scintilla, calda
 # qui il riempimento frontale fa quasi tutta la luce sulle facce: neutro-caldo,
 # cosi' le pieghe in ombra restano color crema e non virano al grigio-blu
@@ -108,7 +109,28 @@ def render(path, work, args):
     cb = cv2.GaussianBlur(cov, (0, 0), 1.2 * sc) + 1e-6
     for c in (5, 6, 7):
         G[..., c] = np.where(cov > 0, cv2.GaussianBlur(G[..., c] * cov, (0, 0), 1.2 * sc) / cb, 0)
+    # luce trasmessa dalle due key attraverso il tessuto sottile: con la
+    # normale della forma senza rilievo (canali 20-22), non con quella delle
+    # micro-pieghe, che la farebbe accendere a chiazze. La versione interna di
+    # terms() si spegne con una corda enorme
+    hook = G[..., 8:9]
+    Ltr = meta[:9].reshape(3, 3)
+    n0 = G[..., 20:23] if G.shape[2] > 22 else G[..., 1:4]
+    nl0 = n0 @ Ltr.T
+    sigt = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
+    Etr = np.zeros(G.shape[:2] + (3,), np.float32)
+    for i in range(2):
+        w = C.sstep(0.3, -0.25, nl0[..., i:i + 1])
+        Etr += (C.LIGHT_COL[i] * C.LIGHT_INT[i]) * np.exp(-sigt * G[..., 14 + i:15 + i]) * w * (0.35 - 0.15 * hook)
+    # nelle zone in ombra il tessuto chiaro e traslucido resta caldo: un poco
+    # della luce bloccata rientra per diffusione, calcolata sulla forma liscia
+    # (cosi' le ombre non diventano chiazze grigie granulose)
+    for i in range(3):
+        Etr += (C.LIGHT_COL[i] * C.LIGHT_INT[i] * SHADOW_WARM) * (
+            np.clip(nl0[..., i:i + 1], 0, 1) * (1 - G[..., 5 + i:6 + i]) * 0.55 * (1 - hook))
+    G[..., 14:16] = 1e3
     T = C.terms(G, meta)
+    T["E"] = T["E"] + Etr * cov[..., None]
     # luce della scintilla: diretta (con ombra) e trasmessa nel tessuto sottile
     hook = G[..., 8:9]
     sig = C.SIG_TISSUE * (1 - hook) + C.SIG_HOOK * hook
