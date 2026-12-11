@@ -448,3 +448,93 @@ def add_deform(ob, first=True, **inputs):
     if first and len(ob.modifiers) > 1:
         ob.modifiers.move(len(ob.modifiers) - 1, 0)
     return mo
+
+
+def poro():
+    """Apre un poro nella parete di un sacco: i punti attorno all'asse del poro (centro C, direzione N, nel sistema
+    dell'oggetto) si spostano di lato, nel piano perpendicolare a N, dalla distanza r all'asse a sqrt(r² + R²):
+    nasce un foro di raggio Raggio con il bordo raccolto attorno, e le due facce della parete si aprono insieme.
+    L'effetto cala lontano dal poro: di lato con exp(-(r / 4R)²), lungo N con exp(-(dn / Profondità)²). Con Raggio 0
+    non cambia nulla. Il raggio si anima con le chiavi."""
+    name = 'Poro che si apre'
+    ng = bpy.data.node_groups.get(name)
+    if ng is not None:
+        return ng
+    ng = bpy.data.node_groups.new(name, 'GeometryNodeTree')
+    _sock(ng, 'Geometry', 'NodeSocketGeometry')
+    for k in ('Cx', 'Cy', 'Cz', 'Nx', 'Ny'):
+        _sock(ng, k, 'NodeSocketFloat', default=0.0)
+    _sock(ng, 'Nz', 'NodeSocketFloat', default=1.0)
+    _sock(ng, 'Raggio', 'NodeSocketFloat', default=0.0, minv=0.0)
+    _sock(ng, 'Profondità', 'NodeSocketFloat', default=50.0, minv=1e-3)
+    _sock(ng, 'Geometry', 'NodeSocketGeometry', in_out='OUTPUT')
+    N = ng.nodes
+    L = ng.links
+
+    def node(kind, x, y, **props):
+        n = N.new(kind)
+        n.location = (x, y)
+        for k, v in props.items():
+            setattr(n, k, v)
+        return n
+
+    def m(op, a, b=None, c=None, x=0, y=0):
+        n = node('ShaderNodeMath', x, y, operation=op)
+        for i, v in enumerate((a, b, c)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                L.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    gi = node('NodeGroupInput', -1800, 0)
+    go = node('NodeGroupOutput', 900, 0)
+    g = gi.outputs
+    P = node('GeometryNodeInputPosition', -1800, 500)
+    sep = node('ShaderNodeSeparateXYZ', -1600, 500)
+    L.new(P.outputs['Position'], sep.inputs['Vector'])
+    dx = m('SUBTRACT', sep.outputs['X'], g['Cx'], x=-1400, y=600)
+    dy = m('SUBTRACT', sep.outputs['Y'], g['Cy'], x=-1400, y=450)
+    dz = m('SUBTRACT', sep.outputs['Z'], g['Cz'], x=-1400, y=300)
+    dn = m('ADD', m('MULTIPLY', dx, g['Nx'], x=-1250, y=600),
+           m('ADD', m('MULTIPLY', dy, g['Ny'], x=-1250, y=450), m('MULTIPLY', dz, g['Nz'], x=-1250, y=300),
+             x=-1100, y=400), x=-950, y=500)
+    tx = m('MULTIPLY_ADD', dn, m('MULTIPLY', g['Nx'], -1.0, x=-950, y=700), dx, x=-800, y=650)
+    ty = m('MULTIPLY_ADD', dn, m('MULTIPLY', g['Ny'], -1.0, x=-950, y=350), dy, x=-800, y=450)
+    tz = m('MULTIPLY_ADD', dn, m('MULTIPLY', g['Nz'], -1.0, x=-950, y=200), dz, x=-800, y=250)
+    r2 = m('ADD', m('MULTIPLY', tx, tx, x=-650, y=650),
+           m('ADD', m('MULTIPLY', ty, ty, x=-650, y=450), m('MULTIPLY', tz, tz, x=-650, y=250), x=-500, y=350),
+           x=-350, y=500)
+    r = m('SQRT', r2, x=-200, y=500)
+    R = g['Raggio']
+    nuovo = m('SQRT', m('MULTIPLY_ADD', R, R, r2, x=-200, y=300), x=-50, y=300)
+    k = m('DIVIDE', m('SUBTRACT', nuovo, r, x=100, y=300), m('MAXIMUM', r, 1e-3, x=100, y=150), x=250, y=250)
+    lat = m('DIVIDE', r, m('MULTIPLY_ADD', R, 4.0, 1e-3, x=-50, y=0), x=100, y=0)
+    lon = m('DIVIDE', dn, g['Profondità'], x=100, y=-150)
+    ga = m('EXPONENT', m('MULTIPLY', m('ADD', m('MULTIPLY', lat, lat, x=250, y=0), m('MULTIPLY', lon, lon, x=250, y=-150),
+                                       x=400, y=-50), -1.0, x=550, y=-50), x=700, y=-50)
+    f = m('MULTIPLY', k, ga, x=700, y=200)
+    cmb = node('ShaderNodeCombineXYZ', 750, 450)
+    L.new(m('MULTIPLY', tx, f, x=600, y=650), cmb.inputs['X'])
+    L.new(m('MULTIPLY', ty, f, x=600, y=500), cmb.inputs['Y'])
+    L.new(m('MULTIPLY', tz, f, x=600, y=350), cmb.inputs['Z'])
+    sp = node('GeometryNodeSetPosition', 850, 0)
+    L.new(gi.outputs['Geometry'], sp.inputs['Geometry'])
+    L.new(cmb.outputs['Vector'], sp.inputs['Offset'])
+    L.new(sp.outputs['Geometry'], go.inputs['Geometry'])
+    return ng
+
+
+def add_poro(ob, centro, normale, profondita=50.0):
+    """Aggiunge il modificatore 'poro' (in fondo alla pila) con centro e direzione nel sistema dell'oggetto."""
+    mo = ob.modifiers.new('poro', 'NODES')
+    mo.node_group = poro()
+    n = [float(v) for v in normale]
+    ln = math.sqrt(sum(v * v for v in n)) or 1.0
+    for k, v in zip(('Cx', 'Cy', 'Cz', 'Nx', 'Ny', 'Nz'), list(centro) + [v / ln for v in n]):
+        set_input(mo, k, float(v))
+    set_input(mo, 'Profondità', float(profondita))
+    set_input(mo, 'Raggio', 0.0)
+    return mo

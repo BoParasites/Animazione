@@ -279,6 +279,69 @@ def sotto(ob):
     return [o for o in ob.children_recursive if o.type != 'EMPTY']
 
 
+def relativa(ob, antenato):
+    """Matrice che porta le coordinate di ob in quelle di antenato (catena dei genitori, pose correnti)."""
+    M = Matrix.Identity(4)
+    o = ob
+    while o is not None and o != antenato:
+        M = o.matrix_parent_inverse @ o.matrix_basis @ M if o.parent is not None else o.matrix_basis @ M
+        o = o.parent
+    return M
+
+
+def colpi(ob, origine, direzione, lontano=5000.0):
+    """Distanze (lungo direzione, da origine) a cui il raggio attraversa la mesh di ob (coordinate di ob)."""
+    from mathutils.bvhtree import BVHTree
+    bvh = BVHTree.FromPolygons([v.co.copy() for v in ob.data.vertices], [tuple(p.vertices) for p in ob.data.polygons])
+    d = Vector(direzione).normalized()
+    p = Vector(origine)
+    fatto, out = 0.0, []
+    while True:
+        h = bvh.ray_cast(p, d, lontano)
+        if h[0] is None:
+            return out
+        fatto += h[3]
+        out.append(fatto)
+        p = h[0] + d * 0.05
+        fatto += 0.05
+
+
+def profilo_radiale(obs, antenato, passo=2.0):
+    """Per un corpo allungato lungo Y (coordinate di antenato): raggio massimo sqrt(x² + z²) per fette di Y.
+    Restituisce (y0, passo, raggi)."""
+    P = []
+    for ob in obs:
+        if ob.type != 'MESH':
+            continue
+        M = np.array(relativa(ob, antenato))
+        V = np.empty(len(ob.data.vertices) * 3)
+        ob.data.vertices.foreach_get('co', V)
+        V = V.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        P.append(V)
+    P = np.concatenate(P)
+    y0 = P[:, 1].min()
+    k = ((P[:, 1] - y0) / passo).astype(int)
+    rr = np.zeros(k.max() + 1)
+    np.maximum.at(rr, k, np.hypot(P[:, 0], P[:, 2]))
+    return y0, passo, rr
+
+
+def raggio_del_poro(prof, y_al_poro, mezza, margine, rilascio=0.5, t0=0.0, t1=T_TOTAL):
+    """Raggio del poro nel tempo: la sezione più larga del corpo che sta attraversando la parete (y del corpo fra
+    y_al_poro(t) ± mezza), più un margine; quando il corpo è passato il poro si richiude in ~rilascio s."""
+    y0, passo, rr = prof
+    ts = np.arange(t0, t1 + 1e-9, 1.0 / 96.0)
+    R_ = np.zeros(len(ts))
+    for i, tt in enumerate(ts):
+        yc = y_al_poro(tt)
+        a = int(math.floor((yc - mezza - y0) / passo))
+        b = int(math.ceil((yc + mezza - y0) / passo))
+        a, b = max(a, 0), min(b, len(rr) - 1)
+        r = rr[a:b + 1].max() + margine if b >= a else 0.0
+        R_[i] = r if i == 0 else max(r, R_[i - 1] * math.exp(-(1.0 / 96.0) / rilascio))
+    return lambda tt: float(np.interp(tt, ts, R_))
+
+
 def muta_in_sporocisti(S, E, mir, B_mir, M_S):
     """Il miracidio, perse le placche ciliate, diventa la sporocisti: chiave di forma 'miracidio' su parete, cavità
     e resti delle macchie oculari, che nel momento del cambio (TL['spor0']) hanno la forma e il posto del corpo del
@@ -638,6 +701,23 @@ def costruisci(o):
     R.svanito(parete_s, [(TL['spor0'], 1.0), (TL['spor1'], 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
     R.svanito(cont_s, [(TL['spor1'] + 0.6, 1.0), (TL['spor1'] + 2.4, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 2.0, 1.0)])
     R.svanito(red1, [(TL['spor1'] + 0.6, 1.0), (TL['sg2'] - 0.5, 0.0), (TL['rc1'], 0.0), (TL['rc1'] + 0.9, 1.0)])
+    # la redia esce dalla punta anteriore della sporocisti: lì la parete (e la cavità) si apre attorno alla redia e
+    # si richiude dopo, invece di essere attraversata
+    pa_s = S['sporocisti · parete']
+    iMw = relativa(pa_s, rs).inverted()
+    o_l, d_l = iMw @ B1.to_translation(), (iMw.to_3x3() @ ax1).normalized()
+    hs = colpi(pa_s, o_l, d_l)
+    assert len(hs) >= 2, 'la redia 1 non attraversa la parete della sporocisti'
+    w_in, w_out = hs[-2], hs[-1]
+    prof_r1 = profilo_radiale(red1, r1)
+    raggio_s = raggio_del_poro(prof_r1, lambda tt: 0.5 * (w_in + w_out) - 255.0 * ramp(tt, TL['rx0'], TL['rx1']),
+                               0.5 * (w_out - w_in) + 4.0, 6.0, t0=TL['rx0'] - 0.5, t1=TL['rc1'] + 3.0)
+    for ob in sel(S, 'parete', 'cavità'):
+        Mo = relativa(ob, rs).inverted() @ relativa(pa_s, rs)
+        mo = gn.add_poro(ob, Mo @ (o_l + d_l * 0.5 * (w_in + w_out)), Mo.to_3x3() @ d_l, profondita=40.0)
+        R.ingresso(ob, mo, 'Raggio', raggio_s)
+    print('sporocisti: la redia attraversa la parete fra %.0f e %.0f µm dal suo centro; poro fino a %.0f µm' %
+          (w_in, w_out, max(raggio_s(tt) for tt in np.arange(TL['rx0'], TL['rc1'], 0.05))))
     # posa finale della redia 1 nel mondo
     W_S = mat(RM, C['M'], 1.0)
     W_R1 = W_S @ posa_r1(TL['rx1'] + 3.0)
@@ -808,6 +888,22 @@ def costruisci(o):
 
     # nel sistema del percorso la cercaria sta sull'asse Y: la radice ha la rotazione del percorso (Rq, già in M_CU)
     R.posa(c1, lambda t: M_CU @ mat(None, (0.0, D0 + avanza(t), 0.0), sc0))
+    # il poro di nascita si apre attorno alla cercaria che passa (la sezione più larga che sta attraversando la
+    # parete, nel piano perpendicolare al percorso) e si richiude dopo
+    pa_r = D['redia · corpo']
+    Mrc = relativa(pa_r, rd).inverted()                  # dalla redia alla mesh della parete
+    tp_r = (Rq @ t_p).normalized()                        # direzione del percorso al poro, nella redia
+    hr = colpi(pa_r, Mrc @ (poro_r - 300.0 * tp_r), Mrc.to_3x3() @ tp_r, 600.0)
+    assert hr, 'il percorso della cercaria non incontra la parete della redia'
+    s_par = min(hr, key=lambda h: abs(h - 300.0))         # l'attraversamento più vicino al poro
+    c_par = poro_r + (s_par - 300.0) * tp_r
+    prof_c = profilo_radiale(cerc1, c1)
+    raggio_r = raggio_del_poro(prof_c, lambda tt: (s_poro + (s_par - 300.0) - D0 - avanza(tt)) / sc0, 12.0 / sc0,
+                               0.0, t0=TL['cx0'] - 0.5, t1=t_cambio + 2.0)
+    raggio_rs = (lambda tt: sc0 * raggio_r(tt) + 8.0 * ramp(raggio_r(tt), 0.0, 2.0))
+    mo = gn.add_poro(pa_r, Mrc @ c_par, Mrc.to_3x3() @ tp_r, profondita=60.0)
+    R.ingresso(pa_r, mo, 'Raggio', raggio_rs)
+    print('redia: poro di nascita fino a %.0f µm' % max(raggio_rs(tt) for tt in np.arange(TL['cx0'], t_cambio + 1, 0.05)))
     R.svanito(cerc1, [(TL['rc1'] + 0.5, 1.0), (TL['rg1'] - 0.3, 0.0), (t_cambio - 0.1, 0.0), (t_cambio + 0.15, 1.0)])
 
     # in acqua: posizione dal percorso nel momento del cambio, poi integrata con la velocità e una rotta che
