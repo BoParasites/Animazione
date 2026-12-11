@@ -72,9 +72,16 @@ ventosa ventrale, misure di ventosa orale e poro; numero e posizione delle papil
 Le figure SEM che ho avuto non hanno una scala leggibile per la singola spina.
 
 Limiti: il colore è quello del video (ocra e bruno), non quello, più bianco-crema, della foto dal vivo che mi è
-arrivata; da vicino il tessuto resta più liscio del SEM, perché la diffusione sotto la superficie ammorbidisce il
-rilievo fine; il verme non si sposta e non si contrae davvero (respira e basta); gli organi interni non ci sono,
-si vedono solo come chiazze di colore attraverso il tegumento.
+arrivata; il ventre esce più scuro e più ambrato del dorso (la tinta resta la stessa, la luminosità scende di
+circa il 40 % nei due secondi in cui la camera passa sotto il margine, verso i 9–10 s: non è un salto, ma si
+vede); da vicino il tessuto resta più liscio del SEM, perché la diffusione sotto la superficie ammorbidisce il
+rilievo fine; le spine, viste da vicino, sembrano un po' appoggiate sul tegumento; il verme non si sposta e non
+si contrae davvero (respira e basta); gli organi interni non ci sono, si vedono solo come chiazze di colore
+attraverso il tegumento.
+
+Tempo misurato del render di `../fasciola_adulto.mp4` (960×540, 8 campioni, CPU a 4 core): 636 fotogrammi in
+2 h 23 min, in media 13,5 s a fotogramma (circa 8 s nelle inquadrature da lontano, 15–22 s in quelle
+ravvicinate). Codifica: H.264, CRF 18, 8,4 MB.
 
 ## Aprire e renderizzare
 
