@@ -3,7 +3,9 @@
 La camera parte dal verme intero visto dall'alto di tre quarti, scende al margine laterale e lo guarda quasi di
 taglio (lo spessore: lente spessa al centro, lamina sottile al bordo), passa sotto, al ventre, e risale verso la
 testa: ventosa ventrale (cupola muscolare con il lume), poro genitale, cono cefalico con la ventosa orale; finisce
-sulle spine del tegumento accanto alla ventosa orale, a poche centinaia di µm.
+sulle spine del tegumento accanto alla ventosa orale, a poche centinaia di µm. Da lì si allontana senza stacchi
+fino al verme intero, visto questa volta dal ventre: il punto delle spine scivola piano verso il cono mentre
+l'inquadratura si allarga, e alla fine si vedono le due ventose al loro posto sulla foglia.
 
 Il verme resta fermo al centro e respira appena: i margini ondeggiano piano e la sezione si gonfia e si sgonfia di
 poco, con le stesse onde per il corpo, le spine e le papille (stesso modificatore). Le luci sono agganciate alla
@@ -30,7 +32,9 @@ from fb.stadi import adulto_vicino as AV  # noqa: E402
 
 FILE = os.path.join(HERE, 'fasciola_adulto.blend')
 FPS = 24
-DUR = 26.5
+T_VICINO = 26.5      # fine dell'avvicinamento, sulle spine
+T_LONTANO = 36.5     # fine dell'allontanamento, sul verme intero
+DUR = 37.5           # un secondo fermo in fondo
 NF = int(round(DUR * FPS))
 RES = (960, 540)
 HFOV = math.radians(32.0)
@@ -90,14 +94,26 @@ def chiavi(leaf):
         (20.5, (40.0, y(os_['t']) - 60.0, -330.0), 1150.0, unit((0.55, 0.08, -0.83))),
         # spine accanto alla ventosa orale
         (24.0, tuple(p_sp), 300.0, d_sp),
-        (26.5, tuple(p_sp - 25.0 * tang), 210.0, d_sp2),
+        (T_VICINO, tuple(p_sp - 25.0 * tang), 210.0, d_sp2),
     ]
     return K
 
 
-def percorso(K):
+def chiave_lontana():
+    """Posa finale dell'allontanamento: il verme intero dal ventre, di tre quarti, con la testa a destra come
+    nell'apertura."""
+    return (T_LONTANO, (0.0, -300.0, 0.0), 30000.0, unit((0.50, -0.22, -0.84)))
+
+
+def percorso(K, lontana=None):
     """Spline cubiche (velocità nulla solo all'inizio e alla fine) per punto guardato, log della larghezza e
-    direzione: un solo movimento continuo che non si ferma alle chiavi."""
+    direzione: un solo movimento continuo che non si ferma alle chiavi.
+
+    Dopo l'ultima chiave, se c'è 'lontana', l'allontanamento: il log della larghezza va dalla posa vicina a quella
+    lontana con velocità nulla ai due capi (si raccorda senza scatti alla fine dell'avvicinamento, dove la camera
+    è ferma). Il punto guardato si sposta in proporzione alla larghezza, così il punto di partenza scivola piano
+    nell'inquadratura invece di schizzare via; la direzione gira soprattutto nella seconda parte, quando la camera
+    è già lontana. Le pose fino all'ultima chiave restano quelle di prima."""
     ts = np.array([k[0] for k in K])
     tg = np.array([k[1] for k in K])
     lw = np.log(np.array([k[2] for k in K]))
@@ -106,11 +122,24 @@ def percorso(K):
     s_lw = CubicSpline(ts, lw, bc_type='clamped')
     s_dr = CubicSpline(ts, dr, bc_type='clamped')
 
-    def posa(t):
+    def vicina(t):
         t = min(max(t, ts[0]), ts[-1])
-        target = s_tg(t)
-        W = math.exp(float(s_lw(t)))
-        d = unit(s_dr(t))
+        return s_tg(t), math.exp(float(s_lw(t))), unit(s_dr(t))
+
+    def posa(t):
+        if lontana is not None and t > ts[-1]:
+            t1, tg1, W1, d1 = lontana
+            tg0, W0, d0 = vicina(ts[-1])
+            s = min((t - ts[-1]) / (t1 - ts[-1]), 1.0)
+            S = s * s * (3 - 2 * s)
+            W = math.exp(math.log(W0) + (math.log(W1) - math.log(W0)) * S)
+            g = (W - W0) / (W1 - W0)
+            target = tg0 + (np.asarray(tg1) - tg0) * g
+            u = min(max((s - 0.15) / 0.85, 0.0), 1.0)
+            h = u * u * (3 - 2 * u)
+            d = unit(d0 + (np.asarray(d1) - d0) * h)
+        else:
+            target, W, d = vicina(t)
         dist = (W / 2) / math.tan(HFOV / 2)
         return target, W, d, dist
     return posa
@@ -217,7 +246,7 @@ def costruisci(o):
     rc.objects.link(cam)
     sc.camera = cam
     luci(rc, cam)
-    posa = percorso(chiavi(leaf))
+    posa = percorso(chiavi(leaf), chiave_lontana())
     for f in range(1, NF + 1):
         t = (f - 1) / FPS
         target, W, d, dist = posa(t)

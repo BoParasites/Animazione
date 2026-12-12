@@ -14,7 +14,7 @@ sviluppato.
 |---|---|
 | `modelli/01_uovo.blend` … `09_adulto.blend` | un modello per file, con camera, luci e impostazioni di Cycles |
 | `anteprime/*.png` | un'immagine per modello (1280×720, 48 campioni) |
-| `fasciola_adulto.blend` | l'adulto da vicino: 636 fotogrammi a 24 fps, una sola ripresa continua (vedi sotto) |
+| `fasciola_adulto.blend` | l'adulto da vicino: 900 fotogrammi a 24 fps, una sola ripresa continua (vedi sotto) |
 | `../fasciola_adulto.mp4` | il film renderizzato da questa scena (960×540, 8 campioni) |
 | `anima_adulto.py` | rigenera `fasciola_adulto.blend` |
 | `fasciola_ciclo.blend` | la scena animata (1728 fotogrammi a 24 fps); collega le mesh dai file di `modelli/` |
@@ -30,7 +30,7 @@ sviluppato.
 
 ## L'adulto da vicino
 
-`anima_adulto.py` costruisce `fasciola_adulto.blend`: solo l'adulto, 26,5 s (636 fotogrammi a 24 fps), un'unica
+`anima_adulto.py` costruisce `fasciola_adulto.blend`: solo l'adulto, 37,5 s (900 fotogrammi a 24 fps), un'unica
 ripresa continua. Niente stacchi, niente dissolvenze, niente profondità di campo: tutto quello che si vede è
 geometria a fuoco. Fondo nero, nessuna scritta. Il verme resta fermo al centro e respira appena (i margini
 ondeggiano, la sezione si gonfia di poco; stesse onde per corpo, spine e papille). Le luci sono agganciate alla
@@ -45,6 +45,8 @@ dipinta, la stessa in tutte le inquadrature.
 | 12–16 | la ventosa ventrale: cupola muscolare, labbro, lume profondo; accanto il poro genitale |
 | 16–22 | il cono cefalico e la ventosa orale, con l'anello di papille sul labbro |
 | 22–26,5 | le spine del tegumento accanto alla ventosa orale, con un'inquadratura larga circa 0,2–0,3 mm |
+| 26,5–36,5 | allontanamento senza stacchi fino al verme intero, visto questa volta dal ventre di tre quarti: il campo di spine si allarga, entrano la ventosa orale, il poro genitale e la ventosa ventrale, poi tutta la foglia (la larghezza dell'inquadratura cresce in modo esponenziale, con partenza e arrivo dolci; il punto guardato si sposta in proporzione, così niente schizza via dall'inquadratura) |
+| 36,5–37,5 | fermo sul verme intero, che respira |
 
 Il modello è `fb/stadi/adulto_vicino.py`: la stessa foglia di `adulto.py` (sagoma, spessori, colori misurati sul
 video, margine dal SEM) con il dettaglio che regge da vicino.
