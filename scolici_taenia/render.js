@@ -22,7 +22,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, arr) =>
 const ROOT = __dirname;
 const FPS = parseFloat(args.fps || '30');
 const LABELS = args.labels === '0' ? '0' : '1';
-const LOOK = args.look === 'sem' ? 'sem' : 'tessuto';
+const LOOK = args.look === 'tessuto' ? 'tessuto' : 'sem';
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.woff2': 'font/woff2', '.json': 'application/json' };
 function serve() {

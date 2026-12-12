@@ -55,8 +55,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 const P = new URLSearchParams(location.search);
 const CAPTURE = P.has('capture');
 let LABELS = P.get('labels') !== '0';
-// resa: 'tessuto' (tessuto fissato, luce da stereomicroscopio) o 'sem' (microscopio elettronico)
-const LOOK = P.get('look') === 'sem' ? 'sem' : 'tessuto';
+// resa: 'sem' (microscopio elettronico, predefinita) o 'tessuto' (tessuto fissato allo stereomicroscopio)
+const LOOK = P.get('look') === 'tessuto' ? 'tessuto' : 'sem';
 const DURATION = 43;
 if (CAPTURE) document.body.classList.add('capture');
 
@@ -181,9 +181,9 @@ const SUCK_R = 0.205;        // raggio d'influenza della ventosa (diametro ~0.4 
 
 // ogni esemplare ha le sue irregolarità; le ventose hanno gradi diversi di contrazione
 const SPEC = {
-  solium:   { seed: 11, open: [0.30, 0.20, 0.42, 0.26], ecc: [0.25, 0.45, 0.15, 0.35], bend: [0.060, -0.035, 0.05], roll: 0.04 },
-  asiatica: { seed: 23, open: [0.40, 0.26, 0.34, 0.50], ecc: [0.30, 0.20, 0.42, 0.15], bend: [-0.050, 0.040, -0.05], roll: -0.03 },
-  saginata: { seed: 37, open: [0.36, 0.50, 0.28, 0.44], ecc: [0.20, 0.38, 0.25, 0.30], bend: [0.035, 0.055, 0.04], roll: 0.05 },
+  solium:   { seed: 11, open: [0.30, 0.20, 0.42, 0.26], ecc: [0.25, 0.45, 0.15, 0.35], bend: [0.060, -0.035, 0.05], roll: 0.04, twist: 0.55 },
+  asiatica: { seed: 23, open: [0.40, 0.26, 0.34, 0.50], ecc: [0.30, 0.20, 0.42, 0.15], bend: [-0.050, 0.040, -0.05], roll: -0.03, twist: -0.45 },
+  saginata: { seed: 37, open: [0.36, 0.50, 0.28, 0.44], ecc: [0.20, 0.38, 0.25, 0.30], bend: [0.035, 0.055, 0.04], roll: 0.05, twist: 0.35 },
 };
 
 function smoothGrid(P, NU, iters) {
@@ -231,7 +231,16 @@ function buildScolexGeometry(species) {
       const ph = 2 * Math.PI * j / NV;
       const q = 1 + quad(y) * Math.cos(4 * (ph - Math.PI / 4));
       const k = ring(i, j) * 3;
-      base[k] = rho * q * Math.cos(ph); base[k + 1] = y; base[k + 2] = rho * q * Math.sin(ph);
+      let bx = rho * q * Math.cos(ph), bz = rho * q * Math.sin(ph);
+      const fl = sstep(-0.30, -0.80, y);
+      const wv = 1 + 0.07 * (nz.fbm(y * 3.1, 8.8, 2.2, 2) - 0.5) * fl;        // larghezza che varia lungo il collo
+      bx *= (1 + 0.06 * (1 - fl) * sstep(-0.45, -0.2, y) + 0.34 * fl) * wv;
+      bz *= (1 - 0.05 * (1 - fl) * sstep(-0.45, -0.2, y) - 0.48 * fl) * wv;
+      if (y < -0.30) {
+        const a = cfg.twist * (-0.30 - y) * 0.5, ca = Math.cos(a), sa = Math.sin(a);
+        const tx = bx * ca - bz * sa; bz = bx * sa + bz * ca; bx = tx;
+      }
+      base[k] = bx; base[k + 1] = y; base[k + 2] = bz;
     }
   }
   const idx = new Uint32Array(NV * 3 + (NU - 2) * NV * 6);
@@ -275,14 +284,14 @@ function buildScolexGeometry(species) {
     const o = S.open;
     const nth = nz.vn(Math.cos(th) * 1.6 + S.k * 7.3, Math.sin(th) * 1.6, s * 1.5) - 0.5;
     const a = lerp(0.16, 0.60, o) * (1 + S.ecc * Math.cos(2 * (th - S.eAng))) * (1 + 0.25 * nth);
-    let d = lerp(0.078, 0.058, o) * (1 - sstep(0.70, 1.22, s + 0.12 * nth));       // bozza muscolare
-    d += lerp(0.020, 0.014, o) * Math.exp(-(((s - a - 0.09) / 0.09) ** 2));          // labbro
+    let d = lerp(0.105, 0.080, o) * (1 - sstep(0.62, 1.25, s + 0.12 * nth));       // bozza muscolare
+    d += lerp(0.026, 0.018, o) * Math.exp(-(((s - a - 0.09) / 0.09) ** 2));          // labbro
     let cav = 0;
     if (s < a) { const x = s / a; cav = Math.pow(1 - x * x, 0.5); d -= S.D * cav; } // coppa
-    const env = sstep(a * 0.95, a + 0.05, s) * (1 - sstep(0.42, 0.78, s));
+    const env = sstep(a * 0.55, a * 0.95, s) * (1 - sstep(a + 0.03, a + 0.14, s));
     const fold = Math.sin(S.nf * th + 4.0 * nth + 1.3 * Math.sin(3 * th + S.k));
     const famp = 0.5 + nz.vn(Math.cos(th) * 4 + S.k * 3.1, Math.sin(th) * 4, 2.2);
-    d += 0.0042 * (1 - 0.55 * o) * env * fold * famp;                                // pieghe radiali
+    d += 0.0032 * (1 - 0.45 * o) * env * fold * famp;                                // pieghe radiali
     return [d, cav];
   };
 
@@ -294,7 +303,13 @@ function buildScolexGeometry(species) {
     const neck = neckOf(y);
     let d = 0;
     // asimmetrie a bassa frequenza (non sull'apice: è il carattere diagnostico)
-    d += 0.048 * (nz.fbm(x * 2.3 + 5.0, y * 2.3, z * 2.3, 3) - 0.5) * (1 - sstep(0.30, 0.37, y));
+    d += 0.070 * (nz.fbm(x * 2.3 + 5.0, y * 2.3, z * 2.3, 3) - 0.5) * (1 - sstep(0.30, 0.37, y));
+    {
+      // poche pieghe larghe e interrotte (non un reticolo)
+      const cr = 1 - Math.abs(2 * nz.vn(x * 3.6 + 11, y * 3.6, z * 3.6) - 1);
+      const brk = sstep(0.50, 0.70, nz.vn(x * 2.6 + 4, y * 2.6, z * 2.6));
+      d -= 0.0075 * Math.pow(cr, 5) * brk * (1 - neck) * (1 - sstep(0.28, 0.36, y));
+    }
     // ventosa più vicina
     let best = 1e9, bs = null, bx = 0, by = 0, bz = 0;
     for (const S of suckers) {
@@ -317,11 +332,11 @@ function buildScolexGeometry(species) {
     }
     // collo: pieghe trasversali irregolari e lievi solchi longitudinali
     if (neck > 0) {
-      const u = y / 0.075 + 2.4 * nz.fbm(x * 3.5, y * 1.6, z * 3.5, 3);
+      const u = y / 0.068 + 3.2 * nz.fbm(x * 3.0, y * 2.2, z * 3.0, 3) + 0.25 * Math.sin(ph * 2 + y * 6);
       const amp = 0.0036 * sstep(0.40, 0.60, nz.fbm(x * 4.5 + 3, y * 5, z * 4.5, 3)) * (0.5 + nz.vn(x * 9, y * 4, z * 9));
       d += neck * amp * (Math.sin(2 * Math.PI * u) + 0.3 * Math.sin(4 * Math.PI * u + 1.3));
       d += neck * 0.004 * (nz.fbm(x * 6, y * 3, z * 6, 3) - 0.5);
-      d -= neck * 0.0045 * Math.pow(Math.max(Math.cos(5 * ph + 3 * nz.fbm(x * 1.5, y * 0.7, z * 1.5, 2)), 0), 6);
+      d -= neck * 0.0025 * Math.pow(Math.max(Math.cos(5 * ph + 3 * nz.fbm(x * 1.5, y * 0.7, z * 1.5, 2)), 0), 6);
     }
     // rugosità del tegumento sulla testa (non sul rostello armato)
     const topMask = species === 'solium' ? 1 - sstep(0.33, 0.40, y) : 1;
