@@ -55,6 +55,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 const P = new URLSearchParams(location.search);
 const CAPTURE = P.has('capture');
 let LABELS = P.get('labels') !== '0';
+// resa: 'tessuto' (tessuto fissato, luce da stereomicroscopio) o 'sem' (microscopio elettronico)
+const LOOK = P.get('look') === 'sem' ? 'sem' : 'tessuto';
 const DURATION = 43;
 if (CAPTURE) document.body.classList.add('capture');
 
@@ -318,12 +320,12 @@ function buildScolexGeometry(species) {
       const u = y / 0.075 + 2.4 * nz.fbm(x * 3.5, y * 1.6, z * 3.5, 3);
       const amp = 0.0036 * sstep(0.40, 0.60, nz.fbm(x * 4.5 + 3, y * 5, z * 4.5, 3)) * (0.5 + nz.vn(x * 9, y * 4, z * 9));
       d += neck * amp * (Math.sin(2 * Math.PI * u) + 0.3 * Math.sin(4 * Math.PI * u + 1.3));
-      d += neck * 0.006 * (nz.fbm(x * 6, y * 3, z * 6, 3) - 0.5);
+      d += neck * 0.004 * (nz.fbm(x * 6, y * 3, z * 6, 3) - 0.5);
       d -= neck * 0.0045 * Math.pow(Math.max(Math.cos(5 * ph + 3 * nz.fbm(x * 1.5, y * 0.7, z * 1.5, 2)), 0), 6);
     }
     // rugosità del tegumento sulla testa (non sul rostello armato)
     const topMask = species === 'solium' ? 1 - sstep(0.33, 0.40, y) : 1;
-    d += 0.007 * (nz.fbm(x * 11, y * 11, z * 11, 3) - 0.5) * (1 - neck) * topMask * (1 - Math.min(cav * 3, 1));
+    d += 0.0035 * (nz.fbm(x * 11, y * 11, z * 11, 3) - 0.5) * (1 - neck) * topMask * (1 - Math.min(cav * 3, 1));
     // T. solium: solchi radiali sul margine del rostello, gli uncini ci stanno dentro
     if (species === 'solium' && y > 0.36) {
       const m = sstep(0.10, 0.17, rho) * (1 - sstep(0.255, 0.285, rho));
@@ -498,6 +500,9 @@ const MICRO = makeMicroTexture();
 // chiari, superfici frontali grigie), da quanto la superficie guarda il
 // rivelatore e da quanto è incassata (cavità scure). Niente riflessi.
 const U_DET = { value: new THREE.Vector3(0, 1, 0) };   // direzione del rivelatore (mondo)
+const U_KEY = { value: new THREE.Vector3(0, 1, 0) };   // luce principale (resa tessuto)
+const U_FILL = { value: new THREE.Vector3(0, 1, 0) };  // luce di riempimento
+const U_RIM = { value: new THREE.Vector3(0, 1, 0) };   // controluce
 
 function tissueMaterial(rot) {
   return new THREE.ShaderMaterial({
@@ -526,7 +531,7 @@ function tissueMaterial(rot) {
       void main(){
         vec3 n = normalize(vNo);
         float h1, h2;
-        vec3 g = 0.55 * microGrad(vO, n, 6.0, h1) + 0.35 * microGrad(vO + 0.37, n, 19.0, h2);
+        vec3 g = 0.20 * microGrad(vO, n, 9.0, h1) + 0.12 * microGrad(vO + 0.37, n, 27.0, h2);
         // pieghe trasversali fini sul collo
         float neck = smoothstep(-0.36, -0.56, vO.y);
         float ph = vO.y * 430.0 + 9.0 * h1 + 4.0 * h2;
@@ -538,7 +543,6 @@ function tissueMaterial(rot) {
         float tilt = pow(1.0 - c, 1.6);                                   // resa di elettroni secondari
         float det = clamp(0.5 + 0.5 * dot(N, uDet), 0.0, 1.0);            // lato del rivelatore
         float I = (0.065 + 0.82 * tilt) * (0.42 + 0.78 * det) * vAO + 0.42 * vEdge * vAO;
-        I *= 0.90 + 0.20 * h1;
         I *= smoothstep(-1.80, -0.62, vO.y);                              // il collo sfuma nel nero
         gl_FragColor = vec4(uTint * I * uFade, 1.0);
       }`,
@@ -569,6 +573,109 @@ function hookMaterial(rot) {
   });
 }
 
+
+// ------------------------------------------------ resa "tessuto"
+// Tessuto fissato visto allo stereomicroscopio su fondo nero: avorio rosato,
+// un po' traslucido (la luce si diffonde sotto la superficie e le cavità si
+// scaldano invece di diventare grigie), lucido perché umido, con un controluce
+// che stacca il profilo dal nero.
+const MICRO_GLSL = /* glsl */`
+  vec3 microGrad(vec3 p, vec3 n, float sc, out float h) {
+    vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z + 1e-5);
+    vec4 tx = texture2D(uMicro, p.yz * sc), ty = texture2D(uMicro, p.zx * sc), tz = texture2D(uMicro, p.xy * sc);
+    h = w.x * tx.z + w.y * ty.z + w.z * tz.z;
+    vec2 gx = tx.xy * 2.0 - 1.0, gy = ty.xy * 2.0 - 1.0, gz = tz.xy * 2.0 - 1.0;
+    return w.x * vec3(0.0, gx.x, gx.y) + w.y * vec3(gy.y, 0.0, gy.x) + w.z * vec3(gz.x, gz.y, 0.0);
+  }`;
+
+function organicMaterial(rot) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uFade: { value: 1 }, uRot: { value: rot }, uMicro: { value: MICRO },
+      uKey: U_KEY, uFill: U_FILL, uRim: U_RIM,
+    },
+    vertexShader: /* glsl */`
+      attribute float aAO; attribute float aEdge;
+      varying vec3 vW; varying vec3 vO; varying vec3 vNo; varying float vAO; varying float vEdge;
+      void main(){
+        vO = position; vNo = normal; vAO = aAO; vEdge = aEdge;
+        vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uMicro; uniform mat3 uRot; uniform vec3 uKey, uFill, uRim; uniform float uFade;
+      varying vec3 vW; varying vec3 vO; varying vec3 vNo; varying float vAO; varying float vEdge;
+      ${MICRO_GLSL}
+      void main(){
+        vec3 n = normalize(vNo);
+        float h1, h2;
+        vec3 g = 0.16 * microGrad(vO, n, 9.0, h1) + 0.12 * microGrad(vO + 0.37, n, 27.0, h2);
+        float neck = smoothstep(-0.36, -0.56, vO.y);
+        float ph = vO.y * 430.0 + 9.0 * h1 + 4.0 * h2;
+        g += vec3(0.0, cos(ph), 0.0) * 0.08 * neck * smoothstep(0.35, 0.75, h1);
+        vec3 N = normalize(uRot * normalize(n - (g - n * dot(g, n))));
+        vec3 Ns = normalize(uRot * n);                         // normale senza grana, per la diffusione
+        vec3 V = normalize(cameraPosition - vW);
+        float c = clamp(dot(N, V), 0.0, 1.0);
+        float ao = clamp(vAO, 0.0, 1.0);
+
+        // colore: avorio rosato, un po' più caldo sul collo
+        vec3 alb = mix(vec3(0.70, 0.60, 0.52), vec3(0.66, 0.54, 0.44), neck);
+        alb *= 0.95 + 0.10 * h1;
+
+        // diffusione "avvolgente" (la luce passa un po' oltre il terminatore)
+        float wk = 0.22;
+        float dk = max((dot(Ns, uKey) + wk) / (1.0 + wk), 0.0);
+        float df = max((dot(Ns, uFill) + wk) / (1.0 + wk), 0.0);
+        vec3 col = alb * (0.95 * dk * vec3(1.0, 0.97, 0.92) + 0.20 * df * vec3(0.80, 0.88, 1.0) + 0.025);
+
+        // cavità: più scure ma calde, come tessuto spesso in ombra
+        vec3 occ = mix(vec3(0.10, 0.035, 0.025), vec3(1.0), pow(ao, 0.9));
+        col *= occ;
+
+        // luce che riemerge ai bordi sottili (traslucenza) e controluce sul profilo
+        float sss = pow(clamp(dot(V, -normalize(uRim + 0.35 * Ns)), 0.0, 1.0), 2.5);
+        col += vec3(0.80, 0.42, 0.28) * 0.30 * sss * ao;
+        float rim = pow(1.0 - clamp(dot(Ns, V), 0.0, 1.0), 2.6) * clamp(0.35 + dot(Ns, uRim), 0.0, 1.0);
+        col += vec3(0.90, 0.78, 0.68) * 0.45 * rim * ao;
+        col += alb * 0.10 * vEdge * ao;
+
+        // velo umido: riflesso morbido, interrotto dalla grana
+        vec3 Hk = normalize(uKey + V);
+        float sp = 0.45 * pow(max(dot(N, Hk), 0.0), 140.0) + 0.06 * pow(max(dot(N, Hk), 0.0), 16.0);
+        col += vec3(1.0, 0.98, 0.95) * sp * ao * (0.6 + 0.4 * dk);
+
+        col *= smoothstep(-1.80, -0.62, vO.y);
+        gl_FragColor = vec4(col * uFade, 1.0);
+      }`,
+  });
+}
+
+// uncini: chitina ambrata, lucida e un po' trasparente
+function organicHookMaterial(rot) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uFade: { value: 1 }, uRot: { value: rot }, uKey: U_KEY, uFill: U_FILL, uRim: U_RIM },
+    vertexShader: /* glsl */`
+      varying vec3 vW; varying vec3 vNo;
+      void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; vNo = normal;
+        gl_Position = projectionMatrix * viewMatrix * wp; }`,
+    fragmentShader: /* glsl */`
+      uniform mat3 uRot; uniform vec3 uKey, uFill, uRim; uniform float uFade;
+      varying vec3 vW; varying vec3 vNo;
+      void main(){
+        vec3 N = normalize(uRot * normalize(vNo)); vec3 V = normalize(cameraPosition - vW);
+        vec3 alb = vec3(0.42, 0.25, 0.09);
+        float dk = max((dot(N, uKey) + 0.3) / 1.3, 0.0), df = max((dot(N, uFill) + 0.3) / 1.3, 0.0);
+        vec3 col = alb * (0.95 * dk + 0.25 * df + 0.06);
+        float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.0);
+        col += vec3(0.85, 0.55, 0.22) * 0.35 * rim;
+        vec3 Hk = normalize(uKey + V);
+        col += vec3(1.0, 0.92, 0.80) * (0.55 * pow(max(dot(N, Hk), 0.0), 90.0) + 0.08 * pow(max(dot(N, Hk), 0.0), 14.0));
+        gl_FragColor = vec4(col * uFade, 1.0);
+      }`,
+  });
+}
+
 // --------------------------------------------------------------- scena
 const glCanvas = document.getElementById('gl');
 const ov = document.getElementById('ov');
@@ -592,11 +699,11 @@ for (const sp of SPECIES) {
   sp.group.rotation.order = 'XYZ';
   sp.group.position.set(sp.x, 0, 0);
   sp.rot = new THREE.Matrix3();
-  sp.mat = tissueMaterial(sp.rot);
+  sp.mat = LOOK === 'sem' ? tissueMaterial(sp.rot) : organicMaterial(sp.rot);
   sp.group.add(new THREE.Mesh(geometry, sp.mat));
   if (sp.key === 'solium') {
     const h = buildHooks(ySurf);
-    sp.hookMat = hookMaterial(sp.rot);
+    sp.hookMat = LOOK === 'sem' ? hookMaterial(sp.rot) : organicHookMaterial(sp.rot);
     sp.group.add(new THREE.Mesh(h.geometry, sp.hookMat));
     sp.tips = h.tips;
   }
@@ -610,10 +717,10 @@ const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W, H, 
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new OutputPass());
 const finalPass = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(W, H) }, uTime: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(W, H) }, uTime: { value: 0 }, uGrain: { value: LOOK === 'sem' ? 0.6 : 0.35 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
-    uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uTime; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uTime; uniform float uGrain; varying vec2 vUv;
     void main(){
       vec3 c = texture2D(tDiffuse, vUv).rgb;
       vec2 q = vUv - 0.5; q.x *= uRes.x / uRes.y;
@@ -623,7 +730,7 @@ const finalPass = new ShaderPass({
       float g1 = fract(sin(dot(px + fr, vec2(12.9898, 78.233))) * 43758.5453);
       float g2 = fract(sin(dot(vec2(floor(px.x * 0.5), px.y) + fr, vec2(39.346, 11.135))) * 24634.6345);
       float lum = dot(c, vec3(0.3, 0.59, 0.11));
-      c += (0.6 * g1 + 0.4 * g2 - 0.5) * (2.5 + 9.0 * sqrt(lum)) / 255.0;
+      c += (0.6 * g1 + 0.4 * g2 - 0.5) * (2.5 + 9.0 * sqrt(lum)) / 255.0 * uGrain;
       gl_FragColor = vec4(max(c, 0.0), 1.0);
     }`,
 });
@@ -843,6 +950,9 @@ function renderAt(t) {
   placeCamera(t);
   camera.matrixWorld.extractBasis(camR, camU, camB);
   U_DET.value.set(0, 0, 0).addScaledVector(camR, -0.45).addScaledVector(camU, 0.75).addScaledVector(camB, 0.55).normalize();
+  U_KEY.value.set(0, 0, 0).addScaledVector(camR, -0.55).addScaledVector(camU, 0.65).addScaledVector(camB, 0.52).normalize();
+  U_FILL.value.set(0, 0, 0).addScaledVector(camR, 0.70).addScaledVector(camU, -0.10).addScaledVector(camB, 0.70).normalize();
+  U_RIM.value.set(0, 0, 0).addScaledVector(camR, 0.35).addScaledVector(camU, 0.55).addScaledVector(camB, -0.76).normalize();
   finalPass.uniforms.uTime.value = t;
   composer.render();
   drawOverlay(t);

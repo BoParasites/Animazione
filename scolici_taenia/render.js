@@ -22,6 +22,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, arr) =>
 const ROOT = __dirname;
 const FPS = parseFloat(args.fps || '30');
 const LABELS = args.labels === '0' ? '0' : '1';
+const LOOK = args.look === 'sem' ? 'sem' : 'tessuto';
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.woff2': 'font/woff2', '.json': 'application/json' };
 function serve() {
@@ -42,7 +43,7 @@ function serve() {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.error('[pagina]', m.text()); });
   page.on('pageerror', e => console.error('[pagina] errore:', e.message));
-  await page.goto(`http://127.0.0.1:${port}/index.html?capture&labels=${LABELS}`);
+  await page.goto(`http://127.0.0.1:${port}/index.html?capture&labels=${LABELS}&look=${LOOK}`);
   const info = await page.evaluate(() => window.sceneReady);
   const clip = { x: 0, y: 0, width: 1920, height: 1080 };
 
@@ -51,7 +52,7 @@ function serve() {
     fs.mkdirSync(outdir, { recursive: true });
     for (const ts of args.preview.split(',').map(Number)) {
       await page.evaluate(t => window.renderFrame(t), ts);
-      const f = path.join(outdir, `t${ts.toFixed(1).padStart(5, '0')}${LABELS === '0' ? '_nolab' : ''}.png`);
+      const f = path.join(outdir, `t${ts.toFixed(1).padStart(5, '0')}${LABELS === '0' ? '_nolab' : ''}_${LOOK}.png`);
       await page.screenshot({ path: f, clip });
       console.log(f);
     }
