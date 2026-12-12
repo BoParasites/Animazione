@@ -4,17 +4,19 @@ di riferimento, margine dal SEM) con il dettaglio che serve quando la camera arr
 Cosa cambia rispetto ad adulto.py, e da dove viene:
 - Ventose scolpite come coppe muscolari (SEM dell'adulto intero e del cono, Parasitol Res 2009, 105:757, figg. 1,
   7, 11): la ventrale è una cupola rilevata con un bordo spesso e un lume profondo, all'altezza delle "spalle";
-  l'orale è un'apertura ovale con il labbro rilevato sulla faccia ventrale della punta del cono; il poro genitale
-  è una papilla con un'apertura fra le due. Profondità e altezze sono stime mie.
+  l'orale è un'apertura ovale con il labbro rilevato sulla faccia ventrale della punta del cono. Il poro genitale
+  è un buchino quasi a filo del tegumento, al bordo anteriore della cupola della ventrale (SEM del cono e della
+  ventrale mandato dall'utente, pannello C). Profondità, altezze e diametro del poro sono stime mie.
 - La maglia del corpo è infittita attorno alla ventosa ventrale e al poro genitale (deformazione della griglia dei
   parametri, nessun taglio): pareti ripide senza sfaccettature anche da vicino.
-- Spine del tegumento come scaglie larghe e piatte, a ventaglio, con il bordo libero dentellato rivolto all'indietro
-  e la base infossata nel tegumento (SEM, figg. 2–5 e inserto della fig. 7), in file trasversali a quinconce (fig.
-  11; nel video a 0:42–0:51 si vedono come punti chiari in file regolari). Dense e grandi davanti, più rade e
-  piccole dietro (fig. 6 del SEM: punta posteriore con spine piccole e rade). Dimensioni (circa 44 × 36 µm
-  davanti), passo delle file e numero dei denti sono stime mie: le figure che ho non hanno una scala leggibile
-  per le singole spine.
-- Nessuna spina sulla cupola della ventosa ventrale e attorno al poro genitale, dove il SEM mostra un tegumento
+- Spine del tegumento come linguette coperte dal tegumento (SEM mandato dall'utente, pannello D, ×300): la parte
+  anteriore è sotto la pelle e ci si raccorda senza bordo, quella posteriore si solleva in una punta arrotondata,
+  appena appuntita, che fa ombra sotto di sé. Stesso colore del tegumento. In file trasversali a quinconce (fig.
+  11 del SEM del 2009; nel video a 0:42–0:51 si vedono come punti chiari in file regolari). Attorno alla ventrale
+  e sul corpo sono lunghe circa 35 µm fuori dalla pelle e distanti circa 65 µm (pannelli C e D); sul cono, verso
+  la ventosa orale, diventano piccole e fitte (pannello B: circa 20 µm di passo). Più rade e piccole dietro (fig.
+  6 del SEM del 2009). Dimensioni e passi sono stime mie, lette sulle barre di scala dei pannelli.
+- Nessuna spina sulla cupola della ventosa ventrale e subito davanti, dove il SEM del 2009 mostra un tegumento
   liscio con papille sensoriali sparse (fig. 11): qui sono piccole cupole.
 - Tegumento: pieghe trasversali fini fra le spine (figg. 6 e 14 del SEM) e una grana leggera, come rilievo del
   materiale; si attenuano quando un pixel copre più di un quarto del loro passo, così da lontano non sfarfallano.
@@ -30,7 +32,7 @@ from . import adulto as A
 
 L = A.L
 T_VS = 0.845          # ventosa ventrale: all'altezza delle spalle, come nel SEM dell'adulto intero
-T_GP = 0.89           # poro genitale, fra la ventosa ventrale e la base del cono, fuori dalla cupola
+T_GP = 0.88           # poro genitale: al bordo anteriore della cupola della ventrale (pannello C)
 T_OS = 0.978          # ventosa orale, sulla faccia ventrale della punta del cono
 T_CONE = 0.905
 PHI_V = 1.5 * math.pi  # linea mediana ventrale
@@ -40,7 +42,8 @@ PHI_V = 1.5 * math.pi  # linea mediana ventrale
 VENTOSE = {
     'ventrale': dict(t=T_VS, R=780.0, a=(290.0, 290.0), H=320.0, D=760.0, w=130.0, labbro=85.0),
     'orale': dict(t=T_OS, R=340.0, a=(150.0, 105.0), H=110.0, D=290.0, w=45.0, labbro=30.0),
-    'poro': dict(t=T_GP, R=200.0, a=(55.0, 40.0), H=110.0, D=110.0, w=24.0, labbro=18.0),
+    # un buchino di circa 35 × 25 µm con un orlo appena rilevato, non una papilla
+    'poro': dict(t=T_GP, R=45.0, a=(17.0, 12.0), H=4.0, D=25.0, w=10.0, labbro=4.0),
 }
 
 
@@ -55,6 +58,7 @@ class FogliaVicina(A.RuffledLeaf):
     def __init__(self, *a, **k):
         super().__init__(*a, t_vs=T_VS, t_gp=T_GP, t_cone=T_CONE, **k)
         self.coppe = []
+        self.macchia_poro = 0.0      # niente alone scuro dipinto attorno al poro: il buco basta
 
     def coppa(self, t, R, a, H, D, w, labbro):
         self.coppe.append((float(t), float(R), (float(a[0]), float(a[1])), float(H), float(D), float(w),
@@ -128,7 +132,7 @@ def make_leaf(seed=3):
 
 
 # ------------------------------------------------------------------------------------------------- maglia
-def griglia(leaf, nu=1200, nv=800, infittisci=(('ventrale', 1.25, 0.15), ('poro', 2.2, 0.3))):
+def griglia(leaf, nu=1200, nv=800, infittisci=(('ventrale', 1.25, 0.15), ('poro', 5.0, 0.12))):
     """Parametri (t, phi) della maglia: coseno in t (fitto alle punte), uniforme in phi, poi una deformazione
     radiale liscia della griglia attorno a ogni coppa che avvicina le righe al centro (fattore minimo a: 1/a volte
     più fitta), senza cambiare la topologia. g(r) = r (a + (1 - a)(1 - exp(-(r/R0)^2))) è crescente: niente pieghe."""
@@ -216,64 +220,39 @@ def corpo_mesh(leaf, nu=1200, nv=800):
 
 
 # ------------------------------------------------------------------------------------------------- spine
-def scaglia(lung=46.0, larg=38.0, denti=15, spess=2.6, alzo_gradi=9.0, affondo=0.6, anelli=4):
-    """Spina a scaglia: lama piatta, stretta alla base e larga al bordo libero, che è un arco convesso con `denti`
-    punte. Assi locali: Z fuori dalla pelle, Y verso la coda (il bordo dentellato), X di traverso. La lama esce
-    dalla pelle inclinata di alzo_gradi; la faccia di sopra attraversa la pelle a `affondo` della lunghezza (la
-    parte prima resta sotto il tegumento, come nel SEM, dove il tegumento copre la spina fino al bordo dentellato).
-    Restituisce vertici e facce (chiusa)."""
-    # contorno nel piano (u lungo la spina, v di traverso), in senso antiorario
-    pts = []
-    nb = 10
-    # fianco destro, dalla base (u = 0) al punto più largo (u = 0,62)
-    for k in range(nb + 1):
-        u = 0.62 * k / nb
-        hw = 0.5 * larg * (0.42 + 0.58 * _ss(u / 0.62) ** 0.8)
-        pts.append((u * lung, hw))
-    # bordo libero: semiellisse da v = +larg/2 a v = -larg/2, con i denti
-    nd = denti * 4
-    for k in range(1, nd):
-        th = math.pi / 2 - math.pi * k / nd            # da +90° a -90°
-        u0 = 0.62 * lung + 0.38 * lung * math.cos(th)
-        v0 = 0.5 * larg * math.sin(th)
-        fase = (k % 4) / 4.0
-        dente = 0.9 * (1 - abs(2 * fase - 1)) if k % 4 else 0.0   # triangolino: 0 nelle valli, 1 in punta
-        rr = 1.0 + 0.16 * dente
-        pts.append((0.62 * lung + (u0 - 0.62 * lung) * rr, v0 * (1.0 + 0.05 * dente)))
-    for k in range(nb, -1, -1):
-        u = 0.62 * k / nb
-        hw = 0.5 * larg * (0.42 + 0.58 * _ss(u / 0.62) ** 0.8)
-        pts.append((u * lung, -hw))
-    C = np.array(pts)
-    n = len(C)
+def linguetta(lung=64.0, larg=24.0, alza=7.0, spess=3.2, punta=0.3, nc=64, anelli=14):
+    """Spina coperta dal tegumento, come nel pannello D del SEM: una linguetta che nasce sotto la pelle e si solleva
+    verso la coda in un bordo libero arrotondato, appena appuntito. Assi locali: Z fuori dalla pelle, Y verso la
+    coda, X di traverso. La faccia di sopra attraversa la pelle a circa un quarto della lunghezza con un angolo
+    basso (circa 8°), così la parte anteriore si raccorda al tegumento invece di stare appoggiata sopra; la punta
+    posteriore sta circa `alza` µm sopra la pelle e lascia un'ombra sotto di sé. Lo spessore va a zero sull'orlo,
+    che con le normali lisciate si legge come un bordo arrotondato. Restituisce vertici e facce (chiusa)."""
+    th = np.linspace(0.0, 2 * np.pi, nc, endpoint=False)
+    u = 0.5 * lung * (1.0 + np.cos(th))                       # 0 davanti, lung in punta
+    v = 0.5 * larg * np.sin(th) * (1.0 - punta * np.clip(np.cos(th), 0, 1) ** 3)
+    C = np.stack([u, v], -1)
     cen = np.array([0.55 * lung, 0.0])
-    a = math.radians(alzo_gradi)
 
-    u0 = affondo * lung
-    w0 = 0.5 * spess * (1.3 - 0.6 * affondo)
-    bomb0 = 0.05 * larg
-    dz0 = (w0 + bomb0) * math.cos(a)        # quota della faccia di sopra, sulla linea mediana, in u0: va a zero
-
-    def posa(u, v, w):
-        # lama convessa di traverso (bombatura) e inclinata lungo u; la base è sotto la pelle
-        bomb = 0.05 * larg * (1 - (2 * v / larg) ** 2)
-        uu = u - u0
-        y = uu * math.cos(a) - w * math.sin(a)
-        z = uu * math.sin(a) + (w + bomb) * math.cos(a) - dz0
-        return np.stack([v, y, z], -1)
-    V = []
-    for s in np.linspace(1.0, 0.0, anelli + 1)[:-1]:          # anelli dal contorno verso il centro
+    def quota(uu, vv, s):
+        x = np.clip(uu / lung, 0.0, 1.0)
+        z = -1.2 + (alza + 1.2) * np.sin(0.5 * np.pi * x) ** 2     # sale senza spigoli di curvatura
+        z_top = z - 0.08 * larg * s ** 2                      # bombata di traverso
+        spessore = spess * np.sqrt(np.clip(1.0 - s ** 2, 0.0, 1.0)) * (0.6 + 0.4 * x) + 0.4
+        return z_top, z_top - spessore
+    Vt, Vb = [], []
+    for s in np.linspace(1.0, 0.0, anelli + 1)[:-1]:          # anelli dall'orlo verso il centro
         Q = cen + (C - cen) * s
-        V.append(Q)
-    rings = len(V)
-    top = [posa(Q[:, 0], Q[:, 1], np.full(n, 0.5 * spess * (1.3 - 0.6 * Q[:, 0] / lung))) for Q in V]
-    bot = [posa(Q[:, 0], Q[:, 1], np.full(n, -0.5 * spess * (1.3 - 0.6 * Q[:, 0] / lung))) for Q in V]
-    ct = posa(np.array([cen[0]]), np.array([0.0]), np.array([0.5 * spess]))
-    cb = posa(np.array([cen[0]]), np.array([0.0]), np.array([-0.5 * spess]))
-    Vt = np.concatenate(top + [ct])
-    Vb = np.concatenate(bot + [cb])
-    Vall = np.concatenate([Vt, Vb])
-    off = len(Vt)
+        zt, zb = quota(Q[:, 0], Q[:, 1], s)
+        Vt.append(np.stack([Q[:, 1], Q[:, 0], zt], -1))
+        Vb.append(np.stack([Q[:, 1], Q[:, 0], zb], -1))
+    zt, zb = quota(np.array([cen[0]]), np.array([0.0]), 0.0)
+    Vt.append(np.array([[0.0, cen[0], zt[0]]]))
+    Vb.append(np.array([[0.0, cen[0], zb[0]]]))
+    Vt, Vb = np.concatenate(Vt), np.concatenate(Vb)
+    V = np.concatenate([Vt, Vb])
+    # Y locale verso la coda: la linguetta parte a u = 0 davanti; la portiamo con l'attacco attorno all'origine
+    V[:, 1] -= 0.4 * lung
+    off, n, rings = len(Vt), nc, anelli
     F = []
     for r in range(rings - 1):
         for i in range(n):
@@ -285,8 +264,8 @@ def scaglia(lung=46.0, larg=38.0, denti=15, spess=2.6, alzo_gradi=9.0, affondo=0
         j = (i + 1) % n
         F.append([(rings - 1) * n + i, (rings - 1) * n + j, ci])
         F.append([off + (rings - 1) * n + j, off + (rings - 1) * n + i, cbi])
-        F.append([i, off + i, off + j, j])                      # fianco
-    return Vall, F
+        F.append([i, off + i, off + j, j])                      # orlo
+    return V, F
 
 
 def papilla(r=9.0, h=6.0, nu=6, nv=16):
@@ -312,11 +291,14 @@ def papilla(r=9.0, h=6.0, nu=6, nv=16):
 
 
 def passo_spine(t):
-    """Passo fra le spine (µm) e scala della spina lungo il corpo: dense e grandi davanti, rade e piccole dietro."""
+    """Passo fra le spine (µm) e scala della spina lungo il corpo: grandi e distanti circa 65 µm attorno alla
+    ventrale e sulle spalle (pannelli C e D del SEM), piccole e fitte sul cono verso la ventosa orale (pannello B),
+    rade e piccole dietro (fig. 6 del SEM del 2009)."""
     t = np.asarray(t, dtype=np.float64)
     q = np.clip((0.78 - t) / 0.78, 0, 1)
-    passo = 38.0 * (1.0 + 2.4 * q ** 1.3)
-    scala = 1.0 - 0.5 * q
+    cono = 1.0 - 0.62 * _ss((t - 0.90) / 0.06)
+    passo = 64.0 * cono * (1.0 + 2.4 * q ** 1.3)
+    scala = cono * (1.0 - 0.5 * q)
     return passo, scala
 
 
@@ -398,9 +380,10 @@ def punti_papille(leaf, rng, n=300):
     return p, rot, scl
 
 
-TINTA_SPINE = np.array([1.1, 0.86, 0.6], np.float32)
-# il tessuto, che diffonde la luce in profondità, appare più caldo e saturo del colore dipinto; le scaglie, sottili,
-# no: la tinta compensa (tarata confrontando i pixel del corpo e delle spine nei fotogrammi di prova)
+TINTA_SPINE = np.array([1.0, 0.77, 0.68], np.float32)
+TINTA_PAPILLE = np.array([1.0, 0.88, 0.8], np.float32)
+# il tessuto, che diffonde la luce in profondità, appare più caldo e saturo del colore dipinto; le spine, sottili,
+# meno: la tinta compensa (tarata confrontando i pixel del corpo e delle spine nei fotogrammi di prova)
 
 
 def colore_in(C, box, P):
@@ -625,20 +608,21 @@ def materiale_spine(nome='adulto vicino · spine'):
     at.attribute_name = 'col'
     hsv = N.new('ShaderNodeHueSaturation')
     hsv.location = (-450, 200)
-    # il colore arriva già scaldato (vedi tinta_spine): qui solo un po' più chiaro, come nel video
+    # il colore arriva già corretto (vedi TINTA_SPINE): qui solo un po' più chiaro, come nel video
     hsv.inputs['Saturation'].default_value = 1.0
-    hsv.inputs['Value'].default_value = 1.1
+    hsv.inputs['Value'].default_value = 1.05
     Lk.new(at.outputs['Color'], hsv.inputs['Color'])
     b = N.new('ShaderNodeBsdfPrincipled')
     b.location = (0, 200)
     Lk.new(hsv.outputs['Color'], b.inputs['Base Color'])
-    # diffusione corta: una scaglia è spessa 2–3 µm, con raggi più lunghi la luce la attraversa e la ingrigisce
-    mat._set(b, 'Subsurface Weight', 0.3)
-    mat._set(b, 'Subsurface Radius', (1.0, 0.8, 0.6))
-    mat._set(b, 'Subsurface Scale', 3.0)
-    mat._set(b, 'Roughness', 0.4)
-    mat._set(b, 'IOR', 1.45)
-    _bagnato(b, 0.2, 0.15)
+    # diffusione corta: una spina è spessa pochi µm, con raggi più lunghi la luce la attraversa e la ingrigisce;
+    # rugosità e velo bagnato come il corpo, perché la spina è coperta dallo stesso tegumento
+    mat._set(b, 'Subsurface Weight', 0.2)
+    mat._set(b, 'Subsurface Radius', (1.0, 0.85, 0.7))
+    mat._set(b, 'Subsurface Scale', 5.0)
+    mat._set(b, 'Roughness', 0.5)
+    mat._set(b, 'IOR', 1.4)
+    _bagnato(b)
     Lk.new(b.outputs['BSDF'], out.inputs['Surface'])
     m.diffuse_color = (0.9, 0.8, 0.6, 1.0)
     return m
@@ -659,8 +643,8 @@ def build(coll, parent=None, seed=3, name='Adulto', nu=1200, nv=800, pix_ang=1e-
     pcs = []
     if spine:
         ms = materiale_spine()
-        sV, sF = scaglia()
-        tmpl = core.mesh_object('forma · scaglia', sV, sF, coll, smooth=False, material=ms)
+        sV, sF = linguetta()
+        tmpl = core.mesh_object('forma · spina', sV, sF, coll, smooth=True, material=ms)
         tmpl.location = (-60000, 0, 0)
         tmpl.hide_render = True
         tmpl.hide_viewport = True
@@ -681,7 +665,7 @@ def build(coll, parent=None, seed=3, name='Adulto', nu=1200, nv=800, pix_ang=1e-
         _, cup2, _, _ = leaf.altezza_coppe(p2[:, 0], p2[:, 1], maschere=True)
         col2 = col2 * (1 - cup2[:, None]) + np.array([0.47, 0.33, 0.22], np.float32) * cup2[:, None]
         pp = core.point_cloud('adulto · papille', coll, p2, parent=root, rot=rot2, scl=scl2,
-                              col=(col2 * TINTA_SPINE).astype(np.float32))
+                              col=(col2 * TINTA_PAPILLE).astype(np.float32))
         gn.add_instancer(pp, tp)
         pcs.append(pp)
     root['lunghezza_um'] = L

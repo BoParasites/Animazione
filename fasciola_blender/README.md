@@ -53,31 +53,36 @@ video, margine dal SEM) con il dettaglio che regge da vicino.
 
 - Ventose scolpite come coppe (SEM dell'adulto, Parasitol Res 2009, 105:757, figg. 1, 7 e 11): la ventrale è una
   cupola rilevata all'altezza delle spalle, con un labbro spesso e un lume profondo; l'orale è un'apertura ovale
-  con il labbro rilevato sulla faccia ventrale dell'apice, che qui è arrotondato; il poro genitale è una papilla
-  con un'apertura, fra la ventosa ventrale e la base del cono. Dove la cupola è muscolo il colore è più chiaro e
-  ci sono strie radiali e concentriche; il lume è scuro.
+  con il labbro rilevato sulla faccia ventrale dell'apice, che qui è arrotondato. Il poro genitale è un buchino
+  di circa 35 × 25 µm quasi a filo del tegumento, al bordo anteriore della cupola della ventrale (SEM del cono e
+  della ventrale ricevuto, pannello C); niente papilla e niente alone scuro dipinto attorno. Dove la cupola è
+  muscolo il colore è più chiaro e ci sono strie radiali e concentriche; il lume è scuro.
 - La maglia del corpo (circa 960 000 facce) è infittita attorno alla ventosa ventrale e al poro genitale, con una
   deformazione liscia della griglia dei parametri: le pareti ripide restano senza sfaccettature anche da vicino.
-- Spine: circa 164 000 scaglie piatte, strette alla base e larghe al bordo libero, che è dentellato (15 denti) e
-  rivolto all'indietro; la parte anteriore resta sotto il tegumento (figg. 2–5 e inserto della fig. 7 del SEM).
-  Sono in file trasversali a quinconce (fig. 11; nel video, a 0:42–0:51, si vedono come punti chiari in file
-  regolari), dense e grandi davanti, rade e piccole dietro (fig. 6). Mancano sulla cupola della ventosa ventrale
-  e fra questa e il poro genitale, dove il SEM mostra tegumento liscio con papille sensoriali (qui ~330 piccole
-  cupole, più un anello sul labbro della ventosa orale).
+- Spine: circa 64 500 linguette coperte dal tegumento, come nel pannello D (×300) del SEM ricevuto: la parte
+  anteriore nasce sotto la pelle e ci si raccorda con un angolo basso, quella posteriore si solleva in un bordo
+  libero arrotondato, appena appuntito, che fa ombra sotto di sé. Hanno il colore del tegumento attorno (la tinta
+  è tarata confrontando i pixel delle spine e della pelle nei fotogrammi di prova). Attorno alla ventrale e sulle
+  spalle sono distanti circa 64 µm (pannelli C e D); sul cono, verso la ventosa orale, diventano piccole e fitte,
+  circa 24 µm di passo (pannello B); dietro sono rade e piccole (fig. 6 del SEM del 2009). File trasversali a
+  quinconce (fig. 11 del SEM del 2009; nel video, a 0:42–0:51, si vedono come punti chiari in file regolari).
+  Mancano sulla cupola della ventosa ventrale e subito davanti, dove il SEM del 2009 mostra tegumento liscio con
+  papille sensoriali (qui ~330 piccole cupole, più un anello sul labbro della ventosa orale).
 - Tegumento: pieghe trasversali corte e interrotte (~70 µm), pieghe fini (16 µm) con una grana di celle di ~9 µm,
   ondulazioni lente; le scale fini si spengono quando un pixel ne copre più di un quarto del passo, così da
   lontano non sfarfallano. Velo bagnato leggero sopra il tessuto (foto dal vivo).
 
-Stime mie, non misure: dimensioni delle spine (46 × 38 µm davanti), passo delle file (38 µm davanti, fino a
-circa 3,4 volte dietro), numero dei denti; altezza della cupola (320 µm) e profondità del lume (760 µm) della
-ventosa ventrale, misure di ventosa orale e poro; numero e posizione delle papille; ampiezze del rilievo fine.
-Le figure SEM che ho avuto non hanno una scala leggibile per la singola spina.
+Stime mie, non misure: dimensioni delle spine (circa 24 µm di larghezza e 45 µm fuori dalla pelle attorno alla
+ventrale, 0,38 volte tanto sul cono), passi delle file (64 µm e 24 µm, fino a circa 3,4 volte dietro), lette
+a occhio sulle barre di scala dei pannelli B, C e D; altezza della punta sopra la pelle (7 µm); altezza della
+cupola (320 µm) e profondità del lume (760 µm) della ventosa ventrale, misure di ventosa orale e poro; numero e
+posizione delle papille; ampiezze del rilievo fine. Non so da quale zona del corpo venga il pannello D.
 
 Limiti: il colore è quello del video (ocra e bruno), non quello, più bianco-crema, della foto dal vivo che mi è
 arrivata; il ventre esce più scuro e più ambrato del dorso (la tinta resta la stessa, la luminosità scende di
 circa il 40 % nei due secondi in cui la camera passa sotto il margine, verso i 9–10 s: non è un salto, ma si
 vede); da vicino il tessuto resta più liscio del SEM, perché la diffusione sotto la superficie ammorbidisce il
-rilievo fine; le spine, viste da vicino, sembrano un po' appoggiate sul tegumento; il verme non si sposta e non
+rilievo fine; le spine, viste da vicino, sono più lisce e più regolari di quelle del SEM; il verme non si sposta e non
 si contrae davvero (respira e basta); gli organi interni non ci sono, si vedono solo come chiazze di colore
 attraverso il tegumento.
 

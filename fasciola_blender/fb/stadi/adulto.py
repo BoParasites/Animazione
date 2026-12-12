@@ -262,7 +262,7 @@ def dipingi(leaf, rng, nx=1400, ny=2100):
     C = mix(C, dietro, 0.3 * np.exp(-((ro - 0.6) / 0.2) ** 2))
     yg = float(leaf.y(T_GP))
     rg = np.hypot(X, Y - yg) / 160.0
-    C = mix(C, rosso_scuro, 0.35 * np.exp(-(rg / 0.6) ** 2))
+    C = mix(C, rosso_scuro, getattr(leaf, 'macchia_poro', 0.35) * np.exp(-(rg / 0.6) ** 2))
     # filo del bordo: sottile e chiaro, la luce lo attraversa
     C = mix(C, chiaro, 0.3 * _liscio(au, 0.88, 1.0) * (1 - cono))
     C = mix(C, bianco, 0.25 * _liscio(au, 0.96, 1.0))
