@@ -43,7 +43,8 @@ function serve() {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.error('[pagina]', m.text()); });
   page.on('pageerror', e => console.error('[pagina] errore:', e.message));
-  await page.goto(`http://127.0.0.1:${port}/index.html?capture&labels=${LABELS}&look=${LOOK}`);
+  await page.goto(`http://127.0.0.1:${port}/index.html?capture&labels=${LABELS}&look=${LOOK}${args.debug ? '&debug=' + args.debug : ''}`);
+  await page.waitForFunction(() => window.sceneReady, null, { timeout: 180000 });
   const info = await page.evaluate(() => window.sceneReady);
   const clip = { x: 0, y: 0, width: 1920, height: 1080 };
 

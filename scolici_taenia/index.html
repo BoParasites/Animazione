@@ -57,6 +57,7 @@ const CAPTURE = P.has('capture');
 let LABELS = P.get('labels') !== '0';
 // resa: 'sem' (microscopio elettronico, predefinita) o 'tessuto' (tessuto fissato allo stereomicroscopio)
 const LOOK = P.get('look') === 'tessuto' ? 'tessuto' : 'sem';
+const DEBUG = { ao: 1, edge: 2 }[P.get('debug')] || 0;   // ?debug=ao|edge mostra gli attributi
 const DURATION = 43;
 if (CAPTURE) document.body.classList.add('capture');
 
@@ -75,404 +76,48 @@ function track(keys, t) {
   return keys[keys.length - 1][1];
 }
 
-// ------------------------------------------------------ profilo meridiano
-// Catmull-Rom centripeta in 2D (rho, y)
-function crPoint(p0, p1, p2, p3, u) {
-  const d = (a, b) => Math.max(Math.pow(Math.hypot(b[0] - a[0], b[1] - a[1]), 0.5), 1e-5);
-  const t0 = 0, t1 = t0 + d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
-  const t = lerp(t1, t2, u);
-  const m = (a, b, ta, tb) => [ (tb - t) / (tb - ta) * a[0] + (t - ta) / (tb - ta) * b[0],
-                                (tb - t) / (tb - ta) * a[1] + (t - ta) / (tb - ta) * b[1] ];
-  const A1 = m(p0, p1, t0, t1), A2 = m(p1, p2, t1, t2), A3 = m(p2, p3, t2, t3);
-  const B1 = m(A1, A2, t0, t2), B2 = m(A2, A3, t1, t3);
-  return m(B1, B2, t1, t2);
-}
-
-const BODY = [[0.35, 0.350], [0.43, 0.302], [0.48, 0.205], [0.508, 0.065], [0.50, -0.06], [0.46, -0.18],
-              [0.38, -0.28], [0.295, -0.35], [0.238, -0.43], [0.216, -0.56], [0.208, -0.8], [0.205, -1.2],
-              [0.205, -1.8], [0.205, -2.6]];
-
-const APEX = {
-  // rostello largo a cupola (circa metà della larghezza della testa),
-  // con la corona di uncini sul margine
-  solium:   [[0, 0.585], [0.08, 0.578], [0.15, 0.556], [0.20, 0.528], [0.235, 0.494], [0.255, 0.458],
-             [0.268, 0.425], [0.285, 0.396], [0.31, 0.374]],
-  // rostello "più o meno rilevato", inerme: una piccola cupola
-  asiatica: [[0, 0.468], [0.06, 0.462], [0.10, 0.446], [0.135, 0.421], [0.165, 0.395], [0.21, 0.375],
-             [0.27, 0.364]],
-  // apice piatto, al centro appena introflesso
-  saginata: [[0, 0.366], [0.04, 0.372], [0.08, 0.384], [0.14, 0.389], [0.22, 0.381], [0.29, 0.366]],
-};
-
-function buildProfile(species) {
-  const pts = [...APEX[species], ...BODY];
-  const n = pts.length;
-  const all = [[-pts[1][0], pts[1][1]], ...pts, [2 * pts[n - 1][0] - pts[n - 2][0], 2 * pts[n - 1][1] - pts[n - 2][1]]];
-  const dense = [];
-  for (let k = 1; k < all.length - 2; k++)
-    for (let s = 0; s < 120; s++) dense.push(crPoint(all[k - 1], all[k], all[k + 1], all[k + 2], s / 120));
-  dense.push(pts[n - 1]);
-  dense[0] = [0, dense[0][1]];
-  // lunghezza pesata: più campioni sulla testa che sul collo
-  const dens = y => lerp(0.45, 1, sstep(-1.2, -0.55, y));
-  const cum = [0];
-  for (let i = 1; i < dense.length; i++) {
-    const ds = Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
-    cum.push(cum[i - 1] + ds * dens(0.5 * (dense[i][1] + dense[i - 1][1])));
-  }
-  const NU = 480, out = [];
-  let j = 0;
-  for (let i = 0; i < NU; i++) {
-    const target = cum[cum.length - 1] * i / (NU - 1);
-    while (j < cum.length - 2 && cum[j + 1] < target) j++;
-    const f = (target - cum[j]) / Math.max(cum[j + 1] - cum[j], 1e-9);
-    out.push([lerp(dense[j][0], dense[j + 1][0], f), lerp(dense[j][1], dense[j + 1][1], f)]);
-  }
-  out[0][0] = 0;
-  // altezza della superficie in funzione di rho vicino all'apice (per gli uncini)
-  const ySurf = rho => {
-    for (let i = 1; i < dense.length; i++) {
-      if (dense[i][0] >= rho) {
-        const f = (rho - dense[i - 1][0]) / Math.max(dense[i][0] - dense[i - 1][0], 1e-9);
-        return lerp(dense[i - 1][1], dense[i][1], f);
-      }
-    }
-    return dense[0][1];
-  };
-  return { prof: out, ySurf, yApex: pts[0][1] };
-}
-
-// -------------------------------------------------------------- rumore (JS)
+// ------------------------------------------------------------------ mesh
+// Le forme sono generate da costruisci_mesh.js (campo di distanza con segno →
+// superficie; occlusione ambientale calcolata lanciando raggi) e salvate in mesh/.
 function mulberry32(a) {
   return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-function makeNoise(seed) {
-  const S = Math.imul(seed | 0, 2246822519 | 0);
-  const h = (x, y, z) => {
-    let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1440662683) + S) | 0;
-    n = Math.imul(n ^ (n >>> 13), 1274126177); n ^= n >>> 16;
-    return (n >>> 0) / 4294967296;
-  };
-  const vn = (x, y, z) => {
-    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-    let u = x - xi, v = y - yi, w = z - zi;
-    u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w);
-    const a = h(xi, yi, zi), b = h(xi + 1, yi, zi), c = h(xi, yi + 1, zi), d = h(xi + 1, yi + 1, zi);
-    const e = h(xi, yi, zi + 1), f = h(xi + 1, yi, zi + 1), g = h(xi, yi + 1, zi + 1), k = h(xi + 1, yi + 1, zi + 1);
-    return lerp(lerp(lerp(a, b, u), lerp(c, d, u), v), lerp(lerp(e, f, u), lerp(g, k, u), v), w);
-  };
-  const fbm = (x, y, z, o = 4) => {
-    let a = 0.5, s = 0, n = 0;
-    for (let i = 0; i < o; i++) { s += a * vn(x, y, z); n += a; x = x * 2.03 + 17.1; y = y * 2.03 + 5.3; z = z * 2.03 + 9.7; a *= 0.5; }
-    return s / n;
-  };
-  return { vn, fbm };
-}
+// leggera rotazione attorno all'asse con cui ogni esemplare è "montato"
+const SPEC = { solium: { roll: 0.04 }, asiatica: { roll: -0.03 }, saginata: { roll: 0.05 } };
+const MESH_INFO = await (await fetch('mesh/info.json')).json();
 
-// -------------------------------------------------------- mesh di uno scolice
-// Superficie a griglia (meridiano x azimut) spostata lungo la normale:
-// asimmetrie, ventose con orifizio contratto e pieghe radiali, solchi tra le
-// ventose, pieghe del collo, rugosità del tegumento. Niente movimento: il
-// campione è "fisso", come al microscopio elettronico; si muove la camera.
-const NV = 448;
-const SUCK_Y = 0.095;        // quota del centro delle ventose
-const SUCK_R = 0.205;        // raggio d'influenza della ventosa (diametro ~0.4 mm)
-
-// ogni esemplare ha le sue irregolarità; le ventose hanno gradi diversi di contrazione
-const SPEC = {
-  solium:   { seed: 11, open: [0.30, 0.20, 0.42, 0.26], ecc: [0.25, 0.45, 0.15, 0.35], bend: [0.060, -0.035, 0.05], roll: 0.04, twist: 0.55 },
-  asiatica: { seed: 23, open: [0.40, 0.26, 0.34, 0.50], ecc: [0.30, 0.20, 0.42, 0.15], bend: [-0.050, 0.040, -0.05], roll: -0.03, twist: -0.45 },
-  saginata: { seed: 37, open: [0.36, 0.50, 0.28, 0.44], ecc: [0.20, 0.38, 0.25, 0.30], bend: [0.035, 0.055, 0.04], roll: 0.05, twist: 0.35 },
-};
-
-function smoothGrid(P, NU, iters) {
-  let A = Float32Array.from(P), B = new Float32Array(P.length);
-  const r = (i, j) => (1 + (i - 1) * NV + ((j + NV) % NV)) * 3;
-  for (let it = 0; it < iters; it++) {
-    let sx = 0, sy = 0, sz = 0;
-    for (let j = 0; j < NV; j++) { const k = r(1, j); sx += A[k]; sy += A[k + 1]; sz += A[k + 2]; }
-    B[0] = 0.5 * A[0] + 0.5 * sx / NV; B[1] = 0.5 * A[1] + 0.5 * sy / NV; B[2] = 0.5 * A[2] + 0.5 * sz / NV;
-    for (let i = 1; i < NU; i++) for (let j = 0; j < NV; j++) {
-      const k = r(i, j), kl = r(i, j - 1), kr = r(i, j + 1);
-      const ku = i === 1 ? 0 : r(i - 1, j), kd = i < NU - 1 ? r(i + 1, j) : k;
-      B[k] = 0.5 * A[k] + 0.125 * (A[kl] + A[kr] + A[ku] + A[kd]);
-      B[k + 1] = 0.5 * A[k + 1] + 0.125 * (A[kl + 1] + A[kr + 1] + A[ku + 1] + A[kd + 1]);
-      B[k + 2] = 0.5 * A[k + 2] + 0.125 * (A[kl + 2] + A[kr + 2] + A[ku + 2] + A[kd + 2]);
-    }
-    const T = A; A = B; B = T;
-  }
-  return A;
-}
-
-function percentile(arr, q, step = 7) {
-  const s = [];
-  for (let i = 0; i < arr.length; i += step) s.push(arr[i]);
-  s.sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
-}
-
-function buildScolexGeometry(species) {
-  const cfg = SPEC[species];
-  const nz = makeNoise(cfg.seed);
-  const { prof, ySurf, yApex } = buildProfile(species);
-  const NU = prof.length;
-  const nVert = 1 + (NU - 1) * NV;
-  const ring = (i, j) => 1 + (i - 1) * NV + (((j % NV) + NV) % NV);
-  const neckOf = y => sstep(-0.30, -0.46, y);
-  const quad = y => 0.035 * sstep(-0.42, -0.12, y) * (1 - sstep(0.30, 0.40, y));
-
-  const base = new Float32Array(nVert * 3);
-  base[1] = prof[0][1];
-  for (let i = 1; i < NU; i++) {
-    const [rho0, y] = prof[i];
-    const rho = rho0 * (1 + 0.12 * (nz.fbm(y * 2.4, 3.3, 1.7, 3) - 0.5) * neckOf(y));
-    for (let j = 0; j < NV; j++) {
-      const ph = 2 * Math.PI * j / NV;
-      const q = 1 + quad(y) * Math.cos(4 * (ph - Math.PI / 4));
-      const k = ring(i, j) * 3;
-      let bx = rho * q * Math.cos(ph), bz = rho * q * Math.sin(ph);
-      const fl = sstep(-0.30, -0.80, y);
-      const wv = 1 + 0.07 * (nz.fbm(y * 3.1, 8.8, 2.2, 2) - 0.5) * fl;        // larghezza che varia lungo il collo
-      bx *= (1 + 0.06 * (1 - fl) * sstep(-0.45, -0.2, y) + 0.34 * fl) * wv;
-      bz *= (1 - 0.05 * (1 - fl) * sstep(-0.45, -0.2, y) - 0.48 * fl) * wv;
-      if (y < -0.30) {
-        const a = cfg.twist * (-0.30 - y) * 0.5, ca = Math.cos(a), sa = Math.sin(a);
-        const tx = bx * ca - bz * sa; bz = bx * sa + bz * ca; bx = tx;
-      }
-      base[k] = bx; base[k + 1] = y; base[k + 2] = bz;
-    }
-  }
-  const idx = new Uint32Array(NV * 3 + (NU - 2) * NV * 6);
-  let t = 0;
-  for (let j = 0; j < NV; j++) { idx[t++] = 0; idx[t++] = ring(1, j + 1); idx[t++] = ring(1, j); }
-  for (let i = 1; i < NU - 1; i++) for (let j = 0; j < NV; j++) {
-    const a = ring(i, j), b = ring(i, j + 1), c = ring(i + 1, j), d = ring(i + 1, j + 1);
-    idx[t++] = a; idx[t++] = b; idx[t++] = c; idx[t++] = b; idx[t++] = d; idx[t++] = c;
-  }
-  const normalsOf = pos => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
-    return g.getAttribute('normal').array;
-  };
-  const nB = normalsOf(base);
-
-  // --- ventose: posizione, taglia, contrazione e forma dell'orifizio leggermente diverse
-  const suckers = [];
-  for (let s = 0; s < 4; s++) {
-    const ph = Math.PI / 4 + s * Math.PI / 2 + (nz.vn(s * 3.1, 1.2, 0.7) - 0.5) * 0.16;
-    const ys = SUCK_Y + (nz.vn(s * 2.7, 5.1, 2.2) - 0.5) * 0.05;
-    let iS = 1, best = 1e9;
-    for (let i = 1; i < NU; i++) {
-      if (prof[i][0] < 0.3) continue;
-      const dd = Math.abs(prof[i][1] - ys);
-      if (dd < best) { best = dd; iS = i; }
-    }
-    const k = ring(iS, Math.round(ph / (2 * Math.PI) * NV)) * 3;
-    const C = [base[k], base[k + 1], base[k + 2]], A = [nB[k], nB[k + 1], nB[k + 2]];
-    let U = [-A[0] * A[1], 1 - A[1] * A[1], -A[2] * A[1]];
-    const ul = Math.hypot(U[0], U[1], U[2]); U = U.map(x => x / ul);
-    const Wv = [A[1] * U[2] - A[2] * U[1], A[2] * U[0] - A[0] * U[2], A[0] * U[1] - A[1] * U[0]];
-    suckers.push({ C, U, W: Wv, k: s,
-      R: SUCK_R * (0.94 + 0.12 * nz.vn(s * 1.9, 9.3, 4.4)),
-      open: cfg.open[s], ecc: cfg.ecc[s], eAng: nz.vn(s, 7, 7) * Math.PI,
-      D: 0.10 + 0.03 * nz.vn(s * 4.1, 2.2, 8.8),
-      nf: 15 + Math.floor(nz.vn(s * 5.3, 3.3, 3.3) * 8) });
-  }
-  const suckerD = (S, s, th) => {
-    const o = S.open;
-    const nth = nz.vn(Math.cos(th) * 1.6 + S.k * 7.3, Math.sin(th) * 1.6, s * 1.5) - 0.5;
-    const a = lerp(0.16, 0.60, o) * (1 + S.ecc * Math.cos(2 * (th - S.eAng))) * (1 + 0.25 * nth);
-    let d = lerp(0.105, 0.080, o) * (1 - sstep(0.62, 1.25, s + 0.12 * nth));       // bozza muscolare
-    d += lerp(0.026, 0.018, o) * Math.exp(-(((s - a - 0.09) / 0.09) ** 2));          // labbro
-    let cav = 0;
-    if (s < a) { const x = s / a; cav = Math.pow(1 - x * x, 0.5); d -= S.D * cav; } // coppa
-    const env = sstep(a * 0.55, a * 0.95, s) * (1 - sstep(a + 0.03, a + 0.14, s));
-    const fold = Math.sin(S.nf * th + 4.0 * nth + 1.3 * Math.sin(3 * th + S.k));
-    const famp = 0.5 + nz.vn(Math.cos(th) * 4 + S.k * 3.1, Math.sin(th) * 4, 2.2);
-    d += 0.0032 * (1 - 0.45 * o) * env * fold * famp;                                // pieghe radiali
-    return [d, cav];
-  };
-
-  const pos = new Float32Array(nVert * 3), cavA = new Float32Array(nVert);
-  for (let n = 0; n < nVert; n++) {
-    const k = n * 3;
-    const x = base[k], y = base[k + 1], z = base[k + 2];
-    const rho = Math.hypot(x, z), ph = Math.atan2(z, x);
-    const neck = neckOf(y);
-    let d = 0;
-    // asimmetrie a bassa frequenza (non sull'apice: è il carattere diagnostico)
-    d += 0.070 * (nz.fbm(x * 2.3 + 5.0, y * 2.3, z * 2.3, 3) - 0.5) * (1 - sstep(0.30, 0.37, y));
-    {
-      // poche pieghe larghe e interrotte (non un reticolo)
-      const cr = 1 - Math.abs(2 * nz.vn(x * 3.6 + 11, y * 3.6, z * 3.6) - 1);
-      const brk = sstep(0.50, 0.70, nz.vn(x * 2.6 + 4, y * 2.6, z * 2.6));
-      d -= 0.0075 * Math.pow(cr, 5) * brk * (1 - neck) * (1 - sstep(0.28, 0.36, y));
-    }
-    // ventosa più vicina
-    let best = 1e9, bs = null, bx = 0, by = 0, bz = 0;
-    for (const S of suckers) {
-      const dx = x - S.C[0], dy = y - S.C[1], dz = z - S.C[2], dd = dx * dx + dy * dy + dz * dz;
-      if (dd < best) { best = dd; bs = S; bx = dx; by = dy; bz = dz; }
-    }
-    const s = Math.sqrt(best) / bs.R;
-    let cav = 0;
-    if (s < 1.45) {
-      const th = Math.atan2(bx * bs.W[0] + by * bs.W[1] + bz * bs.W[2], bx * bs.U[0] + by * bs.U[1] + bz * bs.U[2]);
-      const r = suckerD(bs, s, th); d += r[0]; cav = r[1];
-    }
-    // solchi longitudinali tra le ventose
-    const gEnv = sstep(-0.44, -0.22, y) * (1 - sstep(0.14, 0.30, y));
-    if (gEnv > 0) for (let g = 0; g < 4; g++) {
-      const phg = g * Math.PI / 2 + (nz.vn(g * 2.3, 4.4, 1.1) - 0.5) * 0.12;
-      let dp = ph - phg + 0.16 * (nz.vn(g * 3.1, y * 7, 2.7) - 0.5); dp = Math.atan2(Math.sin(dp), Math.cos(dp));
-      const gw = 0.040 * (0.8 + 0.5 * nz.vn(g * 1.7, y * 5, 5.3));
-      d -= 0.0085 * (0.5 + 0.7 * nz.vn(g, y * 4, 9)) * Math.exp(-(((rho * dp) / gw) ** 2)) * gEnv;
-    }
-    // collo: pieghe trasversali irregolari e lievi solchi longitudinali
-    if (neck > 0) {
-      const u = y / 0.068 + 3.2 * nz.fbm(x * 3.0, y * 2.2, z * 3.0, 3) + 0.25 * Math.sin(ph * 2 + y * 6);
-      const amp = 0.0036 * sstep(0.40, 0.60, nz.fbm(x * 4.5 + 3, y * 5, z * 4.5, 3)) * (0.5 + nz.vn(x * 9, y * 4, z * 9));
-      d += neck * amp * (Math.sin(2 * Math.PI * u) + 0.3 * Math.sin(4 * Math.PI * u + 1.3));
-      d += neck * 0.004 * (nz.fbm(x * 6, y * 3, z * 6, 3) - 0.5);
-      d -= neck * 0.0025 * Math.pow(Math.max(Math.cos(5 * ph + 3 * nz.fbm(x * 1.5, y * 0.7, z * 1.5, 2)), 0), 6);
-    }
-    // rugosità del tegumento sulla testa (non sul rostello armato)
-    const topMask = species === 'solium' ? 1 - sstep(0.33, 0.40, y) : 1;
-    d += 0.0035 * (nz.fbm(x * 11, y * 11, z * 11, 3) - 0.5) * (1 - neck) * topMask * (1 - Math.min(cav * 3, 1));
-    // T. solium: solchi radiali sul margine del rostello, gli uncini ci stanno dentro
-    if (species === 'solium' && y > 0.36) {
-      const m = sstep(0.10, 0.17, rho) * (1 - sstep(0.255, 0.285, rho));
-      d -= 0.0028 * Math.cos(26 * ph) * m;
-    }
-    // T. saginata: qualche piega che converge verso la depressione apicale
-    if (species === 'saginata' && y > 0.33) {
-      const m = sstep(0.02, 0.06, rho) * (1 - sstep(0.12, 0.22, rho));
-      d -= 0.005 * Math.pow(Math.max(Math.cos(4 * ph + 0.6 + 1.2 * nz.vn(rho * 25, 1, 1)), 0), 6) * m;
-    }
-    pos[k] = x + nB[k] * d; pos[k + 1] = y + nB[k + 1] * d; pos[k + 2] = z + nB[k + 2] * d;
-    // collo piegato (fisso, diverso per ogni esemplare)
-    if (y < -0.3) {
-      const tt = -0.3 - y;
-      pos[k] += cfg.bend[0] * tt * tt + cfg.bend[2] * Math.sin(1.6 * tt) * tt;
-      pos[k + 2] += cfg.bend[1] * tt * tt;
-    }
-    cavA[n] = cav;
-  }
-  const nrm = normalsOf(pos);
-
-  // --- occlusione e spigoli dalla curvatura a tre scale (cavità scure, creste chiare)
-  const S1 = smoothGrid(pos, NU, 3), S2 = smoothGrid(S1, NU, 16), S3 = smoothGrid(S2, NU, 70);
-  const c1 = new Float32Array(nVert), c2 = new Float32Array(nVert), c3 = new Float32Array(nVert);
-  for (let n = 0; n < nVert; n++) {
-    const k = n * 3;
-    const dot = S => nrm[k] * (pos[k] - S[k]) + nrm[k + 1] * (pos[k + 1] - S[k + 1]) + nrm[k + 2] * (pos[k + 2] - S[k + 2]);
-    c1[n] = dot(S1); c2[n] = dot(S2); c3[n] = dot(S3);
-  }
-  const neg = c => -Math.min(c, 0), posv = c => Math.max(c, 0);
-  const q1 = percentile(Array.from(c1, neg), 0.995) || 1, q2 = percentile(Array.from(c2, neg), 0.995) || 1;
-  const q3 = percentile(Array.from(c3, neg), 0.995) || 1;
-  const e1 = percentile(Array.from(c1, posv), 0.995) || 1, e2 = percentile(Array.from(c2, posv), 0.995) || 1;
-  const ao = new Float32Array(nVert), edge = new Float32Array(nVert);
-  for (let n = 0; n < nVert; n++) {
-    const occ = 1.0 * neg(c1[n]) / q1 + 1.1 * neg(c2[n]) / q2 + 1.3 * neg(c3[n]) / q3;
-    ao[n] = clamp(Math.exp(-occ) * (1 - 0.9 * Math.pow(cavA[n], 0.4)), 0.03, 1);
-    edge[n] = clamp(0.35 * posv(c1[n]) / e1 + 0.35 * posv(c2[n]) / e2, 0, 0.7);
-  }
-
+async function loadMesh(species) {
+  const info = MESH_INFO[species];
+  const res = await fetch(`mesh/${species}.bin.gz`);
+  const buf = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  let o = 0;
+  const take = (Ctor, n) => { const a = new Ctor(buf, o, n); o += n * Ctor.BYTES_PER_ELEMENT; return a; };
+  const pos = take(Float32Array, info.nV * 3), nrm = take(Int16Array, info.nV * 3);
+  const ao = take(Uint8Array, info.nV), edge = take(Uint8Array, info.nV);
+  o += info.pad;
+  const idx = take(Uint32Array, info.nI);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  g.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
-  g.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1));
+  g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3, true));
+  g.setAttribute('aAO', new THREE.BufferAttribute(ao, 1, true));
+  g.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1, true));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeBoundingSphere();
-  return { geometry: g, ySurf, yApex };
-}
-
-// -------------------------------------------------------------- uncini
-// Uncino tenide: manico appoggiato sul rostello, lama ricurva che sporge
-// verso l'esterno e piega all'indietro. Ogni uncino è un po' diverso.
-function hookPath(ySurf, rho0, Lh, Lb, rH, rB, turn, lift) {
-  const pts = [];
-  const nh = 16;
-  for (let k = 0; k <= nh; k++) {
-    const rho = rho0 + Lh * k / nh;
-    const f = k / nh;
-    const r = rH * (0.35 + 0.65 * sstep(0, 0.22, f)) * lerp(1, rB / rH, sstep(0.6, 1, f));
-    pts.push({ p: [rho, ySurf(rho) + r * 0.6], r });
+  const out = { geometry: g, yApex: info.yApex };
+  if (info.hV) {
+    const hp = take(Float32Array, info.hV * 3), hn = take(Int16Array, info.hV * 3);
+    o += info.pad2;
+    const hi = take(Uint32Array, info.hI);
+    const h = new THREE.BufferGeometry();
+    h.setAttribute('position', new THREE.BufferAttribute(hp, 3));
+    h.setAttribute('normal', new THREE.BufferAttribute(hn, 3, true));
+    h.setIndex(new THREE.BufferAttribute(hi, 1));
+    out.hooks = h;
+    const V = a => new THREE.Vector3(a[0], a[1], a[2]);
+    out.tips = { large: info.tips.large.map(V), small: info.tips.small.map(V) };
   }
-  const J = pts[pts.length - 1].p;
-  const e = 0.004;
-  const tang = Math.atan2(ySurf(J[0] + e) - ySurf(J[0] - e), 2 * e);
-  let a, x = J[0], y = J[1];
-  const nb = 28, ds = Lb / nb;
-  for (let k = 1; k <= nb; k++) {
-    const f = k / nb;
-    a = tang + lift - turn * Math.pow(f, 1.25);
-    x += ds * Math.cos(a); y += ds * Math.sin(a);
-    pts.push({ p: [x, y], r: rB * Math.pow(1 - f, 0.85) + 0.0007 });
-  }
-  return { blade: pts };
-}
-
-function tubeInMeridian(path, alpha, flat, pos, nor, idx) {
-  const M = 12;
-  const ca = Math.cos(alpha), sa = Math.sin(alpha);
-  const B = new THREE.Vector3(-sa, 0, ca);
-  const start = pos.length / 3;
-  const P3 = q => new THREE.Vector3(q[0] * ca, q[1], q[0] * sa);
-  for (let k = 0; k < path.length; k++) {
-    const p = P3(path[k].p);
-    const pa = P3(path[Math.max(k - 1, 0)].p), pb = P3(path[Math.min(k + 1, path.length - 1)].p);
-    const T = pb.sub(pa).normalize();
-    const N = new THREE.Vector3().crossVectors(B, T).normalize();
-    const r = path[k].r;
-    for (let m = 0; m < M; m++) {
-      const th = 2 * Math.PI * m / M;
-      const cn = Math.cos(th), sn = Math.sin(th);
-      pos.push(p.x + (N.x * cn + B.x * sn * flat) * r, p.y + (N.y * cn + B.y * sn * flat) * r, p.z + (N.z * cn + B.z * sn * flat) * r);
-      const nn = new THREE.Vector3().addScaledVector(N, cn).addScaledVector(B, sn / flat).normalize();
-      nor.push(nn.x, nn.y, nn.z);
-    }
-  }
-  for (let k = 0; k < path.length - 1; k++)
-    for (let m = 0; m < M; m++) {
-      const a = start + k * M + m, b = start + k * M + (m + 1) % M;
-      const c = a + M, d = b + M;
-      idx.push(a, b, c, b, d, c);
-    }
-  const p0 = P3(path[0].p), p1 = P3(path[1].p);
-  const tipBack = p0.clone().addScaledVector(p0.clone().sub(p1).normalize(), path[0].r * 0.8);
-  const ci = pos.length / 3;
-  pos.push(tipBack.x, tipBack.y, tipBack.z);
-  const nb = p0.clone().sub(p1).normalize(); nor.push(nb.x, nb.y, nb.z);
-  for (let m = 0; m < M; m++) idx.push(ci, start + (m + 1) % M, start + m);
-}
-
-function buildHooks(ySurf) {
-  const pos = [], nor = [], idx = [];
-  const NH = 13;
-  const rnd = mulberry32(5), J = () => 2 * rnd() - 1;
-  const tips = { large: [], small: [] };
-  for (let k = 0; k < NH; k++) {
-    const aL = 2 * Math.PI * k / NH + 0.015 * J(), aS = 2 * Math.PI * k / NH + Math.PI / NH + 0.015 * J();
-    const large = hookPath(ySurf, 0.112 + 0.004 * J(), 0.108 * (1 + 0.05 * J()), 0.092 * (1 + 0.06 * J()), 0.0122, 0.0158,
-                           2.25 + 0.12 * J(), 0.85 + 0.08 * J());
-    const small = hookPath(ySurf, 0.166 + 0.004 * J(), 0.068 * (1 + 0.05 * J()), 0.064 * (1 + 0.06 * J()), 0.0096, 0.0124,
-                           2.25 + 0.12 * J(), 0.85 + 0.08 * J());
-    tubeInMeridian(large.blade, aL, 0.72, pos, nor, idx);
-    tubeInMeridian(small.blade, aS, 0.72, pos, nor, idx);
-    const tl = large.blade[large.blade.length - 6].p, ts = small.blade[small.blade.length - 6].p;
-    tips.large.push(new THREE.Vector3(tl[0] * Math.cos(aL), tl[1], tl[0] * Math.sin(aL)));
-    tips.small.push(new THREE.Vector3(ts[0] * Math.cos(aS), ts[1], ts[0] * Math.sin(aS)));
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setIndex(idx);
-  return { geometry: g, tips };
+  return out;
 }
 
 // --------------------------------------------- micro-rilievo del tegumento
@@ -557,9 +202,12 @@ function tissueMaterial(rot) {
         float c = clamp(dot(N, V), 0.0, 1.0);
         float tilt = pow(1.0 - c, 1.6);                                   // resa di elettroni secondari
         float det = clamp(0.5 + 0.5 * dot(N, uDet), 0.0, 1.0);            // lato del rivelatore
-        float I = (0.065 + 0.82 * tilt) * (0.42 + 0.78 * det) * vAO + 0.42 * vEdge * vAO;
+        float ao = pow(vAO, 2.4);
+        float I = (0.065 + 0.82 * tilt) * (0.42 + 0.78 * det) * ao + 0.22 * vEdge * ao;
         I *= smoothstep(-1.80, -0.62, vO.y);                              // il collo sfuma nel nero
         gl_FragColor = vec4(uTint * I * uFade, 1.0);
+        if (${DEBUG} == 1) gl_FragColor = vec4(vec3(vAO), 1.0);
+        if (${DEBUG} == 2) gl_FragColor = vec4(vec3(vEdge), 1.0);
       }`,
   });
 }
@@ -708,19 +356,18 @@ const SPECIES = [
   { key: 'saginata', name: 'Taenia saginata', x: 1.8,  spin0: 2.00 },
 ];
 for (const sp of SPECIES) {
-  const { geometry, ySurf, yApex } = buildScolexGeometry(sp.key);
-  sp.yApex = yApex;
+  const m = await loadMesh(sp.key);
+  sp.yApex = m.yApex;
   sp.group = new THREE.Group();
   sp.group.rotation.order = 'XYZ';
   sp.group.position.set(sp.x, 0, 0);
   sp.rot = new THREE.Matrix3();
   sp.mat = LOOK === 'sem' ? tissueMaterial(sp.rot) : organicMaterial(sp.rot);
-  sp.group.add(new THREE.Mesh(geometry, sp.mat));
-  if (sp.key === 'solium') {
-    const h = buildHooks(ySurf);
+  sp.group.add(new THREE.Mesh(m.geometry, sp.mat));
+  if (m.hooks) {
     sp.hookMat = LOOK === 'sem' ? hookMaterial(sp.rot) : organicHookMaterial(sp.rot);
-    sp.group.add(new THREE.Mesh(h.geometry, sp.hookMat));
-    sp.tips = h.tips;
+    sp.group.add(new THREE.Mesh(m.hooks, sp.hookMat));
+    sp.tips = m.tips;
   }
   scene.add(sp.group);
 }

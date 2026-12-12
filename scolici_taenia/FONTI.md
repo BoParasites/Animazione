@@ -46,10 +46,17 @@ Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
    con le misure che si trovano in giro (160–180 contro 110–140 µm, diverse da fonte a fonte) il rapporto è più vicino a 1.3.
 4. **Resa**: l'aspetto imita un'immagine al microscopio elettronico a scansione (SEM): toni di grigio, bordi
    e superfici inclinate più chiari, cavità più scure, nessun riflesso. È un'imitazione dello stile, non una
-   simulazione fisica del rivelatore. Forme e superfici sono una ricostruzione: rostello a cupola con gli uncini
-   sul margine, ventose a coppa con pieghe radiali, solchi tra le ventose, collo più stretto della testa con
-   pieghe trasversali, rugosità del tegumento. Le irregolarità sono generate da rumore procedurale: servono a
-   togliere l'effetto "giocattolo", non riproducono un esemplare reale.
+   simulazione fisica del rivelatore.
+   **Forma**: le proporzioni sono prese a occhio dalle SEM di riferimento: testa di poco più larga del collo,
+   quattro lobi muscolari rigonfi che ne disegnano il contorno, ventose a coppa con l'interno più largo
+   dell'apertura, solchi tra le ventose, collo largo e appiattito con pieghe trasversali irregolari e due solchi
+   longitudinali. Uncini corti e robusti, ricurvi ad artiglio, che escono dal margine del rostello (13 grandi e
+   13 piccoli alternati). Le misure non vengono da un esemplare misurato: sono una ricostruzione plausibile.
+   **Metodo** (`costruisci_mesh.js`, eseguito una volta, offline): la superficie è un campo di distanza con segno
+   costruito da ellissoidi e sfere uniti in modo morbido, estratto in mesh (surface nets) e proiettato sulla
+   superficie esatta. L'occlusione ambientale è calcolata lanciando raggi nel campo e salvata nei vertici.
+   Le irregolarità (pieghe, rugosità, bozze) sono rumore procedurale: tolgono l'effetto "giocattolo", ma non
+   riproducono un esemplare reale.
    Gli scolici sono fermi come in un preparato fissato; si muovono solo il "tavolino" (inclinazione e rotazione)
    e la camera. Gli uncini sono l'unico elemento colorato (oro tenue), come nelle SEM colorate a mano: è un colore
-   di fantasia che serve a farli notare.
+   di fantasia che serve a farli notare. I colori sono ancora da decidere.
