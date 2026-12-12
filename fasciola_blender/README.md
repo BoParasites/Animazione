@@ -81,9 +81,12 @@ rilievo fine; le spine, viste da vicino, sembrano un po' appoggiate sul tegument
 si contrae davvero (respira e basta); gli organi interni non ci sono, si vedono solo come chiazze di colore
 attraverso il tegumento.
 
-Tempo misurato del render di `../fasciola_adulto.mp4` (960×540, 8 campioni, CPU a 4 core): 636 fotogrammi in
-2 h 23 min, in media 13,5 s a fotogramma (circa 8 s nelle inquadrature da lontano, 15–22 s in quelle
-ravvicinate). Codifica: H.264, CRF 18, 8,4 MB.
+Tempo misurato del render di `../fasciola_adulto.mp4` (960×540, 8 campioni, CPU a 4 core): 900 fotogrammi in
+3 h 28 min (2 h 23 min per i primi 636, 1 h 5 min per l'allontanamento), in media 13,8 s a fotogramma (circa 6–8 s
+nelle inquadrature da lontano, 15–22 s in quelle ravvicinate). Codifica: H.264, CRF 18, 11,6 MB.
+
+Visto intero dal ventre, alla fine, il verme mostra le pieghe ad arco dietro la ventosa ventrale come cerchi
+quasi concentrici: sono nel modello da prima, ma da lontano si leggono come un bersaglio.
 
 ## Aprire e renderizzare
 
