@@ -85,10 +85,22 @@ function mulberry32(a) {
 }
 // leggera rotazione attorno all'asse con cui ogni esemplare è "montato"
 const SPEC = { solium: { roll: 0.04 }, asiatica: { roll: -0.03 }, saginata: { roll: 0.05 } };
-const MESH_INFO = await (await fetch('mesh/info.json')).json();
+// ?regia: la pagina fa solo da regia (tempi, camera, testi); gli scolici li calcola Blender
+// (blender/forme.py e blender/anima.py), qui servono solo apice e punte degli uncini.
+const REGIA = P.has('regia');
+const SCALA = REGIA ? 0.75 : 1;
+const MESH_INFO = {};
+if (REGIA) for (const k of ['solium', 'asiatica', 'saginata']) MESH_INFO[k] = await (await fetch(`blender/mesh/${k}.json`)).json();
+else Object.assign(MESH_INFO, await (await fetch('mesh/info.json')).json());
 
 async function loadMesh(species) {
   const info = MESH_INFO[species];
+  if (REGIA) {
+    const V = a => new THREE.Vector3(a[0], a[1], a[2]);
+    const o = { geometry: null, yApex: info.y_apice };
+    if (info.punte) o.tips = { large: info.punte.grandi.map(V), small: info.punte.piccoli.map(V) };
+    return o;
+  }
   const res = await fetch(`mesh/${species}.bin.gz`);
   const buf = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   let o = 0;
@@ -363,7 +375,9 @@ for (const sp of SPECIES) {
   sp.group.position.set(sp.x, 0, 0);
   sp.rot = new THREE.Matrix3();
   sp.mat = LOOK === 'sem' ? tissueMaterial(sp.rot) : organicMaterial(sp.rot);
-  sp.group.add(new THREE.Mesh(m.geometry, sp.mat));
+  sp.group.scale.setScalar(SCALA);
+  if (m.geometry) sp.group.add(new THREE.Mesh(m.geometry, sp.mat));
+  if (m.tips) sp.tips = m.tips;
   if (m.hooks) {
     sp.hookMat = LOOK === 'sem' ? hookMaterial(sp.rot) : organicHookMaterial(sp.rot);
     sp.group.add(new THREE.Mesh(m.hooks, sp.hookMat));
@@ -443,6 +457,7 @@ function poseScolices(t) {
     const vis = clamp(1 - f.reduce((x, y) => x + y, 0) + 2 * f[i], 0, 1);
     const fade = sstep(0.2 + i * 0.35, 2.2 + i * 0.35, t) * (1 - sstep(41.2, 42.8, t)) * vis;
     sp.mat.uniforms.uFade.value = fade;
+    sp.fade = fade;
     if (sp.hookMat) sp.hookMat.uniforms.uFade.value = fade;
     sp.group.visible = fade > 0.002;
   }
@@ -499,7 +514,10 @@ function text(spans, x, y, { size = 28, weight = 400, align = 'left', alpha = 1,
   let cx = x * DPR - (align === 'center' ? total / 2 : align === 'right' ? total : 0);
   octx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${alpha})`;
   octx.textBaseline = 'alphabetic';
+  // ombra scura morbida: i testi restano leggibili anche sopra il collo chiaro
+  octx.shadowColor = `rgba(0,0,0,${0.85 * alpha})`; octx.shadowBlur = 10 * DPR;
   spans.forEach(([s], i) => { octx.font = fonts[i]; octx.textAlign = 'left'; octx.fillText(s, cx, y * DPR); cx += ws[i]; });
+  octx.shadowColor = 'rgba(0,0,0,0)'; octx.shadowBlur = 0;
 }
 
 function leader(from, to, label, alpha, { color = [255, 255, 255], size = 22, side = 'left' } = {}) {
@@ -626,6 +644,16 @@ const fontsReady = Promise.all(['300', '400', '500'].flatMap(w => [
 if (CAPTURE) {
   window.sceneReady = fontsReady.then(() => { renderAt(0); return { duration: DURATION }; });
   window.renderFrame = t => { renderAt(t); return true; };
+  // per Blender: camera e posa degli scolici (coordinate three.js, y in alto)
+  window.frameData = t => {
+    poseScolices(t); placeCamera(t);
+    return {
+      cam: { pos: camera.position.toArray(), quat: camera.quaternion.toArray(), fov: camera.fov },
+      sp: SPECIES.map(sp => ({ key: sp.key, m: sp.group.matrixWorld.toArray(), fade: sp.fade })),
+    };
+  };
+  // solo i testi, su fondo trasparente
+  window.overlayAt = t => { poseScolices(t); placeCamera(t); drawOverlay(t); return ov.toDataURL('image/png'); };
 } else {
   const scrub = document.getElementById('scrub'), tl = document.getElementById('tlabel');
   let t = parseFloat(P.get('t') || '0'), playing = true, last = performance.now();
