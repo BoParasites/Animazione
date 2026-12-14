@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trypanosoma brucei al SEM</title>
+<meta name="claude:search" content="Animazione 3D di un tripanosoma africano (Trypanosoma brucei, forma ematica) che nuota su sfondo nero, resa come un'immagine al microscopio elettronico a scansione: grigi, bordi luminosi, grana del rivelatore. Il flagello avvolto a elica attorno al corpo batte con onde che vanno dalla punta alla base e la cellula avanza ruotando. Scala in micrometri, movimento rallentato.">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #bar, #lab { position: fixed; bottom: 3.4vh; color: #fff; pointer-events: none; user-select: none;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  #bar { right: 3vw; text-align: center; font-size: max(13px, 1.55vh); font-weight: 600; letter-spacing: .02em; }
+  #bar i { display: block; height: max(2px, .32vh); background: #fff; margin-top: .5vh; }
+  #lab { left: 3vw; font-size: max(13px, 1.4vh); color: rgba(255,255,255,.6); line-height: 1.4; }
+  #lab em { color: rgba(255,255,255,.85); }
+  .off { display: none; }
+  @media (max-width: 700px) { #lab { bottom: auto; top: 3vh; right: 3vw; } }
+  @media (prefers-reduced-motion: reduce) { #lab::after { content: " · clic per avviare/fermare"; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="bar"><span>5 µm</span><i></i></div>
+<div id="lab"><em>Trypanosoma brucei</em>, forma ematica · ricostruzione 3D in stile SEM · <span id="slowlab"></span></div>
+<script>
+{
+'use strict';
+// =====================================================================================
+//  Trypanosoma brucei (tripomastigote ematico "slender") che nuota, reso come al SEM.
+//
+//  Morfologia e nuoto (valori indicativi, non misure di una cellula precisa):
+//   * corpo ~21 µm + flagello libero ~4.5 µm; diametro massimo ~2.6 µm;
+//   * il flagello esce dalla tasca flagellare vicino al polo posteriore e corre attaccato
+//     al corpo compiendo mezzo giro (180°) a elica destrorsa, più stretto nel terzo
+//     posteriore (ceppi pleomorfi in Bargul et al. 2016; altri ceppi sono sinistrorsi);
+//   * battito planare del flagello, onde dalla punta alla base, ~18 Hz, più di una
+//     lunghezza d'onda lungo la cellula (Heddergott et al. 2012; Bargul et al. 2016);
+//   * la cellula è tirata in avanti dalla punta anteriore: la rotazione attorno all'asse
+//     nasce dall'attacco elicoidale, non è prescritta.
+//  Il moto rigido (traslazione + rotazione) è calcolato con la resistive force theory a
+//  forza e momento nulli (Stokes), a partire dalla sola deformazione prescritta.
+//
+//  Resa SEM: contrasto da elettroni secondari ∝ ~1/cos(inclinazione) (bordi brillanti),
+//  componente direzionale del rivelatore laterale, occlusione nelle pieghe, nessuna
+//  sfocatura, rumore di scansione proporzionale a √segnale (lo sfondo resta nero).
+// =====================================================================================
+const Q = new URLSearchParams(location.search);
+const CAPTURE = Q.has('capture');
+const SLOW = +(Q.get('slow') || 10);          // fattore di rallentamento
+const PAN = +(Q.get('pan') ?? 0.6);           // frazione della velocità media seguita dalla camera
+const DUR = +(Q.get('dur') || 20);            // s di animazione (video) prima di ricominciare
+const FPS = 30;
+const NOISE = +(Q.get('noise') ?? 1);
+const SS_REQ = +(Q.get('ss') || (CAPTURE ? 2 : 1.5));
+const ROLL0 = +(Q.get('roll') || 0.6);        // rotazione iniziale attorno alla direzione di nuoto
+document.getElementById('lab').classList.toggle('off', CAPTURE || Q.get('hud') === '0');
+document.getElementById('bar').classList.toggle('off', Q.get('bar') === '0');
+document.getElementById('slowlab').textContent = 'rallentato ' + SLOW + '×';
+
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const wrap = a => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
+
+// ------------------------------------------------------------------ morfologia (µm)
+const LB = 21.5, LF = 4.5, L = LB + LF;       // corpo, flagello libero
+const RMAX = 1.2, RF = 0.19;                  // raggio massimo del corpo, raggio del flagello
+const SFP = 3.2;                              // tasca flagellare: distanza dal polo posteriore
+const SREF = 8.8;                             // punto di riferimento del sistema proprio
+const RIDGE = 0.45 * RF, DIMPLE = 0.17;
+// ------------------------------------------------------------------ battito
+const BEAT = 18, LAMBDA = +(Q.get('lambda') || 11.5), A0 = +(Q.get('amp') || 0.5);
+const CHIR = +(Q.get('chir') || 1);           // +1 elica destrorsa, -1 sinistrorsa
+const PHI0 = 0, BETA = +(Q.get('beta') || 0);
+
+function rBody(s) {
+  if (s <= 0 || s >= LB) return 0;
+  const a = Math.min(s / 7.5, 1);
+  let r = RMAX * Math.pow(1 - (1 - a) * (1 - a), 0.68);
+  const b = Math.max((s - 9.5) / (LB - 9.5), 0);
+  return r * Math.pow(Math.cos(b * Math.PI / 2), 0.85);
+}
+function phiF(s) {
+  const u = clamp((s - SFP) / (LB - SFP), 0, 1);
+  return PHI0 + CHIR * Math.PI * (1 - Math.pow(1 - u, 2.2));
+}
+function rSurf(s, th, rb, phi) {
+  let r = rb;
+  const fade = smooth(SFP - 0.2, SFP + 0.6, s) * smooth(0.0, 0.25, rb);
+  if (fade > 0) {
+    const w = Math.min(RF * 1.7 / Math.max(rb, 0.05), 1.4), d = wrap(th - phi) / w;
+    r += RIDGE * fade * Math.exp(-d * d);
+  }
+  // apertura della tasca flagellare: avvallamento con un labbro attorno, allungato lungo il corpo
+  const ds = (s - (SFP - 0.15)) / 0.5, dt = wrap(th - PHI0) * Math.max(rb, 0.3) / 0.32, q = Math.hypot(ds, dt);
+  r += -DIMPLE * Math.exp(-q * q * 1.4) + 0.07 * Math.exp(-(((q - 1.05) / 0.32) ** 2));
+  return Math.max(r, 0);
+}
+function dFlag(s) {                           // distanza del flagello dall'asse del corpo
+  const ss = Math.min(s, LB), rb = rBody(ss);
+  const out = rb + 0.8 * RF;
+  const e = smooth(SFP - 0.7, SFP + 0.6, ss);
+  return Math.max(0, (rb - 0.62) * (1 - e) + out * e);
+}
+function phase(t) { return TAU * BEAT * t + 0.35 * Math.sin(TAU * 0.9 * t) + 0.2 * Math.sin(TAU * 2.3 * t + 1); }
+function ampMod(t) { return 1 + 0.06 * Math.sin(TAU * 1.3 * t + 0.4) + 0.04 * Math.sin(TAU * 3.1 * t); }
+
+// ------------------------------------------------------------------ forma nel sistema proprio
+// Curva inestensibile ottenuta integrando un riferimento di Bishop: l'onda di curvatura è
+// planare nel riferimento del flagello e il suo piano ruota con il flagello lungo il corpo.
+function makeShape(n) {
+  return { n, ds: L / (n - 1), X: new Float64Array(3 * n), T: new Float64Array(3 * n),
+           A: new Float64Array(3 * n), B: new Float64Array(3 * n), K: new Float64Array(2 * n) };
+}
+const kk = [0, 0];
+function curvAt(s, t, ph, am, out) {
+  const env = (s <= LB ? 0.3 + 0.7 * smooth(0.05, 1, s / LB) : 1) * (1 - Math.exp(-(L - s) / 0.45));
+  const k = A0 * am * env * Math.cos(TAU * s / LAMBDA + ph);
+  const psi = phiF(s) + BETA;
+  out[0] = k * Math.cos(psi); out[1] = k * Math.sin(psi);
+}
+function shape(t, S) {
+  const { n, ds, X, T, A, B, K } = S, ir = Math.round(SREF / ds);
+  const ph = phase(t), am = ampMod(t);
+  for (let i = 0; i < n; i++) { curvAt(i * ds, t, ph, am, kk); K[2 * i] = kk[0]; K[2 * i + 1] = kk[1]; }
+  X[3 * ir] = X[3 * ir + 1] = X[3 * ir + 2] = 0;
+  T.set([1, 0, 0], 3 * ir); A.set([0, 1, 0], 3 * ir); B.set([0, 0, 1], 3 * ir);
+  const step = (i, j, sm, h) => {
+    curvAt(sm, t, ph, am, kk);
+    const k1 = kk[0], k2 = kk[1], I = 3 * i, J = 3 * j;
+    // vettore di Darboux = k1*B - k2*A ; rotazione di |Ω| h attorno a Ω
+    let wx = k1 * B[I] - k2 * A[I], wy = k1 * B[I + 1] - k2 * A[I + 1], wz = k1 * B[I + 2] - k2 * A[I + 2];
+    const wn = Math.hypot(wx, wy, wz), ang = wn * h;
+    if (wn < 1e-12) { for (let c = 0; c < 3; c++) { T[J + c] = T[I + c]; A[J + c] = A[I + c]; B[J + c] = B[I + c]; } }
+    else {
+      wx /= wn; wy /= wn; wz /= wn;
+      const co = Math.cos(ang), si = Math.sin(ang), oc = 1 - co;
+      for (const V of [T, A, B]) {
+        const vx = V[I], vy = V[I + 1], vz = V[I + 2], dot = wx * vx + wy * vy + wz * vz;
+        V[J] = vx * co + (wy * vz - wz * vy) * si + wx * dot * oc;
+        V[J + 1] = vy * co + (wz * vx - wx * vz) * si + wy * dot * oc;
+        V[J + 2] = vz * co + (wx * vy - wy * vx) * si + wz * dot * oc;
+      }
+    }
+    for (let c = 0; c < 3; c++) X[J + c] = X[I + c] + h * 0.5 * (T[I + c] + T[J + c]);
+  };
+  for (let i = ir; i < n - 1; i++) step(i, i + 1, (i + 0.5) * ds, ds);
+  for (let i = ir; i > 0; i--) step(i, i - 1, (i - 0.5) * ds, -ds);
+}
+
+// ------------------------------------------------------------------ resistive force theory
+const NP = 66;
+const SP = makeShape(NP), SPa = makeShape(NP), SPb = makeShape(NP);
+const cPar = new Float64Array(NP), cPerp = new Float64Array(NP), cRot = new Float64Array(NP), wts = new Float64Array(NP);
+for (let i = 0; i < NP; i++) {
+  const s = i * SP.ds, a = s <= LB ? Math.max(rBody(s), RF) : RF, lg = Math.log(2 * L / a);
+  cPar[i] = TAU / (lg - 0.5); cPerp[i] = 2 * TAU / (lg + 0.5);
+  const ar = s <= LB ? rBody(s) + RF : RF;    // il flagello sporge dal corpo e trascina fluido ruotando
+  cRot[i] = 2 * TAU * ar * ar;                // attrito di rotazione attorno all'asse locale (4πμa²)
+  wts[i] = SP.ds * (i === 0 || i === NP - 1 ? 0.5 : 1);
+}
+function solve6(M, b) {
+  const n = 6;
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r * n + c]) > Math.abs(M[p * n + c])) p = r;
+    if (p !== c) { for (let k = 0; k < n; k++) { const t = M[c * n + k]; M[c * n + k] = M[p * n + k]; M[p * n + k] = t; } const t = b[c]; b[c] = b[p]; b[p] = t; }
+    for (let r = c + 1; r < n; r++) { const f = M[r * n + c] / M[c * n + c]; if (!f) continue; for (let k = c; k < n; k++) M[r * n + k] -= f * M[c * n + k]; b[r] -= f * b[c]; }
+  }
+  const x = new Float64Array(n);
+  for (let r = n - 1; r >= 0; r--) { let s = b[r]; for (let k = r + 1; k < n; k++) s -= M[r * n + k] * x[k]; x[r] = s / M[r * n + r]; }
+  return x;
+}
+function rftVel(t) {                          // velocità rigide (U, Ω) nel sistema proprio
+  const h = 2e-5;
+  shape(t, SP); shape(t - h, SPa); shape(t + h, SPb);
+  const M6 = new Float64Array(36), b6 = new Float64Array(6);
+  const m = new Float64Array(9), rx = new Float64Array(9), mr = new Float64Array(9), rm = new Float64Array(9);
+  for (let i = 0; i < NP; i++) {
+    const I = 3 * i, r = [SP.X[I], SP.X[I + 1], SP.X[I + 2]], tt = [SP.T[I], SP.T[I + 1], SP.T[I + 2]];
+    const w = [(SPb.X[I] - SPa.X[I]) / (2 * h), (SPb.X[I + 1] - SPa.X[I + 1]) / (2 * h), (SPb.X[I + 2] - SPa.X[I + 2]) / (2 * h)];
+    const pa = cPar[i] * wts[i], pe = cPerp[i] * wts[i], pr = cRot[i] * wts[i];
+    for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) m[3 * a + c] = (a === c ? pe : 0) + (pa - pe) * tt[a] * tt[c];
+    rx.set([0, -r[2], r[1], r[2], 0, -r[0], -r[1], r[0], 0]);
+    for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) {
+      let s1 = 0, s2 = 0; for (let k = 0; k < 3; k++) { s1 += m[3 * a + k] * rx[3 * k + c]; s2 += rx[3 * a + k] * m[3 * k + c]; }
+      mr[3 * a + c] = s1; rm[3 * a + c] = s2;
+    }
+    for (let a = 0; a < 3; a++) {
+      for (let c = 0; c < 3; c++) {
+        M6[a * 6 + c] += m[3 * a + c];
+        M6[a * 6 + 3 + c] -= mr[3 * a + c];
+        M6[(3 + a) * 6 + c] += rm[3 * a + c];
+        let s = 0; for (let k = 0; k < 3; k++) s += rm[3 * a + k] * rx[3 * k + c];
+        M6[(3 + a) * 6 + 3 + c] += pr * tt[a] * tt[c] - s;
+      }
+      let f = 0, g = 0; for (let k = 0; k < 3; k++) { f += m[3 * a + k] * w[k]; g += rm[3 * a + k] * w[k]; }
+      b6[a] -= f; b6[3 + a] -= g;
+    }
+  }
+  return solve6(M6, b6);
+}
+
+// ------------------------------------------------------------------ quaternioni [w,x,y,z]
+const qmul = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
+const qexp = (x, y, z) => { const a = Math.hypot(x, y, z); if (a < 1e-14) return [1, 0, 0, 0]; const s = Math.sin(a / 2) / a; return [Math.cos(a / 2), x * s, y * s, z * s]; };
+const qnorm = q => { const n = Math.hypot(...q); return q.map(v => v / n); };
+const qmat = q => { const [w, x, y, z] = q; return [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+  2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]; };
+const mv = (R, v) => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
+function qalign(a, b) {                       // rotazione minima che porta a su b (versori)
+  const c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const ax = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], n = Math.hypot(...ax);
+  if (n < 1e-9) return c > 0 ? [1, 0, 0, 0] : [0, 0, 0, 1];
+  const ang = Math.atan2(n, c); return qexp(ax[0] / n * ang, ax[1] / n * ang, ax[2] / n * ang);
+}
+
+// ------------------------------------------------------------------ simulazione (precalcolata)
+const DT = 1 / (BEAT * 64);
+const TREAL = DUR / SLOW + 0.05;
+const NSTEP = Math.ceil(TREAL / DT) + 2;
+const TRJ = new Float64Array(NSTEP * 7);      // X(3) q(4) nel riferimento "identità"
+let rollRate = 0;
+{
+  let X = [0, 0, 0], q = [1, 0, 0, 0], roll = 0;
+  for (let k = 0; k < NSTEP; k++) {
+    TRJ.set([X[0], X[1], X[2], q[0], q[1], q[2], q[3]], 7 * k);
+    const v = rftVel((k + 0.5) * DT);
+    const qh = qmul(q, qexp(v[3] * DT / 2, v[4] * DT / 2, v[5] * DT / 2));
+    const U = mv(qmat(qh), [v[0], v[1], v[2]]);
+    X = [X[0] + U[0] * DT, X[1] + U[1] * DT, X[2] + U[2] * DT];
+    q = qnorm(qmul(q, qexp(v[3] * DT, v[4] * DT, v[5] * DT)));
+    roll += v[3] * DT;
+  }
+  rollRate = roll / (NSTEP * DT);
+}
+const D0 = (() => { const k = NSTEP - 1; return [TRJ[7 * k], TRJ[7 * k + 1], TRJ[7 * k + 2]]; })();
+const SPEED = Math.hypot(...D0) / ((NSTEP - 1) * DT);
+console.log(`velocità media ${SPEED.toFixed(1)} µm/s, rotazione ${(rollRate / TAU).toFixed(2)} giri/s (tempo reale)`);
+
+// orientamento e inquadratura: la traiettoria media va lungo il lato lungo dello schermo
+let QW = [1, 0, 0, 0], X0 = [0, 0, 0], VW = [0, 0, 0], FW = 50, FH = 28;
+function frameScene(aspect) {
+  const al = (aspect >= 1 ? 9 : 78) * Math.PI / 180;
+  const D = qnorm([0, -Math.cos(al), Math.sin(al), -0.1]).slice(1);
+  const dn = Math.hypot(...D0), d = D0.map(v => v / dn), Dn = Math.hypot(...D), Du = D.map(v => v / Dn);
+  QW = qmul(qexp(Du[0] * ROLL0, Du[1] * ROLL0, Du[2] * ROLL0), qalign(d, Du));
+  X0 = [0, 0, 0];
+  VW = mv(qmat(QW), D0).map(v => v / ((NSTEP - 1) * DT));   // velocità media nel mondo
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, zs = 0, zn = 0;
+  for (let tv = 0; tv <= DUR + 1e-9; tv += 0.2) {
+    const st = stateAt(tv / SLOW); shape(tv / SLOW, SP);
+    const R = qmat(st.q);
+    for (let i = 0; i < NP; i += 2) {
+      const p = mv(R, [SP.X[3 * i], SP.X[3 * i + 1], SP.X[3 * i + 2]]);
+      const x = p[0] + st.X[0], y = p[1] + st.X[1], rr = i * SP.ds <= LB ? rBody(i * SP.ds) : RF;
+      x0 = Math.min(x0, x - rr); x1 = Math.max(x1, x + rr); y0 = Math.min(y0, y - rr); y1 = Math.max(y1, y + rr);
+      zs += p[2] + st.X[2]; zn++;
+    }
+  }
+  X0 = [-(x0 + x1) / 2, -(y0 + y1) / 2, -zs / zn];
+  const m = 1.2, bw = x1 - x0 + 2 * m, bh = y1 - y0 + 2 * m;
+  FW = Math.max(bw, bh * aspect, aspect >= 1 ? 40 : 24);
+  FH = FW / aspect;
+}
+function stateAt(tr) {                        // stato interpolato nel riferimento del mondo
+  const f = clamp(tr / DT, 0, NSTEP - 1.0001), k = Math.floor(f), u = f - k, a = 7 * k, b = a + 7;
+  let q1 = [TRJ[a + 3], TRJ[a + 4], TRJ[a + 5], TRJ[a + 6]], q2 = [TRJ[b + 3], TRJ[b + 4], TRJ[b + 5], TRJ[b + 6]];
+  if (q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3] < 0) q2 = q2.map(v => -v);
+  const qi = qnorm(q1.map((v, i) => v + (q2[i] - v) * u));
+  const Xi = [0, 1, 2].map(c => TRJ[a + c] + (TRJ[b + c] - TRJ[a + c]) * u);
+  const Xw = mv(qmat(QW), Xi), tc = clamp(tr, 0, (NSTEP - 1) * DT);   // la camera segue una frazione PAN del moto medio
+  return { X: [0, 1, 2].map(c => Xw[c] + X0[c] - PAN * VW[c] * tc), q: qmul(QW, qi) };
+}
+
+// ------------------------------------------------------------------ mesh
+const SF = makeShape(261);                    // ds = 0.1 µm
+const NBR = Math.round(LB / SF.ds) + 1, NTH = 56;
+const FS0 = SFP - 0.9;
+const FS = []; { for (const e of [0, 0.01, 0.04, 0.09, 0.15]) FS.push(FS0 + e); for (let s = FS0 + 0.22; s < L - 0.2; s += 0.08) FS.push(s); for (const e of [0.2, 0.14, 0.09, 0.055, 0.03, 0.012, 0]) FS.push(L - e); }
+const NFR = FS.length, NFT = 18;
+const NV = NBR * NTH + NFR * NFT, STRIDE = 11;
+const VB = new Float32Array(NV * STRIDE);
+const IB = (() => {
+  const id = [];
+  const tube = (off, nr, nt) => { for (let i = 0; i < nr - 1; i++) for (let j = 0; j < nt; j++) {
+    const a = off + i * nt + j, b = off + i * nt + (j + 1) % nt, c = a + nt, d = b + nt; id.push(a, c, b, b, c, d); } };
+  tube(0, NBR, NTH); tube(NBR * NTH, NFR, NFT);
+  return new Uint16Array(id);
+})();
+const rFl = s => s > L - RF ? RF * Math.sqrt(Math.max(0, 1 - ((s - (L - RF)) / RF) ** 2))
+  : s < FS0 + RF ? RF * Math.sqrt(Math.max(0, 1 - ((FS0 + RF - s) / RF) ** 2)) : RF;
+const FP = new Float64Array(NFR * 3), FT = new Float64Array(NFR * 3), FU = new Float64Array(NFR * 3);
+
+function centerAt(s, out) {                   // centro e riferimento interpolati a s qualsiasi
+  const f = clamp(s / SF.ds, 0, SF.n - 1.0001), i = Math.floor(f), u = f - i, I = 3 * i, J = I + 3;
+  const lr = (V, c) => V[I + c] + (V[J + c] - V[I + c]) * u;
+  const X = [lr(SF.X, 0), lr(SF.X, 1), lr(SF.X, 2)];
+  let T = [lr(SF.T, 0), lr(SF.T, 1), lr(SF.T, 2)]; let n = Math.hypot(...T); T = T.map(v => v / n);
+  let A = [lr(SF.A, 0), lr(SF.A, 1), lr(SF.A, 2)]; const d = A[0] * T[0] + A[1] * T[1] + A[2] * T[2];
+  A = A.map((v, c) => v - d * T[c]); n = Math.hypot(...A); A = A.map(v => v / n);
+  const B = [T[1] * A[2] - T[2] * A[1], T[2] * A[0] - T[0] * A[2], T[0] * A[1] - T[1] * A[0]];
+  out.X = X; out.T = T; out.A = A; out.B = B;
+}
+
+function buildGeometry(tr) {
+  shape(tr, SF);
+  const st = stateAt(tr), R = qmat(st.q), P0 = st.X;
+  const put = (k, p, n, ao, obj, s, c, sn) => {
+    const o = k * STRIDE, pw = mv(R, p), nw = mv(R, n);
+    VB[o] = pw[0] + P0[0]; VB[o + 1] = pw[1] + P0[1]; VB[o + 2] = pw[2] + P0[2];
+    VB[o + 3] = nw[0]; VB[o + 4] = nw[1]; VB[o + 5] = nw[2];
+    VB[o + 6] = ao; VB[o + 7] = obj; VB[o + 8] = s; VB[o + 9] = c; VB[o + 10] = sn;
+  };
+  // ---- corpo
+  const e = 0.02, de = 0.01;
+  for (let i = 0; i < NBR; i++) {
+    const s = i * SF.ds, I = 3 * i, rb = rBody(s), phi = phiF(s);
+    const rbp = rBody(s + e), rbm = rBody(s - e), php = phiF(s + e), phm = phiF(s - e);
+    const T = [SF.T[I], SF.T[I + 1], SF.T[I + 2]], A = [SF.A[I], SF.A[I + 1], SF.A[I + 2]], B = [SF.B[I], SF.B[I + 1], SF.B[I + 2]];
+    const C = [SF.X[I], SF.X[I + 1], SF.X[I + 2]], k1 = SF.K[2 * i], k2 = SF.K[2 * i + 1];
+    const att = smooth(SFP - 0.3, SFP + 0.4, s);
+    for (let j = 0; j < NTH; j++) {
+      const th = j * TAU / NTH, c = Math.cos(th), sn = Math.sin(th);
+      const r = rSurf(s, th, rb, phi);
+      const rs = (rSurf(s + e, th, rbp, php) - rSurf(s - e, th, rbm, phm)) / (2 * e);
+      const rt = (rSurf(s, th + de, rb, phi) - rSurf(s, th - de, rb, phi)) / (2 * de);
+      const u = [c * A[0] + sn * B[0], c * A[1] + sn * B[1], c * A[2] + sn * B[2]];
+      const up = [-sn * A[0] + c * B[0], -sn * A[1] + c * B[1], -sn * A[2] + c * B[2]];
+      const a = Math.max(1 - r * (k1 * c + k2 * sn), 0.2), q = rt / Math.max(r, 1e-3);
+      let n = [0, 1, 2].map(k => a * u[k] - a * q * up[k] - rs * T[k]); const nn = Math.hypot(...n) || 1; n = n.map(v => v / nn);
+      // occlusione: piega tra flagello e corpo, tasca flagellare
+      const arc = Math.abs(wrap(th - phi)) * Math.max(rb, 0.05);
+      const crease = arc < 0.9 * RF ? 1 : Math.exp(-(((arc - 0.9 * RF) / (1.5 * RF)) ** 2));
+      const dz = (s - (SFP - 0.15)) / 0.5, dt = wrap(th - PHI0) * Math.max(rb, 0.3) / 0.32;
+      const ao = (1 - 0.5 * att * smooth(0.02, 0.3, rb) * crease) * (1 - 0.6 * Math.exp(-(dz * dz + dt * dt) * 1.6));
+      put(i * NTH + j, [C[0] + r * u[0], C[1] + r * u[1], C[2] + r * u[2]], n, ao, 0, s, c * 1.2, sn * 1.2);
+    }
+  }
+  // ---- flagello
+  const cf = {};
+  for (let k = 0; k < NFR; k++) {
+    const s = FS[k]; centerAt(s, cf);
+    const phi = phiF(Math.min(s, LB)), d = dFlag(s), cp = Math.cos(phi), sp = Math.sin(phi);
+    for (let c = 0; c < 3; c++) { FU[3 * k + c] = cp * cf.A[c] + sp * cf.B[c]; FP[3 * k + c] = cf.X[c] + d * FU[3 * k + c]; }
+  }
+  for (let k = 0; k < NFR; k++) {
+    const a = Math.max(k - 1, 0), b = Math.min(k + 1, NFR - 1);
+    let t = [FP[3 * b] - FP[3 * a], FP[3 * b + 1] - FP[3 * a + 1], FP[3 * b + 2] - FP[3 * a + 2]];
+    const n = Math.hypot(...t) || 1; FT.set(t.map(v => v / n), 3 * k);
+  }
+  let p1 = [FU[0], FU[1], FU[2]];
+  const off = NBR * NTH;
+  for (let k = 0; k < NFR; k++) {
+    const s = FS[k], T = [FT[3 * k], FT[3 * k + 1], FT[3 * k + 2]];
+    const dd = p1[0] * T[0] + p1[1] * T[1] + p1[2] * T[2];
+    p1 = p1.map((v, c) => v - dd * T[c]); const pn = Math.hypot(...p1); p1 = p1.map(v => v / pn);
+    const p2 = [T[1] * p1[2] - T[2] * p1[1], T[2] * p1[0] - T[0] * p1[2], T[0] * p1[1] - T[1] * p1[0]];
+    const r = rFl(s), sa = FS[Math.max(k - 1, 0)], sb = FS[Math.min(k + 1, NFR - 1)];
+    const rs = (rFl(sb) - rFl(sa)) / (sb - sa || 1);
+    const att = s <= LB ? smooth(SFP - 0.3, SFP + 0.3, s) * smooth(0.0, 0.35, rBody(s)) : 0;
+    const U = [FU[3 * k], FU[3 * k + 1], FU[3 * k + 2]];
+    for (let j = 0; j < NFT; j++) {
+      const th = j * TAU / NFT, c = Math.cos(th), sn = Math.sin(th);
+      const dir = [c * p1[0] + sn * p2[0], c * p1[1] + sn * p2[1], c * p1[2] + sn * p2[2]];
+      let n = dir.map((v, q) => v - rs * T[q]); const nn = Math.hypot(...n) || 1; n = n.map(v => v / nn);
+      const ddu = dir[0] * U[0] + dir[1] * U[1] + dir[2] * U[2];
+      const ao = (1 - 0.6 * att * smooth(0.15, -0.85, ddu)) * (1 - 0.65 * smooth(SFP + 0.35, SFP - 0.45, s));
+      const P = [FP[3 * k] + r * dir[0], FP[3 * k + 1] + r * dir[1], FP[3 * k + 2] + r * dir[2]];
+      put(off + k * NFT + j, P, n, ao, 1, s, c * 0.25, sn * 0.25);
+    }
+  }
+  return st;
+}
+
+// ------------------------------------------------------------------ WebGL2
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: CAPTURE });
+if (!gl) { document.body.insertAdjacentHTML('beforeend', '<p style="color:#fff;font:16px sans-serif;position:fixed;top:40%;width:100%;text-align:center">Questo browser non supporta WebGL2.</p>'); throw new Error('no webgl2'); }
+
+const VS = `#version 300 es
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aO; layout(location=3) in vec3 aT;
+uniform mat4 uVP; out vec3 vP, vN, vT; out vec2 vO;
+void main(){ vP=aP; vN=aN; vO=aO; vT=aT; gl_Position=uVP*vec4(aP,1.); }`;
+const FS_GEO = `#version 300 es
+precision highp float;
+in vec3 vP, vN, vT; in vec2 vO; uniform vec3 uDet; uniform float uZc; out vec4 o;
+float hs(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+float vn(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.-2.*f);
+  return mix(mix(mix(hs(i),hs(i+vec3(1,0,0)),f.x),mix(hs(i+vec3(0,1,0)),hs(i+vec3(1,1,0)),f.x),f.y),
+             mix(mix(hs(i+vec3(0,0,1)),hs(i+vec3(1,0,1)),f.x),mix(hs(i+vec3(0,1,1)),hs(i+vec3(1,1,1)),f.x),f.y),f.z); }
+void main(){
+  vec3 n = normalize(vN);
+  // micro-rilievo della superficie fissata (fissaggio, metallizzazione), legato al materiale
+  vec3 tp = vec3(vT.x*1.1, vT.y*1.3, vT.z*1.3);
+  float h = 0.045*vn(tp) + 0.016*vn(tp*2.7+3.1) + 0.005*vn(tp*6.1+1.7);
+  vec3 dpx = dFdx(vP), dpy = dFdy(vP); float dhx = dFdx(h), dhy = dFdy(h);
+  vec3 r1 = cross(dpy, n), r2 = cross(n, dpx); float det = dot(dpx, r1);
+  if (abs(det) > 1e-12) n = normalize(abs(det)*n - sign(det)*(dhx*r1 + dhy*r2));
+  float c = clamp(n.z, 0.0, 1.0);
+  float Y = 1.0/max(c, 0.11);                              // resa SE ~ 1/cos(inclinazione)
+  float dk = 0.5 + 0.5*dot(n, uDet);                       // rivelatore laterale (Everhart-Thornley)
+  float depth = clamp(0.92 + 0.05*(vP.z - uZc), 0.75, 1.08);
+  float I = 0.42*Y*(0.5 + 0.7*dk)*vO.x*depth*(1.0 + 0.18*vO.y);
+  I = 1.0 - exp(-I);
+  o = vec4(I, 1.0, 0.0, 1.0);
+}`;
+const VS_POST = `#version 300 es
+void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position = vec4(p*2.-1., 0., 1.); }`;
+const FS_POST = `#version 300 es
+precision highp float;
+uniform sampler2D uT; uniform vec2 uOut; uniform float uSeed, uNoise, uFade, uK, uEdgeR; out vec4 o;
+float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*.1031); p3 += dot(p3, p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+void main(){
+  vec2 uv = gl_FragCoord.xy/uOut, px = 1.0/uOut;
+  float I = 0.0;
+  for (int j=-1;j<=1;j++) for (int i=-1;i<=1;i++) { float w=(2.0-abs(float(i)))*(2.0-abs(float(j))); I += w*texture(uT, uv+vec2(i,j)*px*uK).r; }
+  I /= 16.0;
+  // effetto bordo: vicino al contorno gli elettroni secondari escono anche dai fianchi
+  float m = texture(uT, uv).g, cov = 0.0;
+  if (m > 0.0) {
+    for (int k = 0; k < 24; k++) {
+      float a = float(k)*2.39996, rr = sqrt((float(k)+0.5)/24.0);
+      cov += texture(uT, uv + vec2(cos(a), sin(a))*rr*uEdgeR*px).g;
+    }
+    cov /= 24.0;
+    float e = clamp((1.0 - cov)*2.0, 0.0, 1.0);
+    I = 1.0 - (1.0 - I)*(1.0 - 0.55*e*e*m);
+  }
+  vec2 p = gl_FragCoord.xy; float sd = fract(uSeed*0.61803)*997.0;
+  float nw = (h12(p+sd) + h12(p*1.37+sd*1.9) + h12(p*0.71+sd*2.3) - 1.5)*2.0;
+  float xs = p.x/6.0, x0 = floor(xs);
+  float nl = mix(h12(vec2(x0, p.y)+sd*3.1), h12(vec2(x0+1.0, p.y)+sd*3.1), smoothstep(0.0,1.0,fract(xs))) - 0.5;
+  float row = h12(vec2(p.y*0.5, sd)) - 0.5;
+  I += uNoise*(sqrt(max(I,0.0))*(0.06*nw + 0.08*nl) + I*0.035*row);
+  I = clamp(I, 0.0, 1.0)*uFade;
+  o = vec4(vec3(I), 1.0);
+}`;
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+const PG = prog(VS, FS_GEO), PP = prog(VS_POST, FS_POST);
+const U = {}; for (const [p, names] of [[PG, ['uVP', 'uDet', 'uZc']], [PP, ['uT', 'uOut', 'uSeed', 'uNoise', 'uFade', 'uK', 'uEdgeR']]]) for (const n of names) U[n] = gl.getUniformLocation(p, n);
+const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, VB.byteLength, gl.DYNAMIC_DRAW);
+const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, IB, gl.STATIC_DRAW);
+[[0, 3, 0], [1, 3, 3], [2, 2, 6], [3, 3, 8]].forEach(([l, n, o]) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, STRIDE * 4, o * 4); });
+gl.bindVertexArray(null);
+const emptyVao = gl.createVertexArray();
+
+let W = 0, H = 0, RW = 0, RH = 0, SSx = 1, fboMS = null, fboRes = null, texRes = null, rbs = [];
+function resize() {
+  const dpr = CAPTURE ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(1, Math.round(innerWidth * dpr)); H = Math.max(1, Math.round(innerHeight * dpr));
+  cv.width = W; cv.height = H;
+  const maxRB = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+  SSx = Math.min(SS_REQ, Math.sqrt(9.0e6 / (W * H)), maxRB / W, maxRB / H); SSx = Math.max(SSx, 1);
+  RW = Math.round(W * SSx); RH = Math.round(H * SSx);
+  for (const r of rbs) gl.deleteRenderbuffer(r); rbs = [];
+  if (fboMS) { gl.deleteFramebuffer(fboMS); gl.deleteFramebuffer(fboRes); gl.deleteTexture(texRes); }
+  const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+  fboMS = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fboMS);
+  const rc = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rc); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, RW, RH);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rc);
+  const rd = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rd); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, RW, RH);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rd);
+  rbs = [rc, rd];
+  texRes = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texRes);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, RW, RH);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  fboRes = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fboRes);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texRes, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  frameScene(W / H);
+  const barPx = 5 * innerWidth / FW;
+  document.querySelector('#bar i').style.width = barPx.toFixed(1) + 'px';
+}
+
+const DET = (() => { const v = [-0.42, 0.68, 0.6], n = Math.hypot(...v); return v.map(x => x / n); })();
+function render(tv, fade, seed) {
+  const tr = tv / SLOW;
+  const st = buildGeometry(tr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, VB);
+  // proiezione ortografica (il SEM a questo ingrandimento è praticamente parallelo)
+  const sx = 2 / FW, sy = 2 / FH, sz = -1 / 60;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboMS); gl.viewport(0, 0, RW, RH);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.disable(gl.CULL_FACE);
+  gl.useProgram(PG);
+  gl.uniformMatrix4fv(U.uVP, false, [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1]);
+  gl.uniform3fv(U.uDet, DET); gl.uniform1f(U.uZc, st.X[2]);
+  gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, IB.length, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fboMS); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fboRes);
+  gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(PP); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texRes);
+  gl.uniform1i(U.uT, 0); gl.uniform2f(U.uOut, W, H); gl.uniform1f(U.uSeed, seed);
+  gl.uniform1f(U.uNoise, NOISE); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uK, 0.55); gl.uniform1f(U.uEdgeR, 0.32 * W / FW);
+  gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+}
+
+resize();
+window.__info = { speed: SPEED, rollHz: rollRate / TAU, degPerBeat: rollRate / TAU / BEAT * 360, FW, FH, slow: SLOW, pan: PAN, frames: Math.round(DUR * FPS) };
+if (CAPTURE) {
+  window.__renderFrame = i => { render(i / FPS, 1, i + 1); return true; };
+  window.__ready = true;
+} else {
+  addEventListener('resize', resize);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let paused = reduce, tv = 0, last = performance.now(), n = 0;
+  const toggle = () => { paused = !paused; last = performance.now(); };
+  addEventListener('click', toggle);
+  addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); toggle(); } });
+  const loop = now => {
+    if (!paused) { tv = (tv + Math.min((now - last) / 1000, 0.1)) % DUR; n++; }
+    last = now;
+    const fade = Math.min(1, tv / 0.7, (DUR - tv) / 0.7);
+    render(tv, fade, n);
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+}
+</script>
+</body>
+</html>
