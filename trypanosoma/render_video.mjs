@@ -2,7 +2,7 @@
 // Esporta l'animazione (index.html) in MP4 1920x1080, fotogramma per fotogramma,
 // con Chromium headless (WebGL2 via SwiftShader) e ffmpeg.
 //
-//   node render_video.mjs                         -> trypanosoma_sem.mp4 (20 s, 30 fps)
+//   node render_video.mjs                         -> trypanosoma_sem.mp4 (20 s, 60 fps)
 //   node render_video.mjs --preview 0,150,420     -> PNG di prova in ./anteprime
 //   node render_video.mjs --out altro.mp4 --params "slow=10&bar=0"
 import { createRequire } from 'module';
@@ -44,7 +44,7 @@ if (preview) {
   }
 } else {
   const n = info.frames;
-  const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '30', '-i', '-',
+  const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(info.fps), '-i', '-',
     '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out],
     { stdio: ['pipe', 'inherit', 'inherit'] });
   const t0 = Date.now();

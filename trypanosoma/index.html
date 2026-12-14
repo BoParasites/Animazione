@@ -53,10 +53,10 @@
 // =====================================================================================
 const Q = new URLSearchParams(location.search);
 const CAPTURE = Q.has('capture');
-const SLOW = +(Q.get('slow') || 10);          // fattore di rallentamento
-const PAN = +(Q.get('pan') ?? 0.6);           // frazione della velocità media seguita dalla camera
+const SLOW = +(Q.get('slow') || 5);           // fattore di rallentamento
+const PAN = +(Q.get('pan') ?? 0.8);           // frazione della velocità media seguita dalla camera
 const DUR = +(Q.get('dur') || 20);            // s di animazione (video) prima di ricominciare
-const FPS = 30;
+const FPS = +(Q.get('fps') || 60);            // fotogrammi al secondo dell'export video
 const NOISE = +(Q.get('noise') ?? 1);
 const SS_REQ = +(Q.get('ss') || (CAPTURE ? 2 : 1.5));
 const ROLL0 = +(Q.get('roll') || 0.6);        // rotazione iniziale attorno alla direzione di nuoto
@@ -540,7 +540,7 @@ function render(tv, fade, seed) {
 }
 
 resize();
-window.__info = { speed: SPEED, rollHz: rollRate / TAU, degPerBeatPhys: degBeat(ROLL_PHYS), degPerBeat: degBeat(rollRate), spin: SPIN, FW, FH, slow: SLOW, pan: PAN, frames: Math.round(DUR * FPS) };
+window.__info = { speed: SPEED, rollHz: rollRate / TAU, degPerBeatPhys: degBeat(ROLL_PHYS), degPerBeat: degBeat(rollRate), spin: SPIN, FW, FH, slow: SLOW, pan: PAN, fps: FPS, frames: Math.round(DUR * FPS) };
 if (CAPTURE) {
   window.__renderFrame = i => { render(i / FPS, 1, i + 1); return true; };
   window.__ready = true;
