@@ -16,7 +16,7 @@ import bpy
 from mathutils import Vector
 
 QUI = os.path.dirname(os.path.abspath(__file__))
-MESH = os.path.join(QUI, 'mesh')
+MESH = os.environ.get('SCOLICI_MESH') or os.path.join(QUI, 'mesh')
 
 
 def y_up(v):
@@ -263,6 +263,8 @@ if __name__ == '__main__':
         carica_specie(a.still, sc, rot_z=0.35, ao_cotta=a.ao_cotta)
         if a.vista == 'vicino':
             camera(sc, (0.0, -3.4, 1.7), (0, 0, 0.0), focale=80)
+        elif a.vista == 'ventosa':
+            camera(sc, (1.5, -2.3, 1.2), (0.30, -0.15, 0.05), focale=85)
         elif a.vista == 'alto':
             camera(sc, (0.3, -1.2, 5.2), (0, 0, 0.1), focale=80)
         else:

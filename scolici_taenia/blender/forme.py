@@ -7,12 +7,13 @@ a parte. Il risultato va in mesh/<specie>.npz e lo legge scena.py (Blender).
 
 Proporzioni prese dalle SEM di riferimento (non da un esemplare misurato):
 - testa compatta, quasi quadrata vista dall'alto, con un solco mediano su ogni faccia;
-- quattro ventose sugli spigoli: un disco muscolare appena rilevato, un labbro spesso
-  attorno a un'apertura piccola, pieghe radiali che convergono sull'apertura;
+- quattro ventose sugli spigoli: coppe muscolari quasi emisferiche che sporgono dalla testa,
+  labbro spesso e arrotondato, interno più largo dell'apertura, pieghe radiali sul labbro;
+  stesso disegno nelle tre specie, cambia solo quanto è contratta ciascuna;
 - T. solium: rostello a cupola larga e bassa, con solchi radiali e due corone di uncini
   sul margine (13 grandi e 13 piccoli alternati);
 - T. asiatica: rostello piccolo e rilevato, senza uncini;
-- T. saginata: niente rostello, apice piatto con una piccola fossetta; ventose più grandi;
+- T. saginata: niente rostello, apice piatto con una piccola fossetta;
 - collo più stretto della testa, un po' appiattito, con pieghe trasversali irregolari.
 
 Unità: la testa è larga circa 1.
@@ -21,7 +22,10 @@ import sys, os, json, time
 import numpy as np
 from skimage.measure import marching_cubes
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mesh')
+OUT = os.environ.get('SCOLICI_MESH') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mesh')
+# per le prove: griglia più rada e solo la testa (SCOLICI_H=0.010 SCOLICI_YMIN=-1.0)
+H_PROVA = float(os.environ.get('SCOLICI_H', 0) or 0)
+YMIN_PROVA = float(os.environ.get('SCOLICI_YMIN', 0) or 0)
 
 # ----------------------------------------------------------------------------- utilità
 def smin(a, b, k):
@@ -84,15 +88,17 @@ class Rumore:
 
 # ----------------------------------------------------------------------------- specie
 SPECIE = {
-    # apert: apertura delle ventose (0 = fessura chiusa, 1 = coppa spalancata); ecc: quanto è a fessura
-    'solium': dict(seed=11, apice='armato', sq=3.2, testa=(0.50, 0.44, 0.50), Rs=0.235, sporg=0.100,
-                   apert=[0.30, 0.18, 0.38, 0.24], ecc=[0.70, 0.80, 0.60, 0.75], ys=-0.02, tilt=0.30,
+    # ventose: stesso disegno per le tre specie (non è un carattere che le distingue); cambia solo
+    # quanto è contratta ciascuna. apert: 0 = contratta, 1 = spalancata; ecc: quanto l'apertura è ovale;
+    # sporg: quanto il corpo della ventosa sporge dalla testa, in frazioni del suo raggio
+    'solium': dict(seed=11, apice='armato', sq=3.2, testa=(0.46, 0.44, 0.46), Rs=0.255, sporg=0.70,
+                   apert=[0.55, 0.30, 0.70, 0.45], ecc=[0.30, 0.45, 0.15, 0.35], ys=0.05, tilt=0.75,
                    collo=(0.37, 0.26), piega=(0.15, -0.09, 0.07), torsione=0.35, ruga=0.016),
-    'asiatica': dict(seed=23, apice='inerme', sq=3.0, testa=(0.50, 0.45, 0.50), Rs=0.250, sporg=0.105,
-                     apert=[0.55, 0.45, 0.62, 0.50], ecc=[0.35, 0.20, 0.45, 0.30], ys=0.00, tilt=0.34,
+    'asiatica': dict(seed=23, apice='inerme', sq=3.0, testa=(0.46, 0.45, 0.46), Rs=0.255, sporg=0.70,
+                     apert=[0.40, 0.65, 0.50, 0.35], ecc=[0.25, 0.15, 0.40, 0.30], ys=0.06, tilt=0.75,
                      collo=(0.34, 0.24), piega=(-0.08, 0.06, -0.06), torsione=-0.30, ruga=0.016),
-    'saginata': dict(seed=37, apice='piatto', sq=3.4, testa=(0.51, 0.46, 0.51), Rs=0.270, sporg=0.110,
-                     apert=[0.72, 0.62, 0.78, 0.66], ecc=[0.15, 0.25, 0.10, 0.20], ys=0.02, tilt=0.38,
+    'saginata': dict(seed=37, apice='piatto', sq=3.4, testa=(0.47, 0.46, 0.47), Rs=0.255, sporg=0.70,
+                     apert=[0.60, 0.45, 0.70, 0.35], ecc=[0.20, 0.35, 0.10, 0.40], ys=0.07, tilt=0.75,
                      collo=(0.32, 0.23), piega=(0.06, 0.08, 0.06), torsione=0.25, ruga=0.017),
 }
 
@@ -116,13 +122,16 @@ def costruisci(nome):
         W = np.cross(A, U)
         g = rng.uniform(-1.2, 1.2)
         U, W = U * np.cos(g) + W * np.sin(g), -U * np.sin(g) + W * np.cos(g)
-        R = c['Rs'] * (1 + rng.uniform(-0.06, 0.06))
+        R = c['Rs'] * (1 + rng.uniform(-0.05, 0.05))
         # punto della superficie della testa sulla diagonale, all'altezza della ventosa
         rr = ax * 2 ** (-1 / c['sq']) * np.sqrt(2) * 0.97
         ys = c['ys'] + rng.uniform(-0.03, 0.03)
         P = np.array([rr * np.cos(phi), ys, rr * np.sin(phi)])
-        vent.append(dict(A=A, U=U, W=W, R=R, P=P, ap=c['apert'][k], ecc=c['ecc'][k],
-                         nf=int(rng.integers(9, 13)), ph=rng.uniform(0, 6.28)))
+        hR = 0.80 * R                       # semiasse lungo l'asse della ventosa
+        ac = c['sporg'] * R - hR            # il corpo sporge di sporg*R oltre la superficie della testa
+        ap = c['apert'][k]
+        vent.append(dict(A=A, U=U, W=W, R=R, P=P, hR=hR, ac=ac, ap=ap, ecc=c['ecc'][k],
+                         ro=R * (0.30 + 0.25 * ap), nf=int(rng.integers(10, 15)), ph=rng.uniform(0, 6.28)))
 
     def sdf(X, Y, Z):
         # --- testa: blocco a pianta quasi quadrata (superellisse, spigoli sulle diagonali)
@@ -135,15 +144,15 @@ def costruisci(nome):
         f = ((rp / ax) ** 2.6 + (np.abs(Y - yc) / by) ** 2.6) ** (1 / 2.6)
         d = (f - 1.0) * 0.45
 
-        # --- dischi muscolari delle ventose (appena rilevati)
+        # --- ventose: coppe muscolari quasi emisferiche che sporgono dagli spigoli della testa
         for v in vent:
             px, py, pz = X - v['P'][0], Y - v['P'][1], Z - v['P'][2]
             a_ = px * v['A'][0] + py * v['A'][1] + pz * v['A'][2]
             u_ = px * v['U'][0] + py * v['U'][1] + pz * v['U'][2]
             w_ = px * v['W'][0] + py * v['W'][1] + pz * v['W'][2]
             R = v['R']
-            disco = sd_ellipsoid(u_, a_ - (c['sporg'] - 0.65 * R), w_, R, 0.65 * R, R)
-            d = smin(d, disco, 0.045)
+            corpo = sd_ellipsoid(u_, a_ - v['ac'], w_, R, v['hR'], R)
+            d = smin(d, corpo, 0.030)
             v['_a'], v['_u'], v['_w'] = a_, u_, w_
 
         # --- apice
@@ -202,27 +211,28 @@ def costruisci(nome):
         d = d - nm * 0.018 * cr ** 4 * (1.1 - vic)
         d = d + nm * 0.014 * (nz.fbm(X * 8, Y * 5, Z * 8, 2) - 0.5) * (1.1 - vic)
 
-        # --- cavità delle ventose, labbro e pieghe radiali (dopo l'unione col collo)
+        # --- cavità delle ventose: apertura con labbro arrotondato, coppa più larga dell'apertura,
+        #     pieghe radiali che convergono sull'apertura (più marcate se la ventosa è contratta)
         for v in vent:
             a_, u_, w_ = v['_a'], v['_u'], v['_w']
             R = v['R']
-            s_top = c['sporg']                     # quota del disco lungo l'asse
-            ro = R * (0.26 + 0.48 * v['ap'])       # raggio dell'apertura
-            ru, rw = ro, ro * (1 - 0.80 * v['ecc'])
-            rr = np.sqrt((u_ / ru) ** 2 + (w_ / rw) ** 2) * ro
-            # coppa: profonda e più larga dell'apertura se contratta, scodella aperta se rilassata
-            dep = ro * (0.75 + 0.6 * (1 - v['ap']))
-            ra = dep * (0.65 + 0.65 * v['ap'])
-            k = 1.0 / np.sqrt(max(1e-3, 1 - ((ra - dep) / ra) ** 2))
-            cav = sd_ellipsoid(u_, a_ - (s_top - dep + ra), w_, ru * k, ra, rw * k)
-            d = smax(d, -cav, 0.022)
-            # orlo appena ispessito
-            d = d - 0.010 * np.exp(-((rr - ro - 0.035) / 0.030) ** 2) * sstep(-0.06, -0.01, a_ - s_top)
-            # pieghe radiali sul disco, verso l'apertura
             th = np.arctan2(w_, u_)
-            fr = 0.5 + 0.5 * np.cos(v['nf'] * th + v['ph'] + 2.2 * nz.vn(u_ * 9 + 3, w_ * 9, a_ * 9))
-            m = sstep(ro + 0.06, ro + 0.10, rr) * (1 - sstep(0.80 * R, 1.10 * R, rr)) * sstep(-0.05, 0.0, a_ - s_top + 0.10)
-            d = d + 0.010 * m * fr ** 2 * (1 - v['ap'])
+            # apertura un po' irregolare
+            irr = 1 + 0.10 * (nz.vn(np.cos(th) * 1.6 + v['ph'], np.sin(th) * 1.6, 3.3) - 0.5) * 2
+            ro = v['ro']; rw = ro * (1 - 0.35 * v['ecc'])
+            uu_, ww_ = u_ / irr, w_ / irr * (ro / rw)
+            rq = np.sqrt(uu_ ** 2 + ww_ ** 2)                       # raggio "normalizzato" sull'apertura
+            a_top = v['ac'] + v['hR'] * np.sqrt(max(0.0, 1 - (ro / R) ** 2))   # quota del corpo sull'orlo
+            rc = ro * (1.25 + 0.15 * (1 - v['ap']))                 # interno più largo dell'apertura
+            dep = R * (0.60 + 0.15 * v['ap'])
+            q = np.sqrt(max(1e-4, 1 - (ro / rc) ** 2))
+            ra = dep / (1 + q); s_ = ra * q
+            cav = sd_ellipsoid(uu_, a_ - (a_top - s_), ww_, rc, ra, rc)
+            d = smax(d, -cav, 0.075)                               # labbro spesso e arrotondato
+            # pieghe radiali sul labbro che convergono sull'apertura (più marcate se contratta)
+            fr = 0.5 + 0.5 * np.cos(v['nf'] * th + v['ph'] + 2.5 * nz.vn(u_ * 7 + 3, w_ * 7, a_ * 7))
+            m = np.exp(-((rq - ro * 1.15) / (0.25 * R)) ** 2) * sstep(-0.15 * R, 0.0, a_ - a_top)
+            d = d + (0.004 + 0.012 * (1 - v['ap'])) * m * fr ** 2
 
         # --- tegumento: irregolarità ampie e rugosità media (la grana fine la fa lo shader)
         mask_ap = 1 - 0.7 * sstep(ay - 0.06, ay + 0.02, Y) * (rho < 0.30)
@@ -235,9 +245,10 @@ def costruisci(nome):
 
 def estrai(nome, H=0.0065):
     t0 = time.time()
+    H = H_PROVA or H
     sdf, vent = costruisci(nome)
     x = np.arange(-1.05, 1.05 + H, H, dtype=np.float32)
-    y = np.arange(Y_COLLO_FINE, 0.80 + H, H, dtype=np.float32)
+    y = np.arange(YMIN_PROVA or Y_COLLO_FINE, 0.80 + H, H, dtype=np.float32)
     z = np.arange(-1.05, 1.05 + H, H, dtype=np.float32)
     G = np.empty((len(x), len(y), len(z)), dtype=np.float32)
     Xs, Zs = np.meshgrid(x, z, indexing='ij')
