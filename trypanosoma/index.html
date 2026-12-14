@@ -45,7 +45,9 @@
 //  forza e momento nulli (Stokes), a partire dalla sola deformazione prescritta. La RFT dà
 //  ~60-70° di rotazione assiale per battito (Heddergott et al. 2012 misurano 50±10°); per
 //  rendere più leggibile il moto a trivella la rotazione è accentuata a ?rot= gradi per
-//  battito (predefinito 100; rot=0 lascia quella calcolata).
+//  battito (predefinito 240, circa 4 volte il reale; rot=0 lascia quella calcolata). La
+//  rotazione in più fa girare tutta la scena fisica attorno alla direzione di nuoto e non
+//  altera traiettoria né velocità.
 //
 //  Resa SEM: contrasto da elettroni secondari ∝ ~1/cos(inclinazione) (bordi brillanti),
 //  componente direzionale del rivelatore laterale, occlusione nelle pieghe, nessuna
@@ -53,7 +55,7 @@
 // =====================================================================================
 const Q = new URLSearchParams(location.search);
 const CAPTURE = Q.has('capture');
-const SLOW = +(Q.get('slow') || 5);           // fattore di rallentamento
+const SLOW = +(Q.get('slow') || 8);           // fattore di rallentamento
 const PAN = +(Q.get('pan') ?? 0.8);           // frazione della velocità media seguita dalla camera
 const DUR = +(Q.get('dur') || 20);            // s di animazione (video) prima di ricominciare
 const FPS = +(Q.get('fps') || 60);            // fotogrammi al secondo dell'export video
@@ -81,7 +83,7 @@ const WRINKLE = +(Q.get('wrinkle') ?? 1);     // intensità delle grinze superfi
 const BEAT = 18, LAMBDA = +(Q.get('lambda') || 11.5), A0 = +(Q.get('amp') || 0.56);
 const CHIR = +(Q.get('chir') || 1);           // +1 elica destrorsa, -1 sinistrorsa
 const PHI0 = 0, BETA = +(Q.get('beta') ?? 0.6);
-const ROT = +(Q.get('rot') ?? 100);           // rotazione assiale voluta, gradi per battito (0 = quella calcolata)
+const ROT = +(Q.get('rot') ?? 240);           // rotazione assiale voluta, gradi per battito (0 = quella calcolata)
 
 function rBody(s) {
   if (s <= 0 || s >= LB) return 0;
@@ -242,26 +244,34 @@ const TRJ = new Float64Array(NSTEP * 7);      // X(3) q(4) nel riferimento "iden
 const AX = (() => { const v = [0, 0, 0]; for (let k = 0; k < 16; k++) { shape(k / (16 * BEAT), SP);
   const I = 3 * (NP - 1); for (let c = 0; c < 3; c++) v[c] += SP.X[I + c] - SP.X[c]; } const n = Math.hypot(...v); return v.map(x => x / n); })();
 const VEL = []; for (let k = 0; k < NSTEP; k++) VEL.push(rftVel((k + 0.5) * DT));
-function integrate(spin) {                    // spin > 1: rotazione assiale accentuata (scelta espressiva)
+function integrate() {                        // traiettoria fisica (RFT); restituisce la rotazione assiale media (rad/s)
   let X = [0, 0, 0], q = [1, 0, 0, 0], roll = 0;
   for (let k = 0; k < NSTEP; k++) {
     TRJ.set([X[0], X[1], X[2], q[0], q[1], q[2], q[3]], 7 * k);
-    const v = VEL[k], wa = v[3] * AX[0] + v[4] * AX[1] + v[5] * AX[2];
-    const w = [0, 1, 2].map(c => v[3 + c] + (spin - 1) * wa * AX[c]);
-    const qh = qmul(q, qexp(w[0] * DT / 2, w[1] * DT / 2, w[2] * DT / 2));
+    const v = VEL[k];
+    const qh = qmul(q, qexp(v[3] * DT / 2, v[4] * DT / 2, v[5] * DT / 2));
     const U = mv(qmat(qh), [v[0], v[1], v[2]]);
     X = [X[0] + U[0] * DT, X[1] + U[1] * DT, X[2] + U[2] * DT];
-    q = qnorm(qmul(q, qexp(w[0] * DT, w[1] * DT, w[2] * DT)));
-    roll += spin * wa * DT;
+    q = qnorm(qmul(q, qexp(v[3] * DT, v[4] * DT, v[5] * DT)));
+    roll += (v[3] * AX[0] + v[4] * AX[1] + v[5] * AX[2]) * DT;
   }
   return roll / (NSTEP * DT);
 }
-const ROLL_PHYS = integrate(1);               // rotazione assiale calcolata dalla RFT (rad/s)
+const ROLL_PHYS = integrate();                // rotazione assiale calcolata dalla RFT (rad/s)
 const degBeat = w => Math.abs(w) / TAU / BEAT * 360;
-const SPIN = ROT > 0 && degBeat(ROLL_PHYS) > 1e-6 ? Math.max(1, ROT / degBeat(ROLL_PHYS)) : 1;
-const rollRate = SPIN === 1 ? ROLL_PHYS : integrate(SPIN);
+// Rotazione assiale aggiunta (scelta espressiva), a velocità costante attorno alla direzione media di
+// nuoto. Non entra nell'integrazione: la RFT dà traiettoria e oscillazioni, poi l'intera scena fisica
+// viene fatta girare. Così l'eccesso di rotazione non devia la rotta né sfasa le oscillazioni.
+const WEX = ROT > 0 ? (ROLL_PHYS < 0 ? -1 : 1) * Math.max(0, ROT - degBeat(ROLL_PHYS)) / 360 * TAU * BEAT : 0;
+const rollRate = ROLL_PHYS + WEX;
+const SPIN = rollRate / ROLL_PHYS;
+// baricentro medio del corpo nel sistema proprio
+const CM = (() => { const c = [0, 0, 0]; let n = 0; for (let k = 0; k < 16; k++) { shape(k / (16 * BEAT), SP);
+  for (let i = 0; i < NP; i++) if (i * SP.ds <= LB) { for (let j = 0; j < 3; j++) c[j] += SP.X[3 * i + j]; n++; } }
+  return c.map(v => v / n); })();
 const D0 = (() => { const k = NSTEP - 1; return [TRJ[7 * k], TRJ[7 * k + 1], TRJ[7 * k + 2]]; })();
 const SPEED = Math.hypot(...D0) / ((NSTEP - 1) * DT);
+const DU = D0.map(v => v / Math.hypot(...D0));   // direzione media di nuoto (sistema "identità")
 console.log(`velocità media ${SPEED.toFixed(1)} µm/s; rotazione calcolata ${degBeat(ROLL_PHYS).toFixed(0)}°/battito, mostrata ${degBeat(rollRate).toFixed(0)}°/battito`);
 
 // orientamento e inquadratura: la traiettoria media va lungo il lato lungo dello schermo
@@ -293,9 +303,14 @@ function stateAt(tr) {                        // stato interpolato nel riferimen
   const f = clamp(tr / DT, 0, NSTEP - 1.0001), k = Math.floor(f), u = f - k, a = 7 * k, b = a + 7;
   let q1 = [TRJ[a + 3], TRJ[a + 4], TRJ[a + 5], TRJ[a + 6]], q2 = [TRJ[b + 3], TRJ[b + 4], TRJ[b + 5], TRJ[b + 6]];
   if (q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3] < 0) q2 = q2.map(v => -v);
-  const qi = qnorm(q1.map((v, i) => v + (q2[i] - v) * u));
-  const Xi = [0, 1, 2].map(c => TRJ[a + c] + (TRJ[b + c] - TRJ[a + c]) * u);
-  const Xw = mv(qmat(QW), Xi), tc = clamp(tr, 0, (NSTEP - 1) * DT);   // la camera segue una frazione PAN del moto medio
+  const qp = qnorm(q1.map((v, i) => v + (q2[i] - v) * u)), tc = clamp(tr, 0, (NSTEP - 1) * DT);
+  const Xp = [0, 1, 2].map(c => TRJ[a + c] + (TRJ[b + c] - TRJ[a + c]) * u);
+  // rotazione aggiunta: tutto il moto fisico (forma + oscillazioni rigide) gira attorno alla
+  // direzione di nuoto, passante per il baricentro del corpo
+  const ex = WEX * tc, qe = qexp(DU[0] * ex, DU[1] * ex, DU[2] * ex), qi = qmul(qe, qp);
+  const rc = mv(qmat(qp), CM), rce = mv(qmat(qe), rc);
+  const Xi = [0, 1, 2].map(c => Xp[c] + rc[c] - rce[c]);
+  const Xw = mv(qmat(QW), Xi);                // la camera segue una frazione PAN del moto medio
   return { X: [0, 1, 2].map(c => Xw[c] + X0[c] - PAN * VW[c] * tc), q: qmul(QW, qi) };
 }
 

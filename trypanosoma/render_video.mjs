@@ -4,7 +4,7 @@
 //
 //   node render_video.mjs                         -> trypanosoma_sem.mp4 (20 s, 60 fps)
 //   node render_video.mjs --preview 0,150,420     -> PNG di prova in ./anteprime
-//   node render_video.mjs --out altro.mp4 --params "slow=10&bar=0"
+//   node render_video.mjs --out altro.mp4 --params "slow=10&rot=180&bar=0"
 import { createRequire } from 'module';
 import { spawn } from 'child_process';
 import { mkdirSync, writeFileSync } from 'fs';
