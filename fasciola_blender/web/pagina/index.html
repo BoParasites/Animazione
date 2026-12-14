@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fasciola hepatica adulta in 3D</title>
+<meta name="claude:search" content="Modello 3D interattivo di un adulto di Fasciola hepatica su fondo nero, ricavato dal modello di un'animazione: si ruota e si ingrandisce fino alle spine del tegumento. Etichette cliccabili portano su ventose, poro genitale, cono cefalico e margine, con una breve scheda. Simile a un visore anatomico o a un modello da museo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#000;--ink:#ece6dc;--dim:#968d80;--acc:#e3ad74;--pan:rgba(16,14,12,.86)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow:hidden}
+#scena{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none}
+header{position:fixed;left:16px;top:14px;pointer-events:none}
+h1{margin:0;font-size:clamp(20px,3vw,28px);line-height:1.05;font-weight:600}
+header p{margin:4px 0 0;color:var(--dim);font-size:13px}
+#scala{position:fixed;left:16px;bottom:76px;color:var(--dim);font-size:13px;pointer-events:none}
+#scala i{display:block;height:2px;background:var(--dim);margin-bottom:4px}
+#etichette{position:fixed;inset:0;pointer-events:none}
+.et{position:absolute;transform:translate(10px,-50%);pointer-events:auto;cursor:pointer;background:none;border:0;padding:6px 4px;color:var(--ink);font:600 13px "Instrument Sans",sans-serif;white-space:nowrap;text-shadow:0 1px 3px #000,0 0 8px #000}
+.et::before{content:"";position:absolute;left:-12px;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px rgba(0,0,0,.6)}
+.et:hover,.et.on{color:var(--acc)}
+.et:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.nascoste .et{display:none}
+#barra{position:fixed;left:16px;bottom:16px;display:flex;flex-wrap:wrap;gap:8px;max-width:calc(100% - 32px)}
+button.b{min-height:44px;padding:0 14px;border-radius:22px;border:1px solid #37312a;background:var(--pan);color:var(--ink);font:600 14px "Instrument Sans",sans-serif;cursor:pointer}
+button.b:hover{border-color:var(--acc)}
+button.b[aria-pressed=true]{background:var(--acc);color:#1a120a;border-color:var(--acc)}
+button.b:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#scheda{position:fixed;right:16px;top:14px;width:min(340px,calc(100% - 32px));background:var(--pan);border:1px solid #2b2621;border-radius:12px;padding:16px 18px;display:none}
+#scheda.vis{display:block}
+#scheda h2{margin:0 26px 6px 0;font-size:20px;line-height:1.15;color:var(--acc)}
+#scheda p{margin:0;font-size:15px}
+#chiudi{position:absolute;right:6px;top:6px;width:40px;height:40px;border:0;background:none;color:var(--dim);font-size:22px;cursor:pointer}
+#att{position:fixed;inset:0;display:grid;place-items:center;color:var(--dim);font-size:15px}
+#att div{width:min(320px,70vw)}
+#att b{display:block;height:3px;background:#2a2622;margin-top:10px}
+#att b i{display:block;height:100%;width:0;background:var(--acc)}
+@media(max-width:700px){#scheda{top:auto;bottom:128px}header p{display:none}}
+</style>
+</head>
+<body>
+<canvas id="scena"></canvas>
+<header><h1>Fasciola hepatica, adulto</h1><p>Trascina per ruotare, rotella o pizzico per ingrandire, tasto destro o due dita per spostare.</p></header>
+<div id="scala"><i id="scalaL"></i><span id="scalaT"></span></div>
+<div id="etichette"></div>
+<aside id="scheda" aria-live="polite"><button id="chiudi" aria-label="Chiudi scheda">×</button><h2 id="sT"></h2><p id="sP"></p></aside>
+<div id="barra">
+<button class="b" id="bIntero">Vista intera</button>
+<button class="b" id="bVentre">Ventre</button>
+<button class="b" id="bDorso">Dorso</button>
+<button class="b" id="bEt" aria-pressed="true">Etichette</button>
+<button class="b" id="bRuota" aria-pressed="false">Rotazione</button>
+</div>
+<div id="att"><div><span id="attT">Caricamento del modello…</span><b><i id="attB"></i></b></div></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const FILE = { meta: 'maglia.json', punti: 'punti.json', col: 'colore.jpg', nrm: 'normali.webp' };
+const attT = document.getElementById('attT'), attB = document.getElementById('attB');
+
+// scarica tutto mostrando i byte ricevuti
+const ricevuti = {}, attesi = { meta: 2.1e6, col: 3.3e6, nrm: 7.6e6 };
+function avanza() {
+  const r = Object.values(ricevuti).reduce((a, b) => a + b, 0), t = Object.values(attesi).reduce((a, b) => a + b, 0);
+  attB.style.width = Math.min(100, r / t * 100).toFixed(1) + '%';
+  attT.textContent = 'Caricamento del modello… ' + (r / 1e6).toFixed(1) + ' MB';
+}
+async function scarica(k, url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(url + ': ' + res.status);
+  const n = +res.headers.get('Content-Length'); if (n) attesi[k] = n;
+  const rd = res.body.getReader(), parti = []; ricevuti[k] = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parti.push(value); ricevuti[k] += value.length; avanza(); }
+  return new Blob(parti);
+}
+async function immagine(k, url, colore) {
+  const bm = await createImageBitmap(await scarica(k, url));
+  const tx = new THREE.Texture(bm);
+  tx.flipY = false; tx.colorSpace = colore ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tx.generateMipmaps = true; tx.minFilter = THREE.LinearMipmapLinearFilter; tx.needsUpdate = true;
+  return tx;
+}
+
+const [meta, punti, col, nrm] = await Promise.all([
+  scarica('meta', FILE.meta).then(b => b.text()).then(JSON.parse), fetch(FILE.punti).then(r => r.json()),
+  immagine('col', FILE.col, true), immagine('nrm', FILE.nrm, false)]);
+// la maglia viaggia in base64 dentro il JSON
+const grezzo = atob(meta.dati), bin = new ArrayBuffer(grezzo.length), b8 = new Uint8Array(bin);
+for (let i = 0; i < grezzo.length; i++) b8[i] = grezzo.charCodeAt(i);
+
+// maglia: posizioni a 16 bit nel riquadro (µm), uv a 16 bit; i triangoli seguono la griglia
+const { nu, nc, lo, hi } = meta, nv = nu * nc, MM = 1 / 1000;
+const q = new Uint16Array(bin, 0, nv * 3), uq = new Uint16Array(bin, nv * 6, nv * 2);
+const pos = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
+for (let i = 0; i < nv; i++) {
+  for (let k = 0; k < 3; k++) pos[i * 3 + k] = (lo[k] + q[i * 3 + k] / 65535 * (hi[k] - lo[k])) * MM;
+  uv[i * 2] = uq[i * 2] / 65535; uv[i * 2 + 1] = 1 - uq[i * 2 + 1] / 65535;
+}
+const idx = new Uint32Array((nu - 1) * (nc - 1) * 6), dritto = meta.ordine.startsWith('a,a+1');
+let w = 0;
+for (let i = 0; i < nu - 1; i++) for (let j = 0; j < nc - 1; j++) {
+  const a = i * nc + j, b = a + 1, c = a + 1 + nc, d = a + nc;
+  if (dritto) idx.set([a, b, c, a, c, d], w); else idx.set([a, d, c, a, c, b], w);
+  w += 6;
+}
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+geo.setIndex(new THREE.BufferAttribute(idx, 1));
+geo.computeVertexNormals();
+geo.computeBoundingSphere();
+
+// renderer e scena
+const canvas = document.getElementById('scena');
+const rend = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
+rend.setPixelRatio(Math.min(devicePixelRatio, 2));
+rend.toneMapping = THREE.AgXToneMapping;
+rend.toneMappingExposure = 1.0;
+const aniso = rend.capabilities.getMaxAnisotropy();
+col.anisotropy = nrm.anisotropy = aniso;
+
+const scena = new THREE.Scene();
+scena.background = new THREE.Color(0x000000);
+const cam = new THREE.PerspectiveCamera(30, 1, 0.002, 500);
+scena.add(cam);
+// luci come nel film: soli legati alla camera ('da' in coordinate della camera)
+for (const [da, e] of [[[-0.55, 0.62, 0.56], 3.0], [[0.85, -0.15, 0.5], 1.2], [[0.25, 0.6, -0.76], 1.8], [[-0.45, -0.5, -0.74], 1.3]]) {
+  const l = new THREE.DirectionalLight(0xfff7eb, e);
+  l.position.set(...da).normalize();
+  cam.add(l); cam.add(l.target); l.target.position.set(0, 0, 0);
+}
+scena.add(new THREE.HemisphereLight(0xe6ebff, 0x1a120c, 0.06));
+
+const mat = new THREE.MeshPhysicalMaterial({
+  map: col, normalMap: nrm, normalMapType: THREE.ObjectSpaceNormalMap,
+  roughness: 0.5, clearcoat: 0.2, clearcoatRoughness: 0.25, specularIntensity: 0.35, ior: 1.4,
+  sheen: 0.35, sheenColor: new THREE.Color(0xffc9a0), sheenRoughness: 0.6, side: THREE.DoubleSide,
+});
+// tessuto che diffonde la luce: ombra più morbida e calda al passaggio luce-ombra (al posto della diffusione vera)
+mat.onBeforeCompile = sh => {
+  const vecchio = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );';
+  const nuovo = `{ float nl = dot( geometryNormal, directLight.direction );
+    float wr = saturate( ( nl + 0.45 ) / 1.45 );
+    vec3 tinta = mix( vec3( 1.0, 0.62, 0.45 ), vec3( 1.0 ), saturate( nl * 1.4 + 0.25 ) );
+    reflectedLight.directDiffuse += wr * tinta * directLight.color * BRDF_Lambert( material.diffuseColor ); }`;
+  sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>',
+    THREE.ShaderChunk.lights_physical_pars_fragment.replace(vecchio, nuovo));
+};
+const verme = new THREE.Mesh(geo, mat);
+scena.add(verme);
+
+// controlli
+const ctr = new OrbitControls(cam, canvas);
+ctr.enableDamping = true; ctr.dampingFactor = 0.08; ctr.zoomSpeed = 1.2;
+ctr.minDistance = 0.12; ctr.maxDistance = 90; ctr.autoRotateSpeed = 0.6;
+ctr.screenSpacePanning = true;
+
+// punti d'interesse
+const V3 = a => new THREE.Vector3(a[0] * MM, a[1] * MM, a[2] * MM);
+const N3 = a => new THREE.Vector3(...a).normalize();
+const PUNTI = [
+  { id: 'orale', nome: 'Ventosa orale', d: 2.6,
+    testo: "In punta al cono, sul lato ventrale: circonda la bocca. Con questa il verme si attacca e si nutre di tessuto e sangue nei dotti biliari." },
+  { id: 'ventrale', nome: 'Ventosa ventrale', d: 3.4,
+    testo: "L'acetabolo, all'altezza delle spalle. È più grande dell'orale e non ha bocca: serve solo ad ancorarsi alla parete del dotto." },
+  { id: 'poro', nome: 'Poro genitale', d: 1.0,
+    testo: "Il buchino davanti alla ventosa ventrale, sulla linea mediana. Ci sboccano l'utero, da cui escono le uova, e il cirro." },
+  { id: 'cono', nome: 'Cono cefalico', d: 5,
+    testo: "La parte anteriore stretta, che si stacca dalle 'spalle'. È tipica di Fasciola hepatica." },
+  { id: 'spine', nome: 'Tegumento e spine', d: 1.1,
+    testo: "Il tegumento porta file di spine rivolte all'indietro, coperte dallo stesso tegumento. Qui sono più grandi e distanziate; verso la bocca diventano piccole e fitte, verso la coda rade." },
+  { id: 'margine', nome: 'Margine', d: 4,
+    testo: "Il corpo è appiattito come una foglia, con il margine sottile e ondulato." },
+].map(p => ({ ...p, p: V3(punti[p.id].p), n: N3(punti[p.id].n) }));
+
+const cont = document.getElementById('etichette');
+cont.innerHTML = PUNTI.map(p => `<button class="et" id="et-${p.id}">${p.nome}</button>`).join('');
+const sT = document.getElementById('sT'), sP = document.getElementById('sP'), scheda = document.getElementById('scheda');
+const ridotto = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let volo = null;
+function vola(target, posCam, up) {
+  volo = { t0: performance.now(), d: ridotto ? 1 : 1100, a: ctr.target.clone(), b: target.clone(),
+    ca: cam.position.clone(), cb: posCam.clone(), ua: cam.up.clone(), ub: (up || cam.up).clone() };
+}
+function apri(p) {
+  document.querySelectorAll('.et').forEach(e => e.classList.toggle('on', e.id === 'et-' + p.id));
+  sT.textContent = p.nome; sP.textContent = p.testo; scheda.classList.add('vis');
+  const dir = p.n.clone().multiplyScalar(0.9).add(new THREE.Vector3(0.25, -0.35, 0).multiplyScalar(0.6)).normalize();
+  vola(p.p, p.p.clone().addScaledVector(dir, p.d), new THREE.Vector3(0, 1, 0));
+}
+PUNTI.forEach(p => document.getElementById('et-' + p.id).addEventListener('click', () => apri(p)));
+const chiudi = () => { scheda.classList.remove('vis'); document.querySelectorAll('.et').forEach(e => e.classList.remove('on')); };
+document.getElementById('chiudi').addEventListener('click', chiudi);
+
+geo.computeBoundingBox();
+const bb = geo.boundingBox, centro = bb.getCenter(new THREE.Vector3()), dim = bb.getSize(new THREE.Vector3());
+// distanza a cui il verme intero entra nell'inquadratura, con un po' di margine
+function distanza() {
+  const tv = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), th = tv * cam.aspect;
+  return 1.18 * Math.max(dim.y / 2 / tv, dim.x / 2 / th) + dim.z;
+}
+const vista = v => () => { chiudi(); vola(centro, centro.clone().addScaledVector(v.clone().normalize(), distanza()), new THREE.Vector3(0, 1, 0)); };
+const intera = vista(new THREE.Vector3(0.35, -0.3, -1));
+document.getElementById('bIntero').addEventListener('click', intera);
+document.getElementById('bVentre').addEventListener('click', vista(new THREE.Vector3(0, -0.05, -1)));
+document.getElementById('bDorso').addEventListener('click', vista(new THREE.Vector3(0, -0.05, 1)));
+const bEt = document.getElementById('bEt');
+bEt.addEventListener('click', () => { const on = bEt.getAttribute('aria-pressed') !== 'true'; bEt.setAttribute('aria-pressed', on); cont.classList.toggle('nascoste', !on); });
+const bR = document.getElementById('bRuota');
+bR.addEventListener('click', () => { const on = bR.getAttribute('aria-pressed') !== 'true'; bR.setAttribute('aria-pressed', on); ctr.autoRotate = on; });
+
+function adatta() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  rend.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+}
+addEventListener('resize', adatta); adatta();
+cam.position.copy(centro).addScaledVector(new THREE.Vector3(0.35, -0.3, -1).normalize(), distanza());
+ctr.target.copy(centro); ctr.update();
+
+// barra di scala: un numero tondo di mm o µm lungo circa 120 px alla distanza del bersaglio
+const scalaL = document.getElementById('scalaL'), scalaT = document.getElementById('scalaT');
+function scala() {
+  const dist = cam.position.distanceTo(ctr.target), h = canvas.clientHeight;
+  const mmPx = 2 * dist * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) / h;
+  const voluto = 120 * mmPx, p10 = Math.pow(10, Math.floor(Math.log10(voluto)));
+  const v = [1, 2, 5, 10].map(k => k * p10).filter(x => x <= voluto).pop();
+  scalaL.style.width = (v / mmPx).toFixed(0) + 'px';
+  scalaT.textContent = v >= 1 ? v + ' mm' : Math.round(v * 1000) + ' µm';
+}
+
+const v = new THREE.Vector3(), vc = new THREE.Vector3();
+function ciclo(now) {
+  if (volo) {
+    const k = Math.min((now - volo.t0) / volo.d, 1), e = k * k * (3 - 2 * k);
+    // distanza interpolata in logaritmo: l'avvicinamento è regolare anche da 60 mm a 0,5 mm
+    ctr.target.lerpVectors(volo.a, volo.b, e);
+    const da = volo.ca.clone().sub(volo.a), db = volo.cb.clone().sub(volo.b);
+    const la = da.length(), lb = db.length(), l = Math.exp(Math.log(la) + (Math.log(lb) - Math.log(la)) * e);
+    const dir = da.normalize().lerp(db.normalize(), e).normalize();
+    cam.position.copy(ctr.target).addScaledVector(dir, l);
+    if (k >= 1) volo = null;
+  }
+  ctr.update();
+  rend.render(scena, cam);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  for (const p of PUNTI) {
+    const el = document.getElementById('et-' + p.id);
+    vc.copy(cam.position).sub(p.p);
+    v.copy(p.p).project(cam);
+    const ok = vc.dot(p.n) > 0 && v.z < 1 && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02;
+    el.style.visibility = ok ? 'visible' : 'hidden';
+    el.style.left = ((v.x + 1) / 2 * w) + 'px'; el.style.top = ((1 - v.y) / 2 * h) + 'px';
+  }
+  scala();
+  requestAnimationFrame(ciclo);
+}
+document.getElementById('att').remove();
+requestAnimationFrame(ciclo);
+</script>
+</body>
+</html>
