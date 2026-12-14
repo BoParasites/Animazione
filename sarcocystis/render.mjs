@@ -36,5 +36,5 @@ async function worker(k) {
 
 await Promise.all(Array.from({ length: WORKERS }, (_, k) => worker(k)));
 const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(FPS), '-i', `${DIR}/f%05d.png`,
-  '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', OUT], { stdio: 'inherit' });
+  '-c:v', 'libx264', '-preset', 'slow', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', OUT], { stdio: 'inherit' });
 console.log(r.status === 0 ? `scritto ${OUT}` : 'ffmpeg non riuscito');
