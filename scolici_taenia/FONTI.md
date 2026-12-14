@@ -46,17 +46,21 @@ Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
    con le misure che si trovano in giro (160–180 contro 110–140 µm, diverse da fonte a fonte) il rapporto è più vicino a 1.3.
 4. **Resa**: l'aspetto imita un'immagine al microscopio elettronico a scansione (SEM): toni di grigio, bordi
    e superfici inclinate più chiari, cavità più scure, nessun riflesso. È un'imitazione dello stile, non una
-   simulazione fisica del rivelatore.
-   **Forma**: le proporzioni sono prese a occhio dalle SEM di riferimento: testa di poco più larga del collo,
-   quattro lobi muscolari rigonfi che ne disegnano il contorno, ventose a coppa con l'interno più largo
-   dell'apertura, solchi tra le ventose, collo largo e appiattito con pieghe trasversali irregolari e due solchi
-   longitudinali. Uncini corti e robusti, ricurvi ad artiglio, che escono dal margine del rostello (13 grandi e
-   13 piccoli alternati). Le misure non vengono da un esemplare misurato: sono una ricostruzione plausibile.
-   **Metodo** (`costruisci_mesh.js`, eseguito una volta, offline): la superficie è un campo di distanza con segno
-   costruito da ellissoidi e sfere uniti in modo morbido, estratto in mesh (surface nets) e proiettato sulla
-   superficie esatta. L'occlusione ambientale è calcolata lanciando raggi nel campo e salvata nei vertici.
-   Le irregolarità (pieghe, rugosità, bozze) sono rumore procedurale: tolgono l'effetto "giocattolo", ma non
-   riproducono un esemplare reale.
+   simulazione fisica del rivelatore. Per ora è tutto in grigio, uncini compresi: i colori sono ancora da decidere.
+   **Forma**: le proporzioni sono prese a occhio dalle SEM di riferimento, non da un esemplare misurato.
+   Testa a pianta quasi quadrata con quattro lobi che portano le ventose e un solco mediano su ogni faccia;
+   ventose a coppa, aperte e larghe in *T. saginata*, intermedie in *T. asiatica*, a fessura in *T. solium*
+   (scelta presa dalle immagini di riferimento, non da una descrizione della specie). Apice: rostello a cupola con doppia corona di uncini
+   (13 grandi e 13 piccoli alternati) in *T. solium*, piccola cupola senza uncini in *T. asiatica*, apice piatto
+   con una fossetta in *T. saginata*. Collo appiattito, piegato e ritorto, con pieghe trasversali irregolari
+   vicino alla testa.
+   **Metodo** (`blender/forme.py`, `blender/scena.py`, `blender/anima.py`): la superficie è un campo di distanza
+   con segno (ellissoidi uniti e scavati in modo morbido, più rumore procedurale per pieghe e rughe), estratto
+   in mesh con marching cubes. La resa è in Blender (Cycles, path tracing): un materiale che schiarisce i bordi
+   e scurisce le cavità (occlusione ambientale calcolata in Blender e salvata nei vertici), più una luce che
+   segue la camera come il rivelatore di un SEM, e rilievi fini (grana, papille, rughe) nel materiale.
+   La pagina `index.html` fa da regia: `regia.js` ne esporta per ogni fotogramma la posizione di camera e
+   scolici e i testi in trasparenza; Blender rende i fotogrammi e `monta.sh` li unisce con ffmpeg.
+   Le irregolarità tolgono l'effetto "giocattolo", ma non riproducono un esemplare reale.
    Gli scolici sono fermi come in un preparato fissato; si muovono solo il "tavolino" (inclinazione e rotazione)
-   e la camera. Gli uncini sono l'unico elemento colorato (oro tenue), come nelle SEM colorate a mano: è un colore
-   di fantasia che serve a farli notare. I colori sono ancora da decidere.
+   e la camera.
