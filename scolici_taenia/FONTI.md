@@ -51,9 +51,12 @@ Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
    particolare è una scelta di stile presa dal riferimento, e non so se corrisponda all'aspetto reale.
    La resa precedente, che imita il microscopio elettronico in toni di grigio, resta disponibile (`--stile sem`).
    **Sfondo**: un mucchio di strobilo fuori fuoco (`blender/strobilo.py`), uno solo e generico, non di una
-   specie: nastro di proglottidi prima più larghe che lunghe, poi quadrate, poi più lunghe che larghe, con il
-   margine posteriore di ognuna appena sporgente. Proporzioni a occhio. Non è attaccato agli scolici: è un
-   fondale reso una volta sola, sfocato e messo dietro di loro.
+   specie: nastro piatto e carnoso di proglottidi, a perline nel tratto sottile e via via più lunghe che larghe
+   (fino a quasi il doppio) verso il fondo, con un solco a ogni giunzione e il margine posteriore di ognuna
+   appena più largo; il nastro si adagia sui tratti sotto e ai margini del mucchio fa qualche ansa di taglio.
+   Proporzioni e aspetto a occhio, presi dall'animazione di riferimento. Nel tratto sottile le proglottidi sono
+   più lunghe di quelle vere vicino al collo, che sono molto più larghe che lunghe. Non è attaccato agli
+   scolici: è un fondale reso una volta sola, sfocato e messo dietro di loro.
    **Forma**: le proporzioni sono prese a occhio dalle SEM di riferimento, non da un esemplare misurato.
    Testa a pianta quasi quadrata con quattro lobi che portano le ventose e un solco mediano su ogni faccia;
    ventose a cupola che sporgono dagli spigoli, rivolte di lato e appena in alto, con l'apertura rotonda al

@@ -216,7 +216,7 @@ def materiale_foto(nome, tipo='tessuto', ao_cotta=False):
         if tipo == 'strobilo':
             # nastro di sfondo: giunzioni tra le proglottidi un po' più scure
             fredda.outputs[0].default_value = (0.30, 0.26, 0.21, 1)
-            mv.attribute_name = 'giunto'; mk.inputs[1].default_value = 0.85
+            mv.attribute_name = 'giunto'; mk.inputs[1].default_value = 0.60
         L.new(mv.outputs['Fac'], mk.inputs[0])
         mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'
         L.new(mk.outputs['Value'], mix.inputs['Factor'])
