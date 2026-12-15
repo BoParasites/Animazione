@@ -7,9 +7,9 @@ a parte. Il risultato va in mesh/<specie>.npz e lo legge scena.py (Blender).
 
 Proporzioni prese dalle SEM di riferimento (non da un esemplare misurato):
 - testa compatta, quasi quadrata vista dall'alto, con un solco mediano su ogni faccia;
-- quattro ventose sugli spigoli, rivolte di lato e appena in alto: coppe muscolari corte e
-  rotonde con l'apertura circolare al centro della faccia, labbro spesso e arrotondato, cavità
-  aperta (mai più larga dell'apertura), poche pieghe radiali dentro se la ventosa è contratta;
+- quattro ventose sugli spigoli, rivolte di lato e appena in alto: rigonfiamenti muscolari a
+  cupola con l'apertura rotonda al centro, labbro arrotondato, coppa poco profonda e aperta
+  (mai più larga dell'apertura), poche pieghe radiali dentro se la ventosa è contratta;
   stesso disegno nelle tre specie, cambia solo quanto è contratta ciascuna;
 - T. solium: rostello a cupola larga e bassa, con solchi radiali e due corone di uncini
   sul margine (13 grandi e 13 piccoli alternati);
@@ -98,13 +98,13 @@ SPECIE = {
     # quanto è contratta ciascuna. apert: 0 = contratta, 1 = spalancata; ecc: quanto l'apertura è ovale;
     # sporg: quanto il corpo della ventosa sporge dalla testa, in frazioni del suo raggio;
     # tilt: di quanto l'asse della ventosa è alzato verso l'apice (radianti)
-    'solium': dict(seed=11, apice='armato', sq=3.2, testa=(0.46, 0.44, 0.46), Rs=0.255, sporg=0.42,
+    'solium': dict(seed=11, apice='armato', sq=3.2, testa=(0.46, 0.44, 0.46), Rs=0.255, sporg=0.38,
                    apert=[0.55, 0.30, 0.70, 0.45], ecc=[0.08, 0.12, 0.04, 0.10], ys=0.05, tilt=0.30,
                    collo=(0.37, 0.26), piega=(0.15, -0.09, 0.07), torsione=0.35, ruga=0.016),
-    'asiatica': dict(seed=23, apice='inerme', sq=3.0, testa=(0.46, 0.45, 0.46), Rs=0.255, sporg=0.42,
+    'asiatica': dict(seed=23, apice='inerme', sq=3.0, testa=(0.46, 0.45, 0.46), Rs=0.255, sporg=0.38,
                      apert=[0.40, 0.65, 0.50, 0.35], ecc=[0.06, 0.04, 0.10, 0.08], ys=0.06, tilt=0.30,
                      collo=(0.34, 0.24), piega=(-0.08, 0.06, -0.06), torsione=-0.30, ruga=0.016),
-    'saginata': dict(seed=37, apice='piatto', sq=3.4, testa=(0.47, 0.46, 0.47), Rs=0.255, sporg=0.42,
+    'saginata': dict(seed=37, apice='piatto', sq=3.4, testa=(0.47, 0.46, 0.47), Rs=0.255, sporg=0.38,
                      apert=[0.60, 0.45, 0.70, 0.35], ecc=[0.05, 0.10, 0.03, 0.12], ys=0.07, tilt=0.30,
                      collo=(0.32, 0.23), piega=(0.06, 0.08, 0.06), torsione=0.25, ruga=0.017),
 }
@@ -136,10 +136,10 @@ def costruisci(nome):
         P = np.array([rr * np.cos(phi), ys, rr * np.sin(phi)])
         # corpo: coppa corta (cilindro dagli spigoli molto arrotondati) che parte da dentro la testa
         # e ne esce di sporg*R; la faccia anteriore porta l'apertura al centro
-        top = c['sporg'] * R; bot = -0.50 * R
-        ac = 0.5 * (top + bot); L = 0.5 * (top - bot); rr = 0.42 * R
+        top = c['sporg'] * R; bot = -0.90 * R
+        ac = 0.5 * (top + bot); L = 0.5 * (top - bot); rr = 0.60 * R   # spigolo molto tondo: quasi una cupola
         ap = c['apert'][k]
-        ro = R * (0.50 + 0.20 * ap)
+        ro = R * (0.40 + 0.18 * ap)
         # quota della superficie del corpo al raggio dell'apertura (sulla faccia o sullo spigolo tondo)
         dx = ro - (R - rr)
         a_top = top if dx <= 0 else top - rr + np.sqrt(max(0.0, rr * rr - dx * dx))
@@ -238,7 +238,7 @@ def costruisci(nome):
             uu_, ww_ = u_ / irr, w_ / irr * (ro / rw)
             rq = np.sqrt(uu_ ** 2 + ww_ ** 2)                       # raggio "normalizzato" sull'apertura
             a_top = v['a_top']                                      # quota del corpo sull'orlo
-            dep = R * (0.60 + 0.20 * v['ap'])                       # profondità della coppa
+            dep = R * (0.35 + 0.15 * v['ap'])                       # profondità della coppa
             cav = sd_ellipsoid(uu_, a_ - a_top, ww_, ro, dep, ro)
             d = smax(d, -cav, 0.060)                               # labbro arrotondato
             # poche pieghe radiali sul bordo interno, irregolari e appena accennate, solo dove la
@@ -255,6 +255,22 @@ def costruisci(nome):
         return d
 
     return sdf, vent
+
+
+def maschera_ventose(nome, v):
+    """Per ogni vertice (coordinate di forme.py, y in su) quanto sta su una ventosa: 1 nella coppa
+    e sul labbro, 0 sulla testa. Serve allo shader della resa fotografica."""
+    _, vent = costruisci(nome)
+    m = np.zeros(len(v), dtype=np.float32)
+    for q in vent:
+        p = v - q['P']
+        a_ = p @ q['A']
+        rad = np.sqrt(np.maximum(0.0, np.sum(p * p, axis=1) - a_ * a_))
+        R = q['R']
+        dentro = 1 - sstep(0.30 * R, 0.60 * R, rad)                 # coppa e labbro
+        cupola = 1 - sstep(0.70 * R, 1.00 * R, rad)                 # resto della ventosa, più tenue
+        m = np.maximum(m, (0.45 * cupola + 0.55 * dentro) * sstep(-0.30 * R, 0.05 * R, a_))
+    return m
 
 
 def estrai(nome, H=0.0065):

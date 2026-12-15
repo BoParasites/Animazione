@@ -44,13 +44,16 @@ Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
    comparativa che mi hai passato), senza un valore per specie che io abbia potuto verificare: per questo in chiusura
    compare "proporzioni indicative". Lo stesso vale per i rapporti tra uncini e rostello. Qui gli uncini grandi sono lunghi circa 1.5 volte i piccoli;
    con le misure che si trovano in giro (160–180 contro 110–140 µm, diverse da fonte a fonte) il rapporto è più vicino a 1.3.
-4. **Resa**: l'aspetto imita un'immagine al microscopio elettronico a scansione (SEM): toni di grigio, bordi
-   e superfici inclinate più chiari, cavità più scure, nessun riflesso. È un'imitazione dello stile, non una
-   simulazione fisica del rivelatore. Per ora è tutto in grigio, uncini compresi: i colori sono ancora da decidere.
+4. **Resa**: fotografica, sul modello dell'animazione 3D di riferimento che mi hai mandato: tessuto color crema
+   un po' traslucido (la luce entra appena sotto la superficie), interno delle ventose grigio-azzurro, uncini
+   color ambra, tre luci da studio che seguono la camera, sfondo nero. Colori e traslucenza sono scelti a occhio
+   per somigliare a quel riferimento, non misurati su esemplari freschi; la tinta fredda delle ventose in
+   particolare è una scelta di stile presa dal riferimento, e non so se corrisponda all'aspetto reale.
+   La resa precedente, che imita il microscopio elettronico in toni di grigio, resta disponibile (`--stile sem`).
    **Forma**: le proporzioni sono prese a occhio dalle SEM di riferimento, non da un esemplare misurato.
    Testa a pianta quasi quadrata con quattro lobi che portano le ventose e un solco mediano su ogni faccia;
-   ventose a coppa corta che sporgono dagli spigoli, rivolte di lato e appena in alto, con l'apertura rotonda
-   al centro, un labbro spesso e arrotondato e una cavità aperta (sul modello delle SEM di riferimento).
+   ventose a cupola che sporgono dagli spigoli, rivolte di lato e appena in alto, con l'apertura rotonda al
+   centro e una coppa poco profonda che non rientra sotto il labbro.
    Il disegno delle ventose è lo stesso nelle tre specie, perché non conosco fonti che usino la
    forma delle ventose per distinguerle: cambia solo quanto è contratta ciascuna, a caso. Apice: rostello a cupola con doppia corona di uncini
    (13 grandi e 13 piccoli alternati) in *T. solium*, piccola cupola senza uncini in *T. asiatica*, apice piatto
@@ -58,9 +61,9 @@ Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
    vicino alla testa.
    **Metodo** (`blender/forme.py`, `blender/scena.py`, `blender/anima.py`): la superficie è un campo di distanza
    con segno (ellissoidi uniti e scavati in modo morbido, più rumore procedurale per pieghe e rughe), estratto
-   in mesh con marching cubes. La resa è in Blender (Cycles, path tracing): un materiale che schiarisce i bordi
-   e scurisce le cavità (occlusione ambientale calcolata in Blender e salvata nei vertici), più una luce che
-   segue la camera come il rivelatore di un SEM, e rilievi fini (grana, papille, rughe) nel materiale.
+   in mesh con marching cubes. La resa è in Blender (Cycles, path tracing): materiale con diffusione sotto la
+   superficie, cavità scurite con l'occlusione ambientale calcolata in Blender e salvata nei vertici, rilievi
+   fini (grana, rughe) nel materiale e denoiser sui fotogrammi.
    La pagina `index.html` fa da regia: `regia.js` ne esporta per ogni fotogramma la posizione di camera e
    scolici e i testi in trasparenza; Blender rende i fotogrammi e `monta.sh` li unisce con ffmpeg.
    Le irregolarità tolgono l'effetto "giocattolo", ma non riproducono un esemplare reale.

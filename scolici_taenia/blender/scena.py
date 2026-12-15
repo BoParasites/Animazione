@@ -1,6 +1,10 @@
 """
-Scena Blender (Cycles) per gli scolici: carica le mesh di forme.py e applica una resa
-che imita il microscopio elettronico a scansione (SEM) con elettroni secondari:
+Scena Blender (Cycles) per gli scolici: carica le mesh di forme.py e applica una di due rese.
+
+'foto' (materiale_foto, luci_foto): modello illuminato in studio, tessuto crema traslucido,
+interno delle ventose grigio-azzurro, uncini ambra, sfondo nero.
+
+'sem' (materiale_sem): imita il microscopio elettronico a scansione con elettroni secondari:
 - le superfici inclinate rispetto al fascio e i bordi sono più chiari (effetto di bordo);
 - cavità e solchi sono più scuri (meno elettroni riescono a uscire): occlusione ambientale
   calcolata a ogni pixel dal path tracer;
@@ -8,7 +12,7 @@ che imita il microscopio elettronico a scansione (SEM) con elettroni secondari:
 - la grana fine del tegumento (rugosità, piccole papille) è rilievo procedurale nello shader.
 
 Uso (con Blender come modulo Python, pip install bpy):
-  python scena.py --still solium --out prova.png
+  python scena.py --still solium --stile foto --ao_cotta --out prova.png
 """
 import os, sys, json, math, argparse
 import numpy as np
@@ -47,16 +51,8 @@ def crea_mesh(nome, v, f, coll):
     return ob
 
 
-def materiale_sem(nome, grana=1.0, papille=1.0, base=0.70, ao_cotta=False):
-    m = bpy.data.materials.new(nome)
-    m.use_nodes = True
-    nt = m.node_tree
-    N, L = nt.nodes, nt.links
-    for n in list(N):
-        N.remove(n)
-    out = N.new('ShaderNodeOutputMaterial')
-    tc = N.new('ShaderNodeTexCoord')
-
+def rilievo(N, L, tc, grana=1.0, papille=1.0):
+    """Rilievo procedurale del tegumento (solo normali): pieghe, grana, grinze, papille."""
     # rilievo fine: rugosità del tegumento + piccole papille sparse
     nfine = N.new('ShaderNodeTexNoise'); nfine.inputs['Scale'].default_value = 42.0
     nfine.inputs['Detail'].default_value = 3.0; nfine.inputs['Roughness'].default_value = 0.62
@@ -112,7 +108,37 @@ def materiale_sem(nome, grana=1.0, papille=1.0, base=0.70, ao_cotta=False):
     b2.inputs['Distance'].default_value = 0.014
     L.new(pap.outputs['Value'], b2.inputs['Height'])
     L.new(bg.outputs['Normal'], b2.inputs['Normal'])
-    nrm = b2.outputs['Normal']
+    return b2.outputs['Normal']
+
+
+def dissolvenza(N, L, tc, shader, out):
+    """Mescola lo shader con il nero: valore 'visibile' (comparsa/scomparsa della specie) e
+    dissolvenza del collo verso il basso (lo sfondo è nero e il collo continua fuori quadro)."""
+    nero = N.new('ShaderNodeEmission'); nero.inputs['Strength'].default_value = 0.0
+    mix = N.new('ShaderNodeMixShader'); mix.name = 'dissolvenza'
+    val = N.new('ShaderNodeValue'); val.name = 'visibile'; val.outputs[0].default_value = 1.0
+    sep = N.new('ShaderNodeSeparateXYZ'); L.new(tc.outputs['Object'], sep.inputs['Vector'])
+    giu = N.new('ShaderNodeMapRange'); giu.inputs['From Min'].default_value = -2.25
+    giu.inputs['From Max'].default_value = -1.10; giu.interpolation_type = 'SMOOTHSTEP'
+    L.new(sep.outputs['Z'], giu.inputs['Value'])
+    fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'
+    L.new(val.outputs[0], fm.inputs[0]); L.new(giu.outputs['Result'], fm.inputs[1])
+    L.new(fm.outputs['Value'], mix.inputs['Fac'])
+    L.new(nero.outputs['Emission'], mix.inputs[1]); L.new(shader, mix.inputs[2])
+    L.new(mix.outputs['Shader'], out.inputs['Surface'])
+
+
+def materiale_sem(nome, grana=1.0, papille=1.0, base=0.70, ao_cotta=False):
+    m = bpy.data.materials.new(nome)
+    m.use_nodes = True
+    nt = m.node_tree
+    N, L = nt.nodes, nt.links
+    for n in list(N):
+        N.remove(n)
+    out = N.new('ShaderNodeOutputMaterial')
+    tc = N.new('ShaderNodeTexCoord')
+
+    nrm = rilievo(N, L, tc, grana, papille)
 
     # inclinazione rispetto al fascio (camera): più obliquo = più chiaro
     lw = N.new('ShaderNodeLayerWeight'); lw.inputs['Blend'].default_value = 0.5
@@ -150,19 +176,70 @@ def materiale_sem(nome, grana=1.0, papille=1.0, base=0.70, ao_cotta=False):
     L.new(nrm, dif.inputs['Normal'])
     add = N.new('ShaderNodeAddShader')
     L.new(em.outputs['Emission'], add.inputs[0]); L.new(dif.outputs['BSDF'], add.inputs[1])
-    # dissolvenza verso il nero (lo sfondo è nero)
-    nero = N.new('ShaderNodeEmission'); nero.inputs['Strength'].default_value = 0.0
-    mix = N.new('ShaderNodeMixShader'); mix.name = 'dissolvenza'
-    val = N.new('ShaderNodeValue'); val.name = 'visibile'; val.outputs[0].default_value = 1.0
-    sep = N.new('ShaderNodeSeparateXYZ'); L.new(tc.outputs['Object'], sep.inputs['Vector'])
-    giu = N.new('ShaderNodeMapRange'); giu.inputs['From Min'].default_value = -2.25
-    giu.inputs['From Max'].default_value = -1.10; giu.interpolation_type = 'SMOOTHSTEP'
-    L.new(sep.outputs['Z'], giu.inputs['Value'])
-    fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'
-    L.new(val.outputs[0], fm.inputs[0]); L.new(giu.outputs['Result'], fm.inputs[1])
-    L.new(fm.outputs['Value'], mix.inputs['Fac'])
-    L.new(nero.outputs['Emission'], mix.inputs[1]); L.new(add.outputs['Shader'], mix.inputs[2])
-    L.new(mix.outputs['Shader'], out.inputs['Surface'])
+    dissolvenza(N, L, tc, add.outputs['Shader'], out)
+    return m
+
+
+def materiale_foto(nome, tipo='tessuto', ao_cotta=False):
+    """Resa fotografica, come un modello 3D illuminato in studio: tessuto color crema un po'
+    traslucido (diffusione sotto la superficie), ventose appena più fredde e scure, uncini
+    color ambra e più lucidi. Le cavità sono scurite anche con l'occlusione cotta nei vertici."""
+    m = bpy.data.materials.new(nome)
+    m.use_nodes = True
+    nt = m.node_tree
+    N, L = nt.nodes, nt.links
+    for n in list(N):
+        N.remove(n)
+    out = N.new('ShaderNodeOutputMaterial')
+    tc = N.new('ShaderNodeTexCoord')
+    bs = N.new('ShaderNodeBsdfPrincipled')
+    bs.subsurface_method = 'BURLEY'      # più veloce del random walk, basta per un tessuto opaco
+    if tipo == 'uncini':
+        nrm = rilievo(N, L, tc, grana=0.10, papille=0.0)
+        bs.inputs['Base Color'].default_value = (0.70, 0.60, 0.40, 1)
+        bs.inputs['Roughness'].default_value = 0.30
+        bs.inputs['Subsurface Weight'].default_value = 0.25
+        bs.inputs['Subsurface Radius'].default_value = (1.0, 0.6, 0.3)
+        bs.inputs['Subsurface Scale'].default_value = 0.01
+        bs.inputs['Coat Weight'].default_value = 0.4
+        bs.inputs['Coat Roughness'].default_value = 0.2
+        colore = None
+    else:
+        nrm = rilievo(N, L, tc, grana=0.45, papille=0.20)
+        crema = N.new('ShaderNodeRGB'); crema.outputs[0].default_value = (0.76, 0.66, 0.50, 1)
+        fredda = N.new('ShaderNodeRGB'); fredda.outputs[0].default_value = (0.58, 0.63, 0.70, 1)
+        mv = N.new('ShaderNodeAttribute'); mv.attribute_name = 'ventosa'
+        mk = N.new('ShaderNodeMath'); mk.operation = 'MULTIPLY'; mk.inputs[1].default_value = 0.65
+        L.new(mv.outputs['Fac'], mk.inputs[0])
+        mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'
+        L.new(mk.outputs['Value'], mix.inputs['Factor'])
+        L.new(crema.outputs[0], mix.inputs['A']); L.new(fredda.outputs[0], mix.inputs['B'])
+        colore = mix.outputs['Result']
+        bs.inputs['Roughness'].default_value = 0.42
+        bs.inputs['Subsurface Weight'].default_value = 0.65
+        bs.inputs['Subsurface Radius'].default_value = (1.0, 0.60, 0.40)
+        bs.inputs['Subsurface Scale'].default_value = 0.08
+        bs.inputs['Specular IOR Level'].default_value = 0.40
+        bs.inputs['Coat Weight'].default_value = 0.25
+        bs.inputs['Coat Roughness'].default_value = 0.30
+        bs.inputs['Sheen Weight'].default_value = 0.15
+    if ao_cotta:
+        # scurisco pieghe e coppe: la luce vera entra poco nelle cavità ma a pochi rimbalzi
+        # il path tracer non basta
+        ao = N.new('ShaderNodeAttribute'); ao.attribute_name = 'ao_lontano'
+        aop = N.new('ShaderNodeMath'); aop.operation = 'POWER'; aop.inputs[1].default_value = 1.0
+        L.new(ao.outputs['Fac'], aop.inputs[0])
+        sc_ = N.new('ShaderNodeMix'); sc_.data_type = 'RGBA'; sc_.blend_type = 'MULTIPLY'
+        sc_.inputs['Factor'].default_value = 1.0
+        if colore is None:
+            base = N.new('ShaderNodeRGB'); base.outputs[0].default_value = tuple(bs.inputs['Base Color'].default_value)
+            colore = base.outputs[0]
+        L.new(colore, sc_.inputs['A']); L.new(aop.outputs['Value'], sc_.inputs['B'])
+        colore = sc_.outputs['Result']
+    if colore is not None:
+        L.new(colore, bs.inputs['Base Color'])
+    L.new(nrm, bs.inputs['Normal'])
+    dissolvenza(N, L, tc, bs.outputs['BSDF'], out)
     return m
 
 
@@ -193,7 +270,7 @@ def cuoci_ao(ob, sc, cache, sorgente, campioni=48):
     sc.cycles.samples, sc.world.light_settings.distance = old
 
 
-def prepara(campioni=48):
+def prepara(campioni=48, stile='sem'):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
@@ -216,18 +293,72 @@ def prepara(campioni=48):
     lo = bpy.data.objects.new('rivelatore', Ld); sc.collection.objects.link(lo)
     lo.location = (-4.5, -5.5, 5.0)
     lo.rotation_euler = (Vector((0, 0, 0)) - lo.location).to_track_quat('-Z', 'Y').to_euler()
+    if stile == 'foto':
+        luci_foto(sc)
     return sc
 
 
-def carica_specie(nome, sc, posizione=(0, 0, 0), rot_z=0.0, ao_cotta=False):
+# luci della resa fotografica, in coordinate della camera (destra, su, indietro), distanza, potenza, misura
+LUCI_FOTO = {
+    'chiave':   ((-0.55, 0.70, 0.45), 7.0, 480.0, 4.0),   # morbida, in alto a sinistra
+    'contro':   ((0.60, 0.45, -0.65), 7.0, 600.0, 2.5),   # da dietro: stacca il bordo dal nero
+    'riempire': ((0.80, -0.25, 0.55), 8.0, 110.0, 6.0),   # debole, in basso a destra
+}
+
+
+def luci_foto(sc):
+    """Tre luci d'area al posto del "rivelatore"; sfondo nero per la camera ma una luce
+    ambiente debolissima per non avere ombre del tutto nere."""
+    bpy.data.objects['rivelatore'].hide_render = True
+    for nome, (_, dist, energia, misura) in LUCI_FOTO.items():
+        Ld = bpy.data.lights.new(nome, 'AREA'); Ld.energy = energia; Ld.size = misura
+        Ld.color = (1.0, 0.97, 0.92) if nome == 'chiave' else (0.92, 0.96, 1.0)
+        lo = bpy.data.objects.new(nome, Ld); sc.collection.objects.link(lo)
+    nt = sc.world.node_tree; N, L = nt.nodes, nt.links
+    bg = N['Background']; bg.inputs['Color'].default_value = (0.02, 0.02, 0.024, 1)
+    lp = N.new('ShaderNodeLightPath'); nero = N.new('ShaderNodeBackground')
+    nero.inputs['Color'].default_value = (0, 0, 0, 1)
+    mix = N.new('ShaderNodeMixShader')
+    L.new(lp.outputs['Is Camera Ray'], mix.inputs['Fac'])
+    L.new(bg.outputs['Background'], mix.inputs[1]); L.new(nero.outputs['Background'], mix.inputs[2])
+    L.new(mix.outputs['Shader'], N['World Output'].inputs['Surface'])
+    sc.cycles.max_bounces = 3
+    sc.cycles.diffuse_bounces = 1
+    sc.cycles.glossy_bounces = 1
+    sc.cycles.transmission_bounces = 0
+    sc.cycles.use_denoising = True
+    sc.cycles.denoiser = 'OPENIMAGEDENOISE'
+    sc.view_settings.view_transform = 'AgX'
+    sc.view_settings.look = 'AgX - Medium High Contrast'
+
+
+def piazza_luci_foto(cam_pos, R, bersaglio):
+    """Mette le luci della resa fotografica attorno alla camera (R: rotazione della camera)."""
+    for nome, (d, dist, _, _) in LUCI_FOTO.items():
+        lo = bpy.data.objects[nome]
+        lo.location = Vector(bersaglio) + R @ (Vector(d).normalized() * dist)
+        lo.rotation_euler = (Vector(bersaglio) - lo.location).to_track_quat('-Z', 'Y').to_euler()
+
+
+def carica_specie(nome, sc, posizione=(0, 0, 0), rot_z=0.0, ao_cotta=False, stile='sem'):
     d = np.load(os.path.join(MESH, f'{nome}.npz'))
     piv = bpy.data.objects.new(f'{nome}_perno', None); sc.collection.objects.link(piv)
     piv.location = posizione; piv.rotation_euler = (0, 0, rot_z)
-    mat = materiale_sem(f'sem_{nome}', ao_cotta=ao_cotta)
+    if stile == 'foto':
+        mat = materiale_foto(f'foto_{nome}', ao_cotta=ao_cotta)
+    else:
+        mat = materiale_sem(f'sem_{nome}', ao_cotta=ao_cotta)
     ob = crea_mesh(nome, d['v'], d['f'], sc.collection); ob.data.materials.append(mat); ob.parent = piv
+    if stile == 'foto':
+        import forme
+        at = ob.data.attributes.new('ventosa', 'FLOAT', 'POINT')
+        at.data.foreach_set('value', forme.maschera_ventose(nome, d['v']))
     parti = [ob]
     if 'hv' in d:
-        mh = materiale_sem(f'sem_uncini_{nome}', grana=0.15, papille=0.0, ao_cotta=ao_cotta)
+        if stile == 'foto':
+            mh = materiale_foto(f'foto_uncini_{nome}', tipo='uncini', ao_cotta=ao_cotta)
+        else:
+            mh = materiale_sem(f'sem_uncini_{nome}', grana=0.15, papille=0.0, ao_cotta=ao_cotta)
         hk = crea_mesh(f'{nome}_uncini', d['hv'], d['hf'], sc.collection); hk.data.materials.append(mh); hk.parent = piv
         parti.append(hk)
     if ao_cotta:
@@ -253,22 +384,29 @@ if __name__ == '__main__':
     ap.add_argument('--campioni', type=int, default=48)
     ap.add_argument('--vista', default='tre_quarti')
     ap.add_argument('--ao_cotta', action='store_true')
+    ap.add_argument('--stile', default='sem', choices=['sem', 'foto'])
+    ap.add_argument('--fstop', type=float, default=0.0, help='profondità di campo (0 = tutto a fuoco)')
     a = ap.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:])
-    sc = prepara(a.campioni)
+    sc = prepara(a.campioni, a.stile)
     if a.still == 'tutte':
         for i, n in enumerate(['solium', 'asiatica', 'saginata']):
-            carica_specie(n, sc, posizione=((i - 1) * 1.45, 0, 0), rot_z=0.35, ao_cotta=a.ao_cotta)
-        camera(sc, (0, -8.6, 4.4), (0, 0, -0.30), focale=70)
+            carica_specie(n, sc, posizione=((i - 1) * 1.45, 0, 0), rot_z=0.35, ao_cotta=a.ao_cotta, stile=a.stile)
+        pos, guarda, foc = (0, -8.6, 4.4), (0, 0, -0.30), 70
     else:
-        carica_specie(a.still, sc, rot_z=0.35, ao_cotta=a.ao_cotta)
-        if a.vista == 'vicino':
-            camera(sc, (0.0, -3.4, 1.7), (0, 0, 0.0), focale=80)
-        elif a.vista == 'ventosa':
-            camera(sc, (1.5, -2.3, 1.2), (0.30, -0.15, 0.05), focale=85)
-        elif a.vista == 'alto':
-            camera(sc, (0.3, -1.2, 5.2), (0, 0, 0.1), focale=80)
-        else:
-            camera(sc, (0.0, -6.2, 2.9), (0, 0, -0.12), focale=80)
+        carica_specie(a.still, sc, rot_z=0.35, ao_cotta=a.ao_cotta, stile=a.stile)
+        pos, guarda, foc = {
+            'vicino': ((0.0, -3.4, 1.7), (0, 0, 0.0), 80),
+            'ventosa': ((1.5, -2.3, 1.2), (0.30, -0.15, 0.05), 85),
+            'alto': ((0.3, -1.2, 5.2), (0, 0, 0.1), 80),
+            'lato': ((-2.6, -4.6, 0.9), (0, 0, -0.35), 75),
+        }.get(a.vista, ((0.0, -6.2, 2.9), (0, 0, -0.12), 80))
+    cam = camera(sc, pos, guarda, focale=foc)
+    if a.stile == 'foto':
+        piazza_luci_foto(Vector(pos), cam.matrix_world.to_3x3(), guarda)
+    if a.fstop > 0:
+        cam.data.dof.use_dof = True
+        cam.data.dof.focus_distance = (Vector(pos) - Vector(guarda)).length
+        cam.data.dof.aperture_fstop = a.fstop
     sc.render.filepath = a.out
     import time; t0 = time.time()
     bpy.ops.render.render(write_still=True)
