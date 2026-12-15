@@ -247,10 +247,14 @@ def main():
     ap.add_argument('--nitido', default=None, help='salva anche la versione a fuoco (PNG), per controllo')
     ap.add_argument('--campioni', type=int, default=96)
     ap.add_argument('--larg', type=int, default=2240)
-    ap.add_argument('--sfoca', type=float, default=0.0045, help='sfocatura, in frazioni della larghezza')
+    ap.add_argument('--sfoca', type=float, default=0.002, help='sfocatura, in frazioni della larghezza')
+    ap.add_argument('--da-nitido', default=None, help='non rifà il render: risfoca questo EXR nitido già salvato')
     a = ap.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:])
 
     sc = scena.prepara(a.campioni, 'foto')
+    if a.da_nitido:
+        sfoca(sc, a.da_nitido, a.out, a.sfoca)
+        return
     sc.render.resolution_x = a.larg
     sc.render.resolution_y = int(round(a.larg / 1.75))
     V, F, g = costruisci()
@@ -275,15 +279,21 @@ def main():
     tmp = a.out.replace('.exr', '') + '_nitido.exr'      # tenuto: si può risfocare senza rifare il render
     sc.render.filepath = tmp
     bpy.ops.render.render(write_still=True)
-
-    im = bpy.data.images.load(tmp)
-    w_, h_ = im.size
-    px = np.array(im.pixels[:], dtype=np.float32).reshape(h_, w_, 4)
     if a.nitido:
+        im = bpy.data.images.load(tmp)
         sc.view_settings.view_transform = 'AgX'
         sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_depth = '8'
         im.save_render(a.nitido, scene=sc)
-    sig = a.sfoca * w_
+    sfoca(sc, tmp, a.out, a.sfoca)
+
+
+def sfoca(sc, nitido, uscita, quanto):
+    """Sfoca l'EXR nitido e lo salva come fondale. Il fondale nei fotogrammi è ingrandito circa
+    1,8 volte: la sfocatura va tenuta bassa, o le giunzioni tra le proglottidi spariscono."""
+    im = bpy.data.images.load(nitido)
+    w_, h_ = im.size
+    px = np.array(im.pixels[:], dtype=np.float32).reshape(h_, w_, 4)
+    sig = quanto * w_
     for c in range(3):
         px[:, :, c] = gaussian_filter(px[:, :, c], sig, mode='nearest')
     out = bpy.data.images.new('sfocato', w_, h_, alpha=True, float_buffer=True)
@@ -291,8 +301,8 @@ def main():
     # EXR lineare a mezza precisione e compresso: poche centinaia di kB, abbastanza per uno sfondo sfocato
     st = sc.render.image_settings
     st.file_format = 'OPEN_EXR'; st.color_depth = '16'; st.exr_codec = 'DWAA'; st.color_mode = 'RGB'
-    out.save_render(a.out, scene=sc)
-    print('scritto', a.out)
+    out.save_render(uscita, scene=sc)
+    print('scritto', uscita)
 
 
 if __name__ == '__main__':
