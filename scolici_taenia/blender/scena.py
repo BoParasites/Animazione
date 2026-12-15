@@ -111,10 +111,13 @@ def rilievo(N, L, tc, grana=1.0, papille=1.0):
     return b2.outputs['Normal']
 
 
-def dissolvenza(N, L, tc, shader, out):
+def dissolvenza(N, L, tc, shader, out, trasparente=False):
     """Mescola lo shader con il nero: valore 'visibile' (comparsa/scomparsa della specie) e
     dissolvenza del collo verso il basso (lo sfondo è nero e il collo continua fuori quadro)."""
-    nero = N.new('ShaderNodeEmission'); nero.inputs['Strength'].default_value = 0.0
+    # con un fondale dietro, la dissolvenza deve far vedere il fondale, non il nero
+    nero = N.new('ShaderNodeBsdfTransparent') if trasparente else N.new('ShaderNodeEmission')
+    if not trasparente:
+        nero.inputs['Strength'].default_value = 0.0
     mix = N.new('ShaderNodeMixShader'); mix.name = 'dissolvenza'
     val = N.new('ShaderNodeValue'); val.name = 'visibile'; val.outputs[0].default_value = 1.0
     sep = N.new('ShaderNodeSeparateXYZ'); L.new(tc.outputs['Object'], sep.inputs['Vector'])
@@ -124,7 +127,7 @@ def dissolvenza(N, L, tc, shader, out):
     fm = N.new('ShaderNodeMath'); fm.operation = 'MULTIPLY'
     L.new(val.outputs[0], fm.inputs[0]); L.new(giu.outputs['Result'], fm.inputs[1])
     L.new(fm.outputs['Value'], mix.inputs['Fac'])
-    L.new(nero.outputs['Emission'], mix.inputs[1]); L.new(shader, mix.inputs[2])
+    L.new(nero.outputs[0], mix.inputs[1]); L.new(shader, mix.inputs[2])
     L.new(mix.outputs['Shader'], out.inputs['Surface'])
 
 
@@ -210,6 +213,10 @@ def materiale_foto(nome, tipo='tessuto', ao_cotta=False):
         fredda = N.new('ShaderNodeRGB'); fredda.outputs[0].default_value = (0.58, 0.63, 0.70, 1)
         mv = N.new('ShaderNodeAttribute'); mv.attribute_name = 'ventosa'
         mk = N.new('ShaderNodeMath'); mk.operation = 'MULTIPLY'; mk.inputs[1].default_value = 0.65
+        if tipo == 'strobilo':
+            # nastro di sfondo: giunzioni tra le proglottidi un po' più scure
+            fredda.outputs[0].default_value = (0.30, 0.26, 0.21, 1)
+            mv.attribute_name = 'giunto'; mk.inputs[1].default_value = 0.85
         L.new(mv.outputs['Fac'], mk.inputs[0])
         mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'
         L.new(mk.outputs['Value'], mix.inputs['Factor'])
@@ -239,8 +246,40 @@ def materiale_foto(nome, tipo='tessuto', ao_cotta=False):
     if colore is not None:
         L.new(colore, bs.inputs['Base Color'])
     L.new(nrm, bs.inputs['Normal'])
-    dissolvenza(N, L, tc, bs.outputs['BSDF'], out)
+    dissolvenza(N, L, tc, bs.outputs['BSDF'], out, trasparente=True)
     return m
+
+
+def fondale(sc, immagine, centro=(0.0, -0.5, -6.0), misura=(14.0, 8.0), forza=0.28, saturazione=0.60):
+    """Fondale fisso dietro gli scolici (coordinate di three.js: x, y su, z verso la camera):
+    un piano con l'immagine già sfocata dello strobilo, visto solo dalla camera (non fa luce né
+    ombra). Il valore 'visibile' lo fa comparire e sparire con gli scolici."""
+    cx, cy, cz = centro; hw, hh = misura[0] / 2, misura[1] / 2
+    # three.js (x, y, z) -> Blender (x, -z, y)
+    V = np.array([[cx - hw, -cz, cy - hh], [cx + hw, -cz, cy - hh], [cx + hw, -cz, cy + hh], [cx - hw, -cz, cy + hh]], np.float32)
+    me = bpy.data.meshes.new('fondale')
+    me.from_pydata(V.tolist(), [], [(0, 1, 2, 3)])
+    uv = me.uv_layers.new(name='UVMap')
+    for i, l in enumerate(me.loops):
+        uv.data[i].uv = [(0, 0), (1, 0), (1, 1), (0, 1)][l.vertex_index]
+    ob = bpy.data.objects.new('fondale', me); sc.collection.objects.link(ob)
+    for attr in ('visible_diffuse', 'visible_glossy', 'visible_transmission', 'visible_volume_scatter', 'visible_shadow'):
+        setattr(ob, attr, False)
+    m = bpy.data.materials.new('fondale'); m.use_nodes = True
+    N, L = m.node_tree.nodes, m.node_tree.links
+    for n in list(N):
+        N.remove(n)
+    out = N.new('ShaderNodeOutputMaterial')
+    tx = N.new('ShaderNodeTexImage'); tx.image = bpy.data.images.load(immagine); tx.extension = 'EXTEND'
+    hs = N.new('ShaderNodeHueSaturation'); hs.inputs['Saturation'].default_value = saturazione
+    L.new(tx.outputs['Color'], hs.inputs['Color'])
+    em = N.new('ShaderNodeEmission'); L.new(hs.outputs['Color'], em.inputs['Color'])
+    val = N.new('ShaderNodeValue'); val.name = 'visibile'; val.outputs[0].default_value = 1.0
+    fz = N.new('ShaderNodeMath'); fz.operation = 'MULTIPLY'; fz.inputs[1].default_value = forza
+    L.new(val.outputs[0], fz.inputs[0]); L.new(fz.outputs['Value'], em.inputs['Strength'])
+    L.new(em.outputs['Emission'], out.inputs['Surface'])
+    ob.data.materials.append(m)
+    return ob, m
 
 
 def cuoci_ao(ob, sc, cache, sorgente, campioni=48):
@@ -326,6 +365,7 @@ def luci_foto(sc):
     sc.cycles.diffuse_bounces = 1
     sc.cycles.glossy_bounces = 1
     sc.cycles.transmission_bounces = 0
+    sc.cycles.transparent_max_bounces = 8     # dissolvenze trasparenti
     sc.cycles.use_denoising = True
     sc.cycles.denoiser = 'OPENIMAGEDENOISE'
     sc.view_settings.view_transform = 'AgX'

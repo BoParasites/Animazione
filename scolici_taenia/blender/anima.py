@@ -2,7 +2,7 @@
 Animazione in Blender (Cycles): legge camera e posa degli scolici esportate da regia.js
 e calcola i fotogrammi in PNG. I testi si sovrappongono dopo, con ffmpeg (vedi monta.sh).
 
-  python anima.py --dati regia.json --out fotogrammi/ --stile foto --campioni 24 [--da 0 --a 1290 --passo 1]
+  python anima.py --dati regia.json --out fotogrammi/ --stile foto --campioni 24 --sfondo mesh/fondale.exr [--da 0 --a 1290 --passo 1]
 """
 import os, sys, json, math, time, argparse
 import numpy as np
@@ -35,6 +35,7 @@ def main():
     ap.add_argument('--riprendi', action='store_true', help='salta i fotogrammi già calcolati')
     ap.add_argument('--stile', default='sem', choices=['sem', 'foto'])
     ap.add_argument('--fstop', type=float, default=0.0, help='resa foto: profondità di campo (0 = tutto a fuoco)')
+    ap.add_argument('--sfondo', default=None, help='resa foto: immagine EXR del fondale (strobilo.py), per esempio mesh/fondale.exr')
     a = ap.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:])
 
     dati = json.load(open(a.dati))
@@ -59,6 +60,14 @@ def main():
         piv = scena.carica_specie(s['key'], sc, posizione=(6.0 * k, 0, 0), ao_cotta=True, stile=a.stile)
         perni[s['key']] = piv
         mats[s['key']] = [m for o in piv.children for m in o.data.materials]
+    mat_fondo = None
+    if a.sfondo:
+        _, mat_fondo = scena.fondale(sc, a.sfondo)
+        # il fondale compare con il primo scolice e sparisce con l'ultimo, senza calare nei cambi
+        vis = [max(s['fade'] for s in fr['sp']) for fr in F]
+        da_inizio = np.maximum.accumulate(vis)
+        da_fine = np.maximum.accumulate(vis[::-1])[::-1]
+        vis_fondo = np.minimum(np.minimum(da_inizio, da_fine), 1.0)
     cam = scena.camera(sc, (0, -5, 0), (0, 0, 0))
     cam.data.sensor_fit = 'VERTICAL'
     luce = bpy.data.objects['rivelatore']
@@ -79,6 +88,8 @@ def main():
                 o.hide_render = not vis
             for m in mats[s['key']]:
                 m.node_tree.nodes['visibile'].outputs[0].default_value = min(1.0, s['fade'])
+        if mat_fondo is not None:
+            mat_fondo.node_tree.nodes['visibile'].outputs[0].default_value = float(vis_fondo[i])
         p = Vector(fr['cam']['pos']); q = fr['cam']['quat']          # three: x, y, z, w
         R = C3 @ Quaternion((q[3], q[0], q[1], q[2])).to_matrix()
         cam.matrix_world = Matrix.Translation(C3 @ p) @ R.to_4x4()

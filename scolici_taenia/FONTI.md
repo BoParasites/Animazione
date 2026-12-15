@@ -50,6 +50,10 @@ Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
    per somigliare a quel riferimento, non misurati su esemplari freschi; la tinta fredda delle ventose in
    particolare è una scelta di stile presa dal riferimento, e non so se corrisponda all'aspetto reale.
    La resa precedente, che imita il microscopio elettronico in toni di grigio, resta disponibile (`--stile sem`).
+   **Sfondo**: un mucchio di strobilo fuori fuoco (`blender/strobilo.py`), uno solo e generico, non di una
+   specie: nastro di proglottidi prima più larghe che lunghe, poi quadrate, poi più lunghe che larghe, con il
+   margine posteriore di ognuna appena sporgente. Proporzioni a occhio. Non è attaccato agli scolici: è un
+   fondale reso una volta sola, sfocato e messo dietro di loro.
    **Forma**: le proporzioni sono prese a occhio dalle SEM di riferimento, non da un esemplare misurato.
    Testa a pianta quasi quadrata con quattro lobi che portano le ventose e un solco mediano su ogni faccia;
    ventose a cupola che sporgono dagli spigoli, rivolte di lato e appena in alto, con l'apertura rotonda al
