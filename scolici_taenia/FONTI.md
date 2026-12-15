@@ -49,8 +49,9 @@ Animazione 3D (three.js, WebGL) su sfondo nero, 1920×1080, 30 fps, 43 s.
    simulazione fisica del rivelatore. Per ora è tutto in grigio, uncini compresi: i colori sono ancora da decidere.
    **Forma**: le proporzioni sono prese a occhio dalle SEM di riferimento, non da un esemplare misurato.
    Testa a pianta quasi quadrata con quattro lobi che portano le ventose e un solco mediano su ogni faccia;
-   ventose a coppa che sporgono dagli spigoli, con un labbro spesso e arrotondato e l'interno più largo
-   dell'apertura. Il disegno delle ventose è lo stesso nelle tre specie, perché non conosco fonti che usino la
+   ventose a coppa corta che sporgono dagli spigoli, rivolte di lato e appena in alto, con l'apertura rotonda
+   al centro, un labbro spesso e arrotondato e una cavità aperta (sul modello delle SEM di riferimento).
+   Il disegno delle ventose è lo stesso nelle tre specie, perché non conosco fonti che usino la
    forma delle ventose per distinguerle: cambia solo quanto è contratta ciascuna, a caso. Apice: rostello a cupola con doppia corona di uncini
    (13 grandi e 13 piccoli alternati) in *T. solium*, piccola cupola senza uncini in *T. asiatica*, apice piatto
    con una fossetta in *T. saginata*. Collo appiattito, piegato e ritorto, con pieghe trasversali irregolari
