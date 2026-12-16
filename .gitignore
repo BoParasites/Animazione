@@ -2,3 +2,5 @@ __pycache__/
 node_modules/
 taenia_solium/blender/cache/
 taenia_solium/blender/out/
+taenia_saginata/blender/cache/
+taenia_saginata/blender/out/
