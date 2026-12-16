@@ -1,18 +1,22 @@
-"""Scolice di Taenia solium: superficie implicita (SDF) poligonizzata con marching cubes,
-più gli uncini del rostello come tubi a sezione ellittica.
+"""Scolice di Taenia saginata: superficie implicita (SDF) poligonizzata con marching cubes.
 
 Sistema locale (mm): z = asse anteriore, x = larghezza dello strobilo, y = spessore.
 L'origine coincide con s = 0 del nastro (il collo prosegue verso z negativo).
 
-Riferimenti: scolice 0,6–1 mm, globoso/quadrangolare, 4 ventose sulla parte più larga,
-rostello con 22–32 uncini in due corone (in genere 13 grandi + 13 piccoli, alternati);
-uncini grandi ~140–180 µm, piccoli ~110–130 µm (le fonti non concordano).
+Riferimenti: scolice 1–2 mm, quadrangolare, 4 ventose grandi, niente rostello e niente
+uncini (scolice "inerme", CDC DPDx). Una sola fonte (dispensa universitaria) descrive una
+leggera depressione apicale: qui è accennata appena (da confermare sulle foto).
+
+La forma è quella dello scolice di T. solium del modello precedente (già messa a punto contro
+l'aspetto "di cera"), calcolata in unità di quel modello e ingrandita di SC_T alla fine.
+Cambia: niente rostello, uncini né basi degli uncini; apice largo, appena convesso, con una
+lieve depressione; ventose ingrandite di K_V in proporzione (stima a occhio: "4 large suckers").
 Il diametro delle ventose non l'ho trovato: è proporzionato a occhio (indicativo).
 """
 import math
 import numpy as np
 
-from modello import NECK_HW, NECK_HT
+from modello import NECK_HW, NECK_HT, SC_T
 
 
 def smin(a, b, k):
@@ -53,18 +57,23 @@ NOISE = Rumore3D()
 # ------------------------------------------------------------------ parametri di forma
 from modello import neck_scale, S_NECK0
 
-Z_JOIN = -(S_NECK0 - 0.03)          # bordo inferiore della mesh: qui si cuce al nastro
+# tutte le lunghezze qui sotto sono in "unità solium": la mesh finale è moltiplicata per SC_T
+NECK_HW_U, NECK_HT_U = NECK_HW / SC_T, NECK_HT / SC_T
+Z_JOIN = -(S_NECK0 - 0.03) / SC_T   # bordo inferiore della mesh: qui si cuce al nastro
 BODY_C = np.array([0.0, 0.0, 0.42])
 BODY_R = np.array([0.385, 0.365, 0.38])
 BODY_P = 2.5                         # un po' squadrato (scolice "quadrangolare")
-SUCK_Z = 0.43
-SUCK_BETA = math.radians(22)         # le aperture guardano un po' in avanti
-ROST_ZC, ROST_RR, ROST_RZ = 0.875, 0.135, 0.10   # rostello: cupola a "fungo" ben sporgente
+SUCK_Z = 0.50
+SUCK_BETA = math.radians(34)         # aperture rivolte in avanti e di lato (stima: ventose agli angoli anteriori)
+K_V = 1.12                           # ventose più grandi in proporzione (stima)
+# apice: niente rostello; cupola bassa e larga con una lieve depressione al centro
+APEX_RR, APEX_ZC, APEX_RZ = 0.17, 0.775, 0.06
+DEP_R, DEP_D = 0.07, 0.012
 # ventose (lungo l'asse a, da c sulla superficie del corpo): apertura, labbro, cavità
 # cavità: ellissoide più largo dell'apertura (la ventosa contratta si chiude a bocca);
 # l'apertura è dove l'ellissoide taglia la sommità della coppa (w ≈ 0.125)
-CAV_R, CAV_W, CAV_D = 0.12, 0.03, 0.11
-LIP_W, LIP_R = 0.12, 0.085                        # labbro: anello attorno all'apertura
+CAV_R, CAV_W, CAV_D = 0.12 * K_V, 0.03 * K_V, 0.11 * K_V
+LIP_W, LIP_R = 0.12 * K_V, 0.085 * K_V            # labbro: anello attorno all'apertura
 # aperture a fessura o ovali (ventose più o meno contratte, come nelle foto al microscopio);
 # rapporto fra asse corto e asse lungo, che è orientato lungo lo scolice
 SUCK_ASP = (0.55, 0.28, 0.42, 0.33)
@@ -110,8 +119,8 @@ def sdf(x, y, z):
     d = _body(x, y, z)
     # collo: sezione identica a quella del nastro (stesso neck_scale), che si allarga nello scolice
     sn = np.clip(-z, 0.0, 2.0)
-    k = neck_scale(sn)
-    ax, ay = NECK_HW * k, NECK_HT * k
+    k = neck_scale(sn * SC_T)
+    ax, ay = NECK_HW_U * k, NECK_HT_U * k
     dn = (np.sqrt((x / ax) ** 2 + (y / ay) ** 2) - 1) * np.minimum(ax, ay)
     neck = np.maximum(dn, z - 0.3)
     d = smin(d, neck, 0.20)
@@ -124,39 +133,31 @@ def sdf(x, y, z):
         pu = rx * e1[0] + ry * e1[1] + rz * e1[2]
         pv = rx * e2[0] + ry * e2[1] + rz * e2[2]
         # la fessura c'è solo alla bocca: dentro la cavità torna rotonda
-        aw = 1 + (asp - 1) * smoothstep_np(CAV_W - 0.02, 0.12, w)
+        aw = 1 + (asp - 1) * smoothstep_np(CAV_W - 0.02, 0.12 * K_V, w)
         rhoe = np.sqrt((pu / aw) ** 2 + pv * pv)           # "raggio" ellittico dell'apertura
         # coppa muscolare: rilievo a cupola raccordato al corpo (niente pareti a tubo)
         # coppa a pareti spesse: fianchi ripidi e sommità quasi piana (superellissoide)
-        cup = (((rho / 0.23) ** 3 + (np.abs(w + 0.02) / 0.15) ** 3) ** (1 / 3) - 1) * 0.15
+        cup = (((rho / (0.23 * K_V)) ** 3 + (np.abs(w + 0.02) / (0.15 * K_V)) ** 3) ** (1 / 3) - 1) * 0.15 * K_V
         d = smin(d, cup, 0.10)
         # labbro: anello muscolare spesso attorno all'apertura
         rl = CAV_R * np.sqrt(aw)                           # scala locale del bordo
-        lip = np.sqrt(((rhoe / LIP_R - 1) * LIP_R * np.sqrt(aw)) ** 2 + (w - LIP_W) ** 2) - 0.03
+        lip = np.sqrt(((rhoe / LIP_R - 1) * LIP_R * np.sqrt(aw)) ** 2 + (w - LIP_W) ** 2) - 0.03 * K_V
         d = smin(d, lip, 0.03)
         # anelli muscolari concentrici appena accennati sulla coppa
-        d = d + 0.0025 * np.sin(2 * np.pi * rho / 0.028) * smoothstep_np(0.17, 0.2, rho) * (1 - smoothstep_np(0.22, 0.26, rho))
+        d = d + 0.0025 * np.sin(2 * np.pi * rho / (0.028 * K_V)) * smoothstep_np(0.17 * K_V, 0.2 * K_V, rho) \
+            * (1 - smoothstep_np(0.22 * K_V, 0.26 * K_V, rho))
         # cavità: scodella con apertura a fessura/ovale; bordo netto
         cav = (np.sqrt((rhoe / CAV_R) ** 2 + ((w - CAV_W) / CAV_D) ** 2) - 1) * rl
         d = smax(d, -cav, 0.015)
-    # rostello: cupola appiattita in cima; i manici degli uncini restano sotto il tegumento,
-    # le lame escono dal bordo e piegano all'indietro
+    # apice inerme (niente rostello): cupola bassa e larga raccordata morbidamente al corpo,
+    # con una lieve depressione centrale (una sola fonte; accennata appena)
     r = np.sqrt(x * x + y * y)
-    rq = ((r / ROST_RR) ** 2.6 + (np.abs(z - ROST_ZC) / ROST_RZ) ** 2.6) ** (1 / 2.6)
-    rost = (rq - 1) * ROST_RZ
-    d = smin(d, rost, 0.07)
-    # sotto il tegumento sottile del rostello si indovinano i manici degli uncini:
-    # costole radiali (13 lunghe per i grandi, 13 corte sfalsate per i piccoli)
-    phi = np.arctan2(y, x) * (13 / (2 * np.pi))
-    tg = np.abs(phi - np.round(phi)) * (2 * np.pi / 13) * r
-    tp = np.abs(phi - 0.5 - np.round(phi - 0.5)) * (2 * np.pi / 13) * r
-    on_r = smoothstep_np(0.86, 0.91, z)
-    cost = (np.exp(-(tg / 0.012) ** 2) * smoothstep_np(0.02, 0.05, r) * (1 - smoothstep_np(0.11, 0.13, r))
-            + 0.8 * np.exp(-(tp / 0.011) ** 2) * smoothstep_np(0.07, 0.095, r) * (1 - smoothstep_np(0.125, 0.14, r)))
-    d = d - on_r * 0.006 * cost + on_r * 0.0015 * NOISE(x * 31 + 5.5, y * 31 + 2.2, z * 31 + 9.9)
+    apice = (np.sqrt((r / APEX_RR) ** 2 + ((z - APEX_ZC) / APEX_RZ) ** 2) - 1) * APEX_RZ
+    d = smin(d, apice, 0.08)
+    d = d + DEP_D * np.exp(-(r / DEP_R) ** 2) * smoothstep_np(0.70, 0.78, z)
     # superficie rugosa: rete di grinze sottili (solchi lungo le linee di zero di un rumore)
-    # e pieghe trasversali sul collo; spente vicino alla cucitura e sul rostello
-    fade = smoothstep_np(-0.75, -0.5, z) * (1 - smoothstep_np(0.70, 0.80, z))
+    # e pieghe trasversali sul collo; spente vicino alla cucitura, attenuate sull'apice
+    fade = smoothstep_np(-0.75, -0.5, z) * (1 - 0.5 * smoothstep_np(0.70, 0.82, z))
     d = d + fade * (0.003 * NOISE(x * 7 + 3.1, y * 7 + 1.7, z * 7 + 5.3) + 0.0015 * NOISE(x * 19, y * 19, z * 19))
     n1 = NOISE(x * 13 + 11.3, y * 13 + 4.1, z * 13 + 7.7)
     n2 = NOISE(x * 29 + 2.9, y * 29 + 8.3, z * 29 + 1.1)
@@ -178,7 +179,7 @@ def poligonizza(h=0.005, chunk=40):
     from skimage.measure import marching_cubes
     xs = np.arange(-0.64, 0.64 + h, h, dtype=np.float32)
     ys = np.arange(-0.64, 0.64 + h, h, dtype=np.float32)
-    nz = int(math.ceil((1.06 - Z_JOIN) / h)) + 1
+    nz = int(math.ceil((1.10 - Z_JOIN) / h)) + 1
     zs = (Z_JOIN + np.arange(nz) * h).astype(np.float32)
     vol = np.empty((len(xs), len(ys), len(zs)), np.float32)
     X, Y = np.meshgrid(xs, ys, indexing='ij')
@@ -226,118 +227,20 @@ def bordo(F):
     return np.array(loop)
 
 
-# ------------------------------------------------------------------ uncini
-def _curva_uncino(L, handle, blade_up):
-    """Linea mediana nel piano (r, z): manico verso l'interno, lama a falce verso l'esterno."""
-    # manico: da (-handle·L) a 0, leggermente arcuato
-    th = np.linspace(0, 1, 22)
-    hx = -handle * L * (1 - th)
-    hz = -0.04 * L * np.sin(np.pi * th)
-    # lama ad artiglio: prosegue verso l'esterno e piega in giù (all'indietro, verso il collo)
-    ctrl = np.array([[0.0, 0.0], [0.12, 0.04], [0.24, 0.05], [0.35, 0.02], [0.43, -0.04],
-                     [0.47, -0.12], [0.48, -0.19]]) * L
-    ctrl[:, 1] *= blade_up
-    pts = [ctrl[0]]
-    for i in range(len(ctrl) - 1):
-        p0 = ctrl[max(i - 1, 0)]; p1 = ctrl[i]; p2 = ctrl[i + 1]; p3 = ctrl[min(i + 2, len(ctrl) - 1)]
-        for t in np.linspace(0, 1, 9)[1:]:
-            t2, t3 = t * t, t * t * t
-            pts.append(0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3))
-    blade = np.array(pts)
-    P = np.concatenate([np.column_stack([hx, hz])[:-1], blade])
-    nh = len(hx) - 1
-    return P, nh
-
-
-def uncino(L, wid, handle=0.55, blade_up=1.0, flat=0.62, nseg=12):
-    """Mesh di un uncino nel piano locale (r = x, z = z, spessore lungo y)."""
-    C, nh = _curva_uncino(L, handle, blade_up)
-    n = len(C)
-    seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
-    sh = seg[nh]; stot = seg[-1]
-    # raggio: manico medio con estremità arrotondata, lama che si assottiglia fino alla punta
-    r = np.empty(n)
-    uh = seg[:nh + 1] / sh
-    r[:nh + 1] = wid * (0.30 + 0.14 * uh) * np.sqrt(np.clip(uh / 0.06, 0, 1) * 0.85 + 0.15)
-    ub = (seg[nh:] - sh) / (stot - sh)
-    r[nh:] = wid * 0.56 * (1 - ub) ** 0.85 + wid * 0.010
-    T = np.gradient(C, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
-    Nn = np.column_stack([-T[:, 1], T[:, 0]])
-    ang = np.arange(nseg) / nseg * 2 * np.pi
-    ca, sa = np.cos(ang), np.sin(ang)
-    V = np.zeros((n, nseg, 3))
-    V[..., 0] = C[:, None, 0] + Nn[:, None, 0] * r[:, None] * ca
-    V[..., 2] = C[:, None, 1] + Nn[:, None, 1] * r[:, None] * ca
-    V[..., 1] = r[:, None] * flat * sa
-    V = V.reshape(-1, 3)
-    F = []
-    for i in range(n - 1):
-        for j in range(nseg):
-            a = i * nseg + j; b = i * nseg + (j + 1) % nseg
-            c = (i + 1) * nseg + (j + 1) % nseg; d = (i + 1) * nseg + j
-            F.append([a, d, c, b])
-    # tappi
-    i0 = len(V); V = np.vstack([V, [[C[0, 0] - r[0] * 0.6, 0, C[0, 1]]]])
-    for j in range(nseg):
-        F.append([i0, j, (j + 1) % nseg, (j + 1) % nseg])
-    i1 = len(V); V = np.vstack([V, [[C[-1, 0], 0, C[-1, 1]]]])
-    base = (n - 1) * nseg
-    for j in range(nseg):
-        F.append([i1, base + (j + 1) % nseg, base + j, base + j])
-    # guardia: piccola protuberanza ventrale alla base della lama
-    gc = np.array([0.03 * L, 0, -0.055 * L])
-    ga = np.array([0.065 * L, 0.5 * wid * flat, 0.06 * L])
-    u = np.linspace(0, np.pi, 9); v = np.linspace(0, 2 * np.pi, nseg + 1)[:-1]
-    G = np.stack([np.sin(u)[:, None] * np.cos(v)[None], np.sin(u)[:, None] * np.sin(v)[None],
-                  np.cos(u)[:, None] * np.ones_like(v)[None]], -1).reshape(-1, 3) * ga + gc
-    g0 = len(V); V = np.vstack([V, G])
-    for i in range(len(u) - 1):
-        for j in range(nseg):
-            a = g0 + i * nseg + j; b = g0 + i * nseg + (j + 1) % nseg
-            c = g0 + (i + 1) * nseg + (j + 1) % nseg; d = g0 + (i + 1) * nseg + j
-            F.append([a, b, c, d])
-    return np.array(V, float), np.array(F, int)
-
-
-def corona(n=13):
-    """Due corone alternate: 13 grandi (fila anteriore) e 13 piccoli (fila posteriore)."""
-    # lunghezze dentro gli intervalli di letteratura (grandi 140–180 µm, piccoli 110–140 µm)
-    big = uncino(0.170, 0.036, handle=0.58, blade_up=1.0, flat=0.75)
-    small = uncino(0.130, 0.029, handle=0.45, blade_up=1.0, flat=0.75)
-    Vs, Fs = [], []
-    off = 0
-    def place(geo, phi, r0, z0, tilt):
-        nonlocal off
-        V, F = geo
-        # inclina la lama verso l'esterno (rotazione nel piano r-z), poi ruota attorno a z
-        ct, st = math.cos(tilt), math.sin(tilt)
-        x = V[:, 0] * ct - V[:, 2] * st
-        z = V[:, 0] * st + V[:, 2] * ct
-        y = V[:, 1]
-        cp, sp = math.cos(phi), math.sin(phi)
-        W = np.column_stack([(x + r0) * cp - y * sp, (x + r0) * sp + y * cp, z + z0])
-        Vs.append(W); Fs.append(F + off); off += len(W)
-    for k in range(n):
-        phi = 2 * np.pi * k / n
-        # grandi: lama che esce dal bordo superiore della cupola; piccoli: più in basso, dal fianco
-        place(big, phi, 0.125, 0.925, math.radians(-8))
-        place(small, phi + np.pi / n, 0.135, 0.895, math.radians(-28))
-    return np.vstack(Vs), np.vstack(Fs)
-
-
 def pesi_ventose(V):
-    """Per ogni vertice dello scolice: quanto è parete di ventosa (0..1) e quanto è
-    dentro la cavità (0..1, più verso il fondo)."""
+    """Per ogni vertice dello scolice (in mm, già ingrandito): quanto è parete di ventosa
+    (0..1) e quanto è dentro la cavità (0..1, più verso il fondo)."""
+    V = V / SC_T
     ven = np.zeros(len(V)); cav = np.zeros(len(V))
     for (c, a), asp in zip(SUCKERS, SUCK_ASP):
         r = V - c
         w = r @ a
         rho = np.sqrt(np.maximum((r * r).sum(1) - w * w, 0))
         e1, e2 = _assi_ventosa(a)
-        aw = 1 + (asp - 1) * smoothstep_np(CAV_W - 0.02, 0.12, w)
+        aw = 1 + (asp - 1) * smoothstep_np(CAV_W - 0.02, 0.12 * K_V, w)
         rhoe = np.sqrt(((r @ e1) / aw) ** 2 + (r @ e2) ** 2)
-        ven = np.maximum(ven, 1 - smoothstep_np(0.20, 0.27, rho))
+        ven = np.maximum(ven, 1 - smoothstep_np(0.20 * K_V, 0.27 * K_V, rho))
         q = np.sqrt((rhoe / CAV_R) ** 2 + ((w - CAV_W) / CAV_D) ** 2)
-        dentro = (1 - smoothstep_np(1.0, 1.05, q)) * (1 - smoothstep_np(0.12, 0.135, w))   # pareti della cavità
+        dentro = (1 - smoothstep_np(1.0, 1.05, q)) * (1 - smoothstep_np(0.12 * K_V, 0.135 * K_V, w))   # pareti della cavità
         cav = np.maximum(cav, dentro * (0.35 + 0.65 * smoothstep_np(0.11, CAV_W - CAV_D * 0.5, w)))
     return ven, cav

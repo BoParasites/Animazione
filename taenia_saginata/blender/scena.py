@@ -1,8 +1,11 @@
-"""Scena Blender/Cycles di Taenia solium e rendering fotogramma per fotogramma.
+"""Scena Blender/Cycles di Taenia saginata e rendering fotogramma per fotogramma.
 
-Uso (con il modulo bpy: pip install bpy numpy scikit-image):
+Stessa scena di T. solium (materiali, luci, colore, micro-rugosità, render) con lo scolice
+inerme (niente uncini) e una nuova regia per la parte finale (vista apicale delle ventose).
+
+Uso (con il modulo bpy: pip install bpy numpy scikit-image scipy):
   python scena.py --anteprima 0,9,16,22,29.5 --res 960x540 --campioni 48
-  python scena.py --video ../taenia_solium_cycles.mp4            # tutto, riprende se interrotto
+  python scena.py --video ../taenia_saginata_cycles.mp4          # tutto, riprende se interrotto
   python scena.py --blend taenia.blend                            # salva la scena (fotogramma 0)
 
 Unità: 1 unità Blender = 1 mm (scale_length 0.001), quindi profondità di campo e
@@ -32,8 +35,9 @@ import atlante as AT  # noqa: E402
 FPS = 24
 DURATION = 30.0
 TZ0, TZ1, TEND = 6.5, 17.5, 30.0
+TAP = 23.5                      # inizio della vista apicale (fine della rotazione attorno allo scolice)
 FOV_V = math.radians(30)
-D_CLOSE = 3.6
+D_CLOSE = 3.6 * M.SC_T          # stessa inquadratura relativa di solium: lo scolice è più grande
 CACHE = os.path.join(HERE, 'cache')
 
 
@@ -127,10 +131,25 @@ def pila(T):
     path = os.path.join(CACHE, f'pila_{h.hexdigest()[:10]}.npz')
     if not os.path.exists(path):
         os.makedirs(CACHE, exist_ok=True)
-        print('simulazione del groviglio (una volta sola, ~20 minuti)...', flush=True)
+        print('simulazione del groviglio (una volta sola, ~15 minuti su 4 core)...', flush=True)
         np.savez_compressed(path, **PL.simula_pila(T))
     d = np.load(path)
     return {k: d[k] for k in d.files}
+
+
+def strati(sim):
+    """Forma del groviglio dopo la separazione degli strati (separa_strati), in cache:
+    dipende solo dal risultato della simulazione e da modello.py (~4 minuti risparmiati
+    a ogni avvio)."""
+    h = hashlib.sha1(open(os.path.join(HERE, 'modello.py'), 'rb').read())
+    for k in ('s', 'ht', 'X'):
+        h.update(np.ascontiguousarray(sim[k]).tobytes())
+    path = os.path.join(CACHE, f'strati_{h.hexdigest()[:10]}.npz')
+    if not os.path.exists(path):
+        s_q = np.arange(0.3, sim['s'][-1], 0.4)
+        X0 = M.separa_strati(sim['s'], sim['X'].astype(float), s_q, np.interp(s_q, sim['s'], sim['ht']))
+        np.savez_compressed(path, X0=X0)
+    return np.load(path)['X0']
 
 
 # ------------------------------------------------------------------ materiali
@@ -432,23 +451,6 @@ def tissue_material(atlas_img):
     return mat
 
 
-def hook_material():
-    mat = bpy.data.materials.new('uncini')
-    mat.use_nodes = True
-    nt = mat.node_tree
-    b = nt.nodes.get('Principled BSDF')
-    # uncini freschi: giallo-bruno pallido, rifrangenti, un po' traslucidi (non oro)
-    b.inputs['Base Color'].default_value = (0.55, 0.40, 0.20, 1)
-    b.inputs['Roughness'].default_value = 0.22
-    b.inputs['Subsurface Weight'].default_value = 0.65
-    b.inputs['Subsurface Radius'].default_value = (1.0, 0.70, 0.40)
-    b.inputs['Subsurface Scale'].default_value = 0.02
-    b.inputs['Coat Weight'].default_value = 0.5
-    b.inputs['Coat Roughness'].default_value = 0.08
-    b.inputs['IOR'].default_value = 1.55
-    return mat
-
-
 def world():
     w = bpy.data.worlds.new('nero')
     bpy.context.scene.world = w
@@ -503,7 +505,8 @@ class Scena:
         T['flip'] = T['poreSide'] < 0
         A = M.anelli(T)
         X, Y, Vv = M.sezione(A)
-        D = M.Disposizione(T, pila(T))
+        sim = pila(T)
+        D = M.Disposizione(T, sim, strati(sim))
         self.T, self.A, self.X, self.Y, self.D = T, A, X, Y, D
 
         # ---- atlante
@@ -523,7 +526,6 @@ class Scena:
 
         tissue = tissue_material(atlas)
         self.tessuto = tissue
-        hooks_m = hook_material()
 
         # ---- strobilo + scolice: un'unica mesh (un solo volume per la diffusione
         #      sottosuperficiale, nessuna intersezione alla giunzione)
@@ -557,7 +559,7 @@ class Scena:
         add_point_attr(me, 'giunz', np.concatenate([np.repeat(A['giunz'], M.K), np.zeros(len(self.sV))]))
         add_point_attr(me, 'tono', np.concatenate([np.repeat(A['tono'], M.K), np.full(len(self.sV), 0.5)]))
         ven, cav = SC.pesi_ventose(self.sV)
-        testa_r = 1 - M.smoothstep(2.0, 8.0, A['s'])
+        testa_r = 1 - M.smoothstep(3.0, 12.0, A['s'])      # in solium 2–8 mm: collo più lungo
         add_point_attr(me, 'testa', np.concatenate([np.repeat(testa_r, M.K), np.ones(len(self.sV))]))
         add_point_attr(me, 'ventosa', np.concatenate([np.zeros(nS), ven]))
         add_point_attr(me, 'cavita', np.concatenate([np.zeros(nS), cav]))
@@ -570,18 +572,7 @@ class Scena:
         self.strob = bpy.data.objects.new('verme', me)
         sc.collection.objects.link(self.strob)
 
-        # ---- uncini, figli di un empty che segue la testa
-        self.testa = bpy.data.objects.new('testa', None)
-        sc.collection.objects.link(self.testa)
-        hV, hF = SC.corona()
-        hme = make_mesh('uncini', hV, hF)
-        hme.materials.append(hooks_m)
-        ho = bpy.data.objects.new('uncini', hme)
-        self.uncini = ho
-        ho.parent = self.testa
-        sc.collection.objects.link(ho)
-        sub = ho.modifiers.new('suddivisione', 'SUBSURF')
-        sub.levels = 1; sub.render_levels = 1
+        # (T. saginata: scolice inerme, niente uncini)
 
         self._fondo()
         world()
@@ -594,7 +585,7 @@ class Scena:
     def _scolice_geo():
         t = time.time()
         V, F = SC.poligonizza()
-        V = SC.proietta(V)
+        V = SC.proietta(V) * M.SC_T          # dalle unità di solium ai millimetri di saginata
         loop = SC.bordo(F)
         print(f'  scolice: {len(V)} vertici, {len(F)} triangoli, bordo {len(loop)} in {time.time() - t:.1f} s', flush=True)
         return dict(V=V, F=F, loop=loop)
@@ -608,6 +599,8 @@ class Scena:
         """Piano nero e bagnato sotto il mucchio: riflette appena il verme e le luci vicino
         al groviglio, più in là sfuma nel nero (lo sfondo resta nero)."""
         cx, cy = self.D.punti[:, 0].mean(), self.D.punti[:, 1].mean()
+        # il mucchio è ~1,37 volte più largo che in solium: il riflesso sfuma più lontano
+        kf = 1.37
         R = 2000.0
         z0 = -0.03          # appena sotto: le facce che poggiano non coincidono col piano
         V = np.array([[cx - R, cy - R, z0], [cx + R, cy - R, z0], [cx + R, cy + R, z0], [cx - R, cy + R, z0]], float)
@@ -627,7 +620,7 @@ class Scena:
         sub.inputs[1].default_value = (cx, cy, 0.0)
         ln = node(nt, 'ShaderNodeVectorMath', (-200, 0), operation='LENGTH')
         nt.links.new(sub.outputs[0], ln.inputs[0])
-        mask = map_range(nt, (0, 0), ln.outputs['Value'], 120.0, 50.0)
+        mask = map_range(nt, (0, 0), ln.outputs['Value'], 120.0 * kf, 50.0 * kf)
         mask.node.inputs['To Max'].default_value = 0.5
         nt.links.new(mask, b.inputs['Specular IOR Level'])
         nt.links.new(b.outputs[0], out.inputs[0])
@@ -637,11 +630,10 @@ class Scena:
 
     def _luci(self):
         self.lights = {}
-        # le luci illuminano solo il verme e gli uncini: sul fondo nero non compaiono
+        # le luci illuminano solo il verme: sul fondo nero non compaiono
         # macchie di luce, resta solo il riflesso del verme
         ill = bpy.data.collections.new('illuminati')
-        for ob in (self.strob, self.uncini):
-            ill.objects.link(ob)
+        ill.objects.link(self.strob)
         for name, L in LIGHTS.items():
             ld = bpy.data.lights.new(name, 'AREA')
             ld.shape = 'DISK'
@@ -678,6 +670,10 @@ class Scena:
         self.el_w = 34 * deg
         pts = D.punti[::3]
         self.pile_target, self.d_wide = self._inquadra(pts, self.az_w0 + 4.5 * deg, self.el_w)
+        # asse medio della testa nella parte finale: la vista apicale si appoggia a questo,
+        # non all'asse istantaneo (altrimenti la camera inseguirebbe ogni oscillazione)
+        zs = np.array([self.head_pose(t)['z'] for t in np.linspace(TAP, TEND, 14)])
+        self.z_api = zs.mean(0) / np.linalg.norm(zs.mean(0))
 
         n = sc.frame_end + 1
         self.cam_track = []
@@ -744,9 +740,20 @@ class Scena:
         return target, hi
 
     def regia(self, t):
+        """Posizione della camera, bersaglio e distanza al tempo t.
+
+        0–6,5 s campo largo; 6,5–17,5 s zoom fino allo scolice (come in solium).
+        Parte finale (nuova, al posto della corona di uncini):
+          17,5–23,5 s  rotazione attorno allo scolice, ventose di profilo e di tre quarti;
+          23,5–30 s    la camera sale sopra l'asse della testa (~16° fuori asse) e si avvicina:
+                       vista apicale con le quattro ventose a croce attorno all'apice inerme.
+                       Durante l'avvicinamento la camera gira piano attorno all'asse (~35°),
+                       così le ventose passano una dopo l'altra in primo piano.
+        """
         pose = self.head_pose(t)
-        headC = pose['pos'] + pose['z'] * 0.45
-        rostC = pose['pos'] + pose['z'] * 0.82
+        sc_t = M.SC_T
+        headC = pose['pos'] + pose['z'] * 0.45 * sc_t
+        apexC = pose['pos'] + pose['z'] * 0.70 * sc_t       # poco sotto l'apice: centro delle bocche
         deg = math.pi / 180
         azc0 = self.psi_h - 92 * deg
         azc1 = self.psi_h + 28 * deg
@@ -766,12 +773,33 @@ class Scena:
             target = headC + g * (self.pile_target - headC)
         else:
             u = (t - TZ1) / (TEND - TZ1)
-            orbit = smoother(u / 0.85)
+            # rotazione: continua per tutta la parte finale, rallentando verso la fine
+            orbit = smoother(u / 0.95)
             az = lerp(azc0, azc1, orbit)
-            el = 8 * deg + 32 * deg * smoother((u - 0.35) / 0.6)
-            push = smoother((u - 0.55) / 0.45)
-            d = lerp(D_CLOSE, 2.0, push)
-            target = headC + (rostC - headC) * push
+            el = 8 * deg + 10 * deg * smoother(u / 0.5)
+            d = D_CLOSE
+            target = headC
+            dv = dir_from(az, el)
+            # vista apicale: direzione a ~16° dall'asse medio della testa (si vedono tutte e quattro
+            # le ventose; a 30° le due lontane restano nascoste dal bordo), dal lato da cui
+            # arriva la camera, che ruota piano attorno all'asse
+            ua = (t - TAP) / (TEND - TAP)
+            if ua > -0.15:
+                za = self.z_api
+                side = dir_from(az, 0.0); side = side - (side @ za) * za; side /= np.linalg.norm(side)
+                tilt = 16 * deg
+                api = math.cos(tilt) * za + math.sin(tilt) * side
+                w = smoother((ua + 0.15) / 0.75)
+                # interpolazione sferica fra la direzione d'orbita e quella apicale
+                om = math.acos(max(-1.0, min(1.0, float(dv @ api))))
+                if om > 1e-4:
+                    dv = (math.sin((1 - w) * om) * dv + math.sin(w * om) * api) / math.sin(om)
+                dv /= np.linalg.norm(dv)
+                push = smoother(ua / 0.9)
+                d = lerp(D_CLOSE, 0.62 * D_CLOSE, push)
+                target = headC + (apexC - headC) * smoother((ua + 0.1) / 0.8)
+            pos = target + dv * d
+            return pos, target, d
         pos = target + dir_from(az, el) * d
         return pos, target, d
 
@@ -816,10 +844,6 @@ class Scena:
         me = self.strob.data
         me.vertices.foreach_set('co', V.astype(np.float32).ravel())
         me.update()
-        from mathutils import Matrix
-        x, y, z, p = pose['x'], pose['y'], pose['z'], pose['pos']
-        self.testa.matrix_world = Matrix(((x[0], y[0], z[0], p[0]), (x[1], y[1], z[1], p[1]),
-                                          (x[2], y[2], z[2], p[2]), (0, 0, 0, 1)))
         # luci solidali con la camera, scalate con l'inquadratura
         pos, target, d = self.cam_track[f]
         cam = self.cam
@@ -911,10 +935,12 @@ def main():
             el = time.time() - t1
             print(f'fotogramma {f}  ({el / done:.1f} s/fotogramma)', flush=True)
         if a.video:
+            # bozza dai fotogrammi grezzi; il video finale si fa dai fotogrammi passati nel
+            # filtro temporale (denoise_temporale.py), con lo stesso comando (vedi README)
             subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(FPS),
                             '-i', os.path.join(fdir, '%04d.png'),
-                            '-vf', 'noise=alls=2:allf=t,format=yuv420p',
-                            '-c:v', 'libx264', '-preset', 'slow', '-crf', '21', '-tune', 'film',
+                            '-vf', 'format=yuv420p',
+                            '-c:v', 'libx264', '-preset', 'slow', '-crf', '19', '-tune', 'film',
                             '-movflags', '+faststart', os.path.abspath(a.video)], check=True)
 
 

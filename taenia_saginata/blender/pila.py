@@ -15,6 +15,11 @@ gli strati che si adagiano sugli altri e le parti che ricadono di taglio non son
 disegnate a mano: vengono dalla simulazione.
 
 Unità: mm, mg, s.
+
+T. saginata: stesso simulatore e stessi parametri fisici di T. solium. Il nastro è più
+lungo (~5,8 m invece di ~3,4) e un po' più largo: l'area di partenza, il numero di pieghe,
+avvallamenti e torsioni e la durata della caduta crescono di conseguenza, così il mucchio
+ha la stessa densità di strati.
 """
 import math
 import time
@@ -81,6 +86,9 @@ def _eventi(rng, S, n, lmin, lmax, occupati, s_min=90.0, gap=35.0):
     return out
 
 
+S_RIF = 3375.0       # lunghezza del nastro di T. solium per cui erano tarati i conteggi
+
+
 def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
     """Disposizione di partenza (nell'aria) e disposizione di riposo (piatta).
 
@@ -101,17 +109,18 @@ def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
     nz, nz2, nzr = M.Rumore1D(rng), M.Rumore1D(rng), M.Rumore1D(rng)
     kn = np.zeros(n)                     # curvatura fuori piano ("in giù" relativo al nastro)
     occ = []
-    for a, L in _eventi(rng, S, 30, 6.0, 11.0, occ):          # pieghe di 180°
+    fS = S / S_RIF                       # stessi eventi per metro di nastro
+    for a, L in _eventi(rng, S, round(30 * fS), 6.0, 11.0, occ):          # pieghe di 180°
         m = (s >= a) & (s < a + L)
         prof = np.sin(np.pi * (s[m] - a) / L) ** 2
         kn[m] += math.pi * prof / (prof.sum() * ds)
-    for a, L in _eventi(rng, S, 9, 18.0, 34.0, occ):          # avvallamenti: giù e di nuovo su
+    for a, L in _eventi(rng, S, round(9 * fS), 18.0, 34.0, occ):          # avvallamenti: giù e di nuovo su
         th = rng.uniform(0.6, 1.0)
         m = (s >= a) & (s < a + L)
         u = (s[m] - a) / L
         kn[m] += 2 * np.pi * th / L * np.cos(2 * np.pi * u)    # angolo -th·sin(2πu): rotazione netta nulla
     tw = 0.5 * np.gradient(nzr(s / 45.0), ds)                 # torsione: piccole rotazioni
-    for a, L in _eventi(rng, S, 24, 10.0, 22.0, occ, gap=10.0):  # mezzi giri
+    for a, L in _eventi(rng, S, round(24 * fS), 10.0, 22.0, occ, gap=10.0):  # mezzi giri
         m = (s >= a) & (s < a + L)
         prof = np.sin(np.pi * (s[m] - a) / L) ** 2
         tw[m] += rng.choice([-1, 1]) * math.pi * prof / (prof.sum() * ds)
@@ -179,7 +188,8 @@ def partenza(rng, S, hw, s_ring, AX, AY, slope, ds=0.25):
 # ------------------------------------------------------------------ simulatore
 
 class Nastro:
-    def __init__(self, T, seed=3, AX=46.0, AY=36.0, slope=0.055):
+    # area di partenza: in solium 46 × 36 mm per 3,4 m; qui scalata con √(lunghezza × larghezza)
+    def __init__(self, T, seed=3, AX=63.0, AY=49.0, slope=0.055):
         rng = np.random.default_rng(seed)
         self.T = T
         hwf, htf = profilo(T)
@@ -456,11 +466,13 @@ def _hash(c):
     return (c[:, 0] * 73856093) ^ (c[:, 1] * 19349663) ^ (c[:, 2] * 83492791)
 
 
-def simula_pila(T, seed=3, durata=1.5, log=300, salva=None):
+def simula_pila(T, seed=3, durata=2.1, log=300, salva=None):
     """Simula la caduta e restituisce la forma a riposo.
 
     La forma restituita è la media degli ultimi 0,1 s: toglie il tremolio residuo
     dei punti a contatto (frazioni di decimo di millimetro).
+    Durata: 1,5 s in solium; qui 2,1 s perché la testa parte più in alto (rampa più lunga,
+    ~0,3 m invece di ~0,19) e la caduta frenata dura ~0,5 s in più.
     """
     nas = Nastro(T, seed=seed)
     print(f'  nastro: {nas.n} anelli, {len(nas.X)} particelle, {len(nas.tri)} triangoli; '

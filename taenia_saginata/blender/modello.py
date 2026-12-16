@@ -1,14 +1,19 @@
-"""Geometria di Taenia solium adulta (solo numpy, niente Blender).
+"""Geometria di Taenia saginata adulta (solo numpy, niente Blender).
 
 Unità: millimetri. Asse z verso l'alto; il verme giace sul piano z = 0.
 
-Valori di riferimento (vedi README):
-  - lunghezza 2–7 m, fino a ~1000 proglottidi (qui ~3,5 m, 900)
-  - gravide più lunghe che larghe, ~12 × 5,5 mm; immature più larghe che lunghe
+Valori di riferimento (vedi README, sezione fonti):
+  - 1000–2000 proglottidi; lunghezza: le fonti vanno da "di solito 5 m o meno" (CDC DPDx)
+    a 4–12 m (CDC, scheda clinica). Qui 1100 proglottidi, ~5,8 m (scelta dentro gli intervalli)
+  - gravide più lunghe che larghe, 16–20 × 5–7 mm (tabella CDC DPDx); immature più larghe che lunghe
   - pori genitali laterali, alternati in modo irregolare
-  - utero delle gravide con 7–13 rami laterali per lato
-  - scolice ~1 mm, collo indicativo (5–10 mm in una fonte non confermata)
+  - utero delle gravide con 15–20 rami laterali principali per lato (CDC DPDx; altrove 12–30)
+  - scolice 1–2 mm, inerme: 4 ventose, niente rostello né uncini (CDC DPDx)
+  - collo: nessuna misura trovata (valore stimato)
 Le curve fra questi punti sono interpolazioni morbide, non misure.
+
+Rispetto a T. solium cambia solo la tabella delle proglottidi e la scala della testa;
+sezione, contrazioni, irregolarità e separazione degli strati sono identiche.
 """
 import math
 import numpy as np
@@ -53,24 +58,34 @@ def norm(v):
 
 # ------------------------------------------------------------------ anatomia
 
-N_PROG = 900
-NECK_LEN = 6.0                 # collo non segmentato (indicativo)
-NECK_HW, NECK_HT = 0.23, 0.17  # semiassi del collo
+N_PROG = 1100
+# scala della testa rispetto al modello di T. solium (ingombro ~1 mm): lo scolice di
+# T. saginata è largo 1–2 mm (CDC DPDx); qui ~1,5 mm di ingombro (ventose comprese). Scolice, collo e tratto anteriore
+# sono il modello di solium ingrandito di SC_T (forme già messe a punto), tranne le ventose
+SC_T = 1.55
+NECK_LEN = 10.0                # collo non segmentato: STIMA (nessuna misura trovata per saginata)
+NECK_HW, NECK_HT = 0.23 * SC_T, 0.17 * SC_T  # semiassi del collo (stessa proporzione di solium)
 N_TILES = 4                    # l'atlante degli organi ha N_TILES × N_TILES varianti
 
 
 def width_at(x):
-    return 0.48 + (6.3 - 0.48) * smoothstep(0.0, 0.66, x) ** 0.9 - 0.8 * smoothstep(0.74, 1.0, x)
+    # parte dalla larghezza del collo; massimo ~7,3 mm nelle mature, ~6,3 mm in fondo
+    # (gravide 5–7 mm di larghezza, CDC DPDx). Il massimo delle mature è una stima
+    return 0.72 + (7.3 - 0.72) * smoothstep(0.0, 0.64, x) ** 0.9 - 1.0 * smoothstep(0.72, 1.0, x)
 
 
 def aspect_at(x):
-    return keyed([[0, 0.10], [0.25, 0.22], [0.5, 0.42], [0.66, 0.75], [0.78, 1.15], [0.88, 1.75], [1.0, 2.2]], x)
+    # lunghezza/larghezza: le gravide arrivano a ~2,8 (16–20 × 5–7 mm, CDC DPDx);
+    # la forma della curva è quella di solium, allungata in fondo
+    return keyed([[0, 0.10], [0.25, 0.22], [0.5, 0.42], [0.64, 0.75], [0.76, 1.25], [0.87, 2.05], [1.0, 2.85]], x)
 
 
 def thickness_at(w, x):
     # proglottidi carnose: nelle foto di esemplari freschi lo spessore sembra 1/4–1/5 della
-    # larghezza (stima a occhio dalle foto, non una misura); le gravide un po' più spesse
-    return 0.25 + 0.17 * w + 0.10 * smoothstep(0.8, 1.0, x)
+    # larghezza (stima a occhio dalle foto, non una misura); le gravide un po' più spesse.
+    # Il termine costante parte più alto, per raccordarsi al collo (più grosso che in solium)
+    k0 = 0.25 + (0.25 * SC_T - 0.25) * (1 - smoothstep(0.0, 0.15, x))
+    return k0 + 0.17 * w + 0.10 * smoothstep(0.8, 1.0, x)
 
 
 def tabella(rng):
@@ -110,13 +125,13 @@ def tabella(rng):
 K = 32  # vertici per anello
 E_SEZ = -0.4  # esponente in più della superellisse di sezione (2 = ellisse; < 0: margini sottili, a lente)
 U_RINGS = np.array([0, 0.02, 0.06, 0.13, 0.24, 0.36, 0.45, 0.51, 0.57, 0.65, 0.76, 0.86, 0.925, 0.965, 0.988])
-S_NECK0 = 1.0        # il nastro comincia qui; prima c'è la mesh dello scolice, cucita
+S_NECK0 = 1.0 * SC_T  # il nastro comincia qui; prima c'è la mesh dello scolice, cucita
 N_NECK = 60
 
 
 def neck_scale(s):
     """fattore di scala della sezione del collo (1 = NECK_HW × NECK_HT)."""
-    return 0.955 + 0.045 * smoothstep(0.75, 1.4, s) + 0.04 * smoothstep(NECK_LEN - 1.2, NECK_LEN, s)
+    return 0.955 + 0.045 * smoothstep(0.75 * SC_T, 1.4 * SC_T, s) + 0.04 * smoothstep(NECK_LEN - 1.2, NECK_LEN, s)
 
 
 def anelli(T):
@@ -248,8 +263,8 @@ def uv_atlante(T, A, v):
 
 # ------------------------------------------------------------------ disposizione
 
-S_STRAIGHT = 1.4     # primo tratto rigido, allineato allo scolice
-S_LIFT = 8.0         # tratto anteriore che si solleva (animato); il resto è come l'ha posato la simulazione
+S_STRAIGHT = 1.4 * SC_T   # primo tratto rigido, allineato allo scolice
+S_LIFT = 14.0             # tratto anteriore che si solleva (animato); il resto è come l'ha posato la simulazione
 
 
 def _rot(axis, ang):
@@ -361,14 +376,16 @@ class Disposizione:
     (bordo, asse, bordo) su anelli lungo s. La testa e il collo si sollevano e
     oscillano piano: è l'unica parte animata."""
 
-    def __init__(self, T, sim):
+    def __init__(self, T, sim, X0=None):
         from scipy.interpolate import CubicSpline
         self._CS = CubicSpline
         self.T = T
         self.s = sim['s']
         self.hw = sim['hw']
-        s_q = np.arange(0.3, self.s[-1], 0.4)
-        self.X0 = separa_strati(self.s, sim['X'].astype(float), s_q, np.interp(s_q, self.s, sim['ht']))
+        if X0 is None:      # X0: forma già separata (scena.py la conserva in cache)
+            s_q = np.arange(0.3, self.s[-1], 0.4)
+            X0 = separa_strati(self.s, sim['X'].astype(float), s_q, np.interp(s_q, self.s, sim['ht']))
+        self.X0 = X0
         self.punti = self.X0[:, 1]
         self.kL = int(np.searchsorted(self.s, S_LIFT))
         self._telai_riposo()
@@ -396,7 +413,7 @@ class Disposizione:
                            + 0.05 * math.sin(2 * math.pi * t / 4.1 + 0.3)) * wgt
         yaw = (0.20 * math.sin(2 * math.pi * t / 6.4 + 0.5) + 0.06 * math.sin(2 * math.pi * t / 3.3)) * wgt
         # la testa cerca: piccolo movimento in più vicino allo scolice
-        near = np.exp(-s / 2.5); near = near / near.sum()
+        near = np.exp(-s / (2.5 * SC_T)); near = near / near.sum()
         pitch = pitch + self.su * 0.08 * math.sin(2 * math.pi * t / 5.1) * near
         yaw = yaw + 0.10 * math.sin(2 * math.pi * t / 4.4 + 1.1) * near
         return pitch, yaw
