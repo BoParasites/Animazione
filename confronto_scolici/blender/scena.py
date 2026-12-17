@@ -498,6 +498,64 @@ def prova_giro(nome, t):
     return tg, az + 2.4 * DEG * t, el, d * (1 - 0.01 * t), al
 
 
+# ------------------------------------------------------------------ regia (32 s)
+#  0–11 s   i tre insieme: carrellata in avanti di fronte, poi la camera sale fino alla vista
+#           dall'alto e gli scolici si girano appena verso di lei
+# 11–12,5 s fermo sui tre apici (un solo fotogramma, ripetuto)
+# 12,5–28,5 s primo piano dell'apice, stessa inquadratura per le tre specie, giro lento continuo;
+#           dissolvenze di 1 s centrate a 13 (dai tre), 18, 23 e 28 s (di nuovo ai tre)
+# 28,5–32 s fermo sui tre apici (lo stesso fotogramma), per le etichette
+DURATA = 32.0
+N_FOTOGRAMMI = int(DURATA * FPS)
+T_SALITA = 11.0
+PRIMI = (('solium', 12.5, 18.5), ('asiatica', 17.5, 23.5), ('saginata', 22.5, 28.5))
+DISSOLVENZE = (13.0, 18.0, 23.0, 28.0)
+
+
+def regia_tre(t):
+    """Camera e orientamento degli scolici nel tratto con i tre insieme (t < T_SALITA)."""
+    tg, az, el, d, al = RIPRESE['affiancati']
+    a0 = (tg, az - 4 * DEG, el, d * 1.10, al)
+    a1 = (tg, az, el + 2 * DEG, d, al)
+    top = RIPRESE['apicale']
+    p = smoother(min(1.0, max(0.0, t / T_SALITA)))       # velocità continua su tutto il tratto
+    k = 0.3
+    if p < k:
+        return _lin(a0, a1, p / k), 0.0
+    u = (p - k) / (1 - k)
+    return _lin(a1, top, u), smoother(u)
+
+
+def _lin(a, b, u):
+    return (a[0] + (b[0] - a[0]) * u, lerp(a[1], b[1], u), lerp(a[2], b[2], u),
+            math.exp(lerp(math.log(a[3]), math.log(b[3]), u)), math.exp(lerp(math.log(a[4]), math.log(b[4]), u)))
+
+
+def regia_primo(t):
+    """Primo piano sull'apice (la specie mostrata sta al centro): giro lento e leggera spinta."""
+    tg, az, el, d, al = ripresa_primo('asiatica', az=-118 * DEG)
+    u = (t - 12.5) / 16.0
+    return tg, az + 38 * DEG * u, el, d * (1.04 - 0.08 * u), al
+
+
+def strati(f):
+    """Gli strati che compongono il fotogramma f: lista di (nome, peso). 'tre' = i tre
+    insieme; 'fermo' = il fotogramma fisso dall'alto; le specie = primo piano."""
+    t = f / FPS
+    out = []
+    if t < T_SALITA:
+        return [('tre', 1.0)]
+    w = {}
+    for s, a, b in PRIMI:
+        if a <= t < b:
+            w[s] = min(1.0, (t - a) / 1.0, (b - t) / 1.0)
+    vis = sum(w.values())
+    if vis < 1.0:
+        out.append(('fermo', 1.0 - vis))
+    out += [(s, v) for s, v in w.items() if v > 0]
+    return out
+
+
 # ------------------------------------------------------------------ scena
 
 class Confronto:
@@ -692,6 +750,7 @@ def main():
     ap.add_argument('--anteprima', help='inquadrature separate da virgole: affiancati, apicale, primo_<specie>')
     ap.add_argument('--fotogrammi', help='intervallo a:b')
     ap.add_argument('--prova', help='inquadratura per la sequenza di prova (giro lento)')
+    ap.add_argument('--regia', action='store_true', help='rende gli strati della regia (riprende se interrotto)')
     ap.add_argument('--res', default='1920x1080')
     ap.add_argument('--campioni', type=int, default=48)
     ap.add_argument('--out', default=os.path.join(HERE, 'out'))
@@ -711,6 +770,39 @@ def main():
             S.orienta(1.0 if nome in ORIENTATE else 0.0)
             el = S.scatta(os.path.join(a.out, f'anteprima_{nome}.png'))
             print(f'{nome}: {el:.1f} s', flush=True)
+    if a.regia:
+        # ogni strato in una sua cartella; i fotogrammi già fatti si saltano
+        base = os.path.join(a.out, 'strati')
+        f0, f1 = (int(x) for x in (a.fotogrammi or f'0:{N_FOTOGRAMMI}').split(':'))
+        lavori = []
+        for f in range(f0, f1):
+            for nome, _ in strati(f):
+                lavori.append((nome, f))
+        fatti = 0; t1 = time.time()
+        for nome, f in lavori:
+            if nome == 'fermo':
+                path = os.path.join(base, 'fermo.png')
+            else:
+                path = os.path.join(base, nome, f'{f:04d}.png')
+            if os.path.exists(path):
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            t = f / FPS
+            if nome == 'tre':
+                S.mostra()
+                cam, peso = regia_tre(t)
+                S.inquadra(*cam); S.orienta(peso)
+            elif nome == 'fermo':
+                S.mostra()
+                S.inquadra(*RIPRESE['apicale']); S.orienta(1.0)
+            else:
+                S.mostra(solo=nome, dove='asiatica')
+                S.inquadra(*regia_primo(t)); S.orienta(0.0)
+            el = S.scatta(path + '.tmp.png')
+            os.replace(path + '.tmp.png', path)
+            fatti += 1
+            print(f'{nome} {f}: {el:.1f} s  (media {(time.time() - t1) / fatti:.1f} s)', flush=True)
+        print('STRATI COMPLETI', flush=True)
     if a.fotogrammi and a.prova:
         fdir = os.path.join(a.out, f'prova_{a.prova}')
         os.makedirs(fdir, exist_ok=True)

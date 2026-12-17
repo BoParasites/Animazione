@@ -72,7 +72,7 @@ flusso ottico, solo sul soggetto, media in livelli su 255):
 Il residuo che resta sta nei riflessi del velo umido che scorrono sulle grinze mentre la camera gira, e
 sui contorni. Sui contorni è in parte un errore della misura: lì il flusso ottico sbaglia.
 
-## Regia proposta (da confermare)
+## Regia
 
 32 s, 768 fotogrammi. Combina le idee 1, 3 e 2 della scheda di passaggio:
 
@@ -84,9 +84,19 @@ sui contorni. Sui contorni è in parte un errore della misura: lì il flusso ott
 | 13–28 s | primo piano dell'apice, **stessa inquadratura** per le tre specie, con un giro lento continuo; dissolvenze di 1 s solium → asiatica → saginata (5 s ciascuna) |
 | 28–32 s | dissolvenza di ritorno ai tre dall'alto, fermo per le etichette |
 
-Le etichette si aggiungono in montaggio, non nel render. Nelle dissolvenze ogni specie si renderizza da
+Le etichette si aggiungono in montaggio, non nel render. I tempi esatti sono in `scena.py` (`strati()`). Nelle dissolvenze ogni specie si renderizza da
 sola nella stessa posizione e con la stessa camera, poi le immagini si fondono.
 
 Durata del render, **stima** dai tempi misurati: circa 22 ore a questa velocità, quindi 20–30 ore.
 Nella solium la velocità della macchina è cambiata fino a 1,7 volte fra una sessione e l'altra. Il
 filtro temporale richiede in più circa mezz'ora.
+
+## Render completo
+
+```bash
+(setsid nohup blender/render.sh /percorso/python < /dev/null > blender/out/render.log 2>&1 &)
+```
+
+`render.sh` rilancia `scena.py --regia` finché tutti gli strati non ci sono (salta quelli già fatti),
+poi `monta.py` compone le dissolvenze, `denoise_temporale.py` riduce lo sfarfallio e ffmpeg scrive
+`confronto_scolici.mp4`. Gli strati sono 694 render: i fermi dall'alto sono un fotogramma solo, ripetuto.
