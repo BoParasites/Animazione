@@ -27,16 +27,16 @@ Da 12–16° dall'asse si vedono tutte e quattro; a 30° le due lontane restano 
 | carattere | *T. solium* (v3) | *T. saginata* (qui) | fonte / stato |
 |---|---|---|---|
 | proglottidi | 900 | **1100** | fonti: 1000–2000 → valore scelto dentro l'intervallo |
-| lunghezza | ~3,4 m | **~5,8 m** | fonti discordi: CDC DPDx "di solito 5 m o meno, fino a 25 m"; scheda clinica CDC 4–12 m; Wikipedia 4–10 m. 5,8 m sta dentro gli ultimi due, sopra il "di solito" di DPDx |
-| gravide | ~12 × 5,5 mm | **~17 × 6 mm** (mediana; 12–23 × 4–7 con le contrazioni) | tabella CDC DPDx: 16–20 × 5–7 mm. Un caso clinico DPDx: 12 × 3 mm in media |
+| lunghezza | ~3,4 m | **~5,8 m** | fonti discordi: CDC DPDx "usually 5 m or less" (fino a 25 m); scheda clinica CDC "usually 4–12 m"; Wikipedia "normally 4 to 10 m". 5,8 m sta dentro gli ultimi due, sopra il "di solito" di DPDx |
+| gravide | ~12 × 5,5 mm | **~17 × 6 mm** (mediana; 12–23 × 4–7 con le contrazioni) | tabella morfologica CDC DPDx: "16-20 mm long × 5-7 mm wide" |
 | larghezza massima (mature) | ~6,4 mm | ~7,5 mm (con le contrazioni fino a 7,9) | **stima** (raccordo fra immature e gravide) |
-| rami uterini | 7–13 per lato | **15–20 per lato**, sottili e fitti, che si biforcano | tabella CDC DPDx: 15–20 rami principali per lato; testo DPDx: 12–30. La biforcazione e lo spessore dei rami sono a occhio |
-| ovaio | trilobato (lobo accessorio) | **bilobato** | solo fonti didattiche secondarie (vedi sotto) |
+| rami uterini | 7–13 per lato | **15–20 per lato**, sottili e fitti, che si biforcano | tabella CDC DPDx: "15-20 main lateral branches on each side"; pagina DPDx: "12-30 lateral branches". La biforcazione e lo spessore dei rami sono a occhio |
+| ovaio | trilobato (lobo accessorio) | **bilobato** | solo fonti secondarie (Wikipedia: "the ovaries are bilobed"); non verificato su fonte primaria |
 | sfintere vaginale | assente | presente, **non disegnato** | Verster 1967 (dall'estratto); non si vede per trasparenza |
-| scolice | ~1 mm, 4 ventose + rostello armato | **~1,4 mm**, 4 ventose grandi, **niente rostello né uncini** | CDC DPDx: 1–2 mm, 4 ventose, niente rostello e niente uncini |
+| scolice | ~1 mm, 4 ventose + rostello armato | **~1,4 mm**, 4 ventose grandi, **niente rostello né uncini** | tabella CDC DPDx: "1 to 2 mm in diameter. Rounded or slightly pyriform. 4 Cup-like [suckers]. Does not have a rostellum or hooks"; pagina DPDx: "four large suckers" |
 | apice dello scolice | rostello a cupola | appena convesso, con una lieve depressione centrale | una sola fonte (dispensa universitaria) per la depressione: **da confermare** |
 | ventose | ~0,44 mm | in proporzione 1,12 volte più grandi, più vicine all'apice e rivolte più in avanti | **stima a occhio** ("four large suckers" nel CDC, nessun diametro trovato) |
-| collo | 6 mm (indicativo) | **10 mm** | **stima**: nessuna misura trovata per *saginata* |
+| collo | 6 mm (indicativo) | **10 mm** di lunghezza, largo ~0,7 mm | lunghezza: **stima**, nessuna misura trovata. Larghezza: ADW, "a neck about half as wide as the scolex" (qui 0,71 su 1,43 mm) |
 | groviglio | area 46 × 36 mm, 1,5 s di caduta | area 63 × 49 mm, 2,1 s di caduta, pieghe e torsioni in proporzione alla lunghezza | stessa fisica; solo scalata (vedi `pila.py`) |
 
 Lo scolice è il modello di *solium* (forma già messa a punto contro l'aspetto "di cera")
@@ -45,28 +45,33 @@ ritoccate come sopra. Collo e primo tratto del nastro sono in scala con la testa
 piano è 1,55 volte più lontana, così l'inquadratura relativa e la profondità di campo restano quelle di *solium*.
 
 Non cambiati (nessuna differenza di specie che si veda, o nessuna fonte): colore, materiali, luci,
-micro-rugosità, sezione a lente, contrazioni, spessore (1/4–1/5 della larghezza, stima), numero dei testicoli
-nell'atlante, pori genitali alternati in modo irregolare.
+micro-rugosità, sezione a lente, contrazioni, spessore (1/4–1/5 della larghezza, stima), pori genitali
+alternati in modo irregolare.
+
+**Differenza documentata ma non applicata:** i testicoli. ADW dà 300–400 testicoli per proglottide
+matura e Wikipedia dice "testes are twice as many" rispetto a *solium*; l'atlante ne disegna ancora ~170
+(quanti in *solium*). Nelle inquadrature si vedono appena (organi delle mature mescolati al 45%), quindi
+non l'ho cambiato senza chiedere. Se si vuole, è una riga in `atlante.py` (`nt = 170`).
 
 ## Verifica dei valori della sezione 3 di `PASSAGGIO_SAGINATA.md`
 
-Da questa sessione cloud i siti CDC, Wikipedia, Nebraska, ADW e PubMed Central **non erano
-raggiungibili** direttamente (rete limitata). Ho verificato sugli estratti dei motori di ricerca
-(che riportano frasi delle pagine) e sui metadati di PubMed. Le citazioni testuali andrebbero
-ricontrollate sulle pagine intere.
+Pagine lette per intero: CDC DPDx (*Taeniasis* e tabella morfologica comparativa), scheda clinica CDC,
+Wikipedia, Animal Diversity Web. Non raggiungibili: il capitolo dell'Università del Nebraska (il sito
+risponde 403) e il testo di Verster 1967 (Springer): di Verster ho solo l'estratto riportato dai motori di
+ricerca. Di Eom & Rim 1993 ho letto solo il riassunto su PubMed.
 
 | valore del passaggio | esito |
 |---|---|
-| lunghezza "in genere 4–10 m" | **in parte**: Wikipedia 4–10 m, scheda clinica CDC 4–12 m, ma CDC DPDx dice "di solito 5 m o meno" (fino a 25 m). "Più lunga di *solium*" non è netto: anche *solium* arriva a 7 m |
-| ~1000–2000 proglottidi | **confermato** (CDC, rassegne) |
-| scolice ~1,5–2 mm | **corretto in 1–2 mm** (CDC DPDx). 1,5–2 non compare in nessuna fonte trovata |
-| 4 ventose, niente rostello né uncini | **confermato** (CDC DPDx e altre). Nota: per *T. asiatica* si parla di "rostello inerme" |
-| gravide 16–20 × 5–7 mm | **confermato** dalla tabella CDC DPDx. Una fonte dà 19 × 7 mm; in un caso clinico DPDx erano più corte (12 mm) |
-| rami uterini 15–20 per lato | **confermato** (tabella e didascalia CDC: 15–20 per lato); il testo DPDx dà 12–30, un caso clinico 18–32 paia. Verster (1967) lo considera un carattere poco affidabile per separare le due specie |
-| ovaio bilobato (*solium* trilobato) | **non confermato su fonte primaria**: lo dicono solo fonti didattiche secondarie (Wikipedia, dispense). Probabile, ma da verificare (es. Verster 1967 o un testo di parassitologia) |
-| sfintere vaginale presente in *saginata* | **confermato** da Verster 1967 (dall'estratto: "il carattere differenziale più importante") |
-| gravide che si staccano singole e mobili | **confermato** (CDC: passaggio "attivo e passivo"; ADW; Wikipedia) |
-| *solium*: gravide a gruppi, poco mobili | "poco mobili/passivo" **confermato** (CDC); "a gruppi" **non trovato** nelle fonti consultate |
+| lunghezza "in genere 4–10 m" | **in parte**: Wikipedia 4–10 m, scheda clinica CDC 4–12 m (e *solium* 2–8 m), ma CDC DPDx dice "usually 5 m or less for T. saginata (however it may reach up to 25 m) and 2 to 7 m for T. solium". "Più lunga di *solium*" vale per la scheda clinica e Wikipedia, non è netto in DPDx |
+| ~1000–2000 proglottidi | **confermato** (CDC DPDx: "usually have 1,000 to 2,000 proglottids, while T. solium adults have an average of 1,000") |
+| scolice ~1,5–2 mm | **corretto in 1–2 mm** (tabella CDC DPDx, contro "approximately 1 mm" per *solium*). 1,5–2 non compare in nessuna fonte trovata |
+| 4 ventose, niente rostello né uncini | **confermato** (CDC DPDx, Wikipedia, ADW). Forma: "rounded or slightly pyriform" (CDC) |
+| gravide 16–20 × 5–7 mm | **confermato** (tabella CDC DPDx; per *solium* la stessa tabella dà 12 × 5–7 mm) |
+| rami uterini 15–20 per lato | **confermato** (tabella CDC DPDx: 15–20 per lato); altrove: 12–30 (pagina DPDx), "12 or more" (Wikipedia, ADW), 18–32 paia (caso clinico, Zein 2019). Verster (1967), secondo l'estratto, lo considera poco affidabile per separare le due specie |
+| ovaio bilobato (*solium* trilobato) | **non confermato su fonte primaria**: lo dice Wikipedia ("the ovaries are bilobed") e qualche dispensa; CDC e ADW non ne parlano. Probabile, ma da verificare su Verster 1967 o un testo di parassitologia |
+| sfintere vaginale presente in *saginata* | **confermato solo dall'estratto** di Verster 1967 ("il carattere differenziale più importante"); testo intero non letto |
+| gravide che si staccano singole e mobili | **confermato** (tabella CDC: "May be single detached proglottids"; CDC: passaggio "active and passive"; Wikipedia: "shed individually", "motile"; ADW: "motile and actively leave the host through the anus") |
+| *solium*: gravide a gruppi, poco mobili | **confermato** (tabella CDC: "May be in short chains of 2-3 proglottids"; pagina DPDx: "passage (passive) of proglottids") |
 
 ## Ricostruire
 
@@ -125,13 +130,16 @@ movimento, sconsigliata), `--blend file.blend`.
 
 ## Fonti
 
-Consultate tramite estratti di ricerca e PubMed (vedi sopra: le pagine intere non erano raggiungibili da qui).
-
-- CDC DPDx, *Taeniasis*: https://www.cdc.gov/dpdx/taeniasis/index.html — scolice 1–2 mm, 4 ventose,
-  niente rostello e uncini; gravide 16–20 × 5–7 mm con 15–20 rami principali per lato (tabella);
-  12–30 rami nel testo; lunghezza "di solito 5 m o meno".
-- CDC, *Clinical Overview of Taeniasis*: https://www.cdc.gov/taeniasis/hcp/clinical-overview/index.html — 4–12 m, 1000–2000 proglottidi.
-- CDC PHIL, didascalia con 15–20 rami per lato: https://wwwn.cdc.gov/phil/Details.aspx?pid=5259
+- CDC DPDx, *Taeniasis*: https://www.cdc.gov/dpdx/taeniasis/index.html — lunghezza "usually 5 m or
+  less" (fino a 25 m), 1000–2000 proglottidi, scolice con "four large suckers" senza rostello né uncini,
+  12–30 rami uterini laterali, passaggio delle proglottidi "active and passive". (Letta per intero.)
+- CDC DPDx, tavole morfologiche comparative (Table 10 e 11: proglottidi gravide e scolici):
+  https://www.cdc.gov/dpdx/diagnosticprocedures/stool/morphcomp.html — gravide "16-20 mm long × 5-7 mm wide"
+  con "15-20 main lateral branches on each side", "may be single detached proglottids"; scolice "1 to 2 mm
+  in diameter. Rounded or slightly pyriform". Per *solium*: 12 × 5–7 mm, 7–13 rami, "short chains of 2-3
+  proglottids", scolice "approximately 1 mm". (Letta per intero.)
+- CDC, *Clinical Overview of Taeniasis*: https://www.cdc.gov/taeniasis/hcp/clinical-overview/index.html — "usually
+  4 – 12 m", 1000–2000 proglottidi; *solium* 2–8 m. (Letta per intero.)
 - Verster A. (1967) *Redescription of Taenia solium Linnaeus, 1758 and Taenia saginata Goeze, 1782*.
   Z Parasitenkd 29(4):313–328. https://doi.org/10.1007/BF00259983 — sfintere vaginale come carattere
   differenziale (dall'estratto; testo intero non letto).
@@ -139,5 +147,5 @@ Consultate tramite estratti di ricerca e PubMed (vedi sopra: le pagine intere no
   https://doi.org/10.3347/kjp.1993.31.1.1 — confronto con *T. saginata* (solo il riassunto).
 - Zein U. et al. (2019) *Human Tapeworm from Simalungun, Indonesia*. Acta Med Indones 51(2):177–178 — caso
   (probabile *T. asiatica*): scolice 1,5 mm senza rostello, rami uterini *saginata* 18–32 paia.
-- Wikipedia, *Taenia saginata*: https://en.wikipedia.org/wiki/Taenia_saginata — 4–10 m; ovaio bilobato; gravide che escono singole e mobili.
-- Animal Diversity Web, *Taenia saginata*: https://animaldiversity.org/accounts/Taenia_saginata/ — scolice senza uncini; proglottidi mobili.
+- Wikipedia, *Taenia saginata*: https://en.wikipedia.org/wiki/Taenia_saginata — "normally 4 to 10 m"; "the ovaries are bilobed and testes are twice as many"; gravide "shed individually" e mobili. Fonte secondaria. (Letta per intero.)
+- Animal Diversity Web, *Taenia saginata*: https://animaldiversity.org/accounts/Taenia_saginata/ — scolice senza uncini; "a neck about half as wide as the scolex"; 300–400 testicoli; gravide mobili. Fonte secondaria, con almeno un errore (dice che in *solium* il poro genitale è al centro). (Letta per intero.)
