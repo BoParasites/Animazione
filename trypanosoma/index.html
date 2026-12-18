@@ -269,6 +269,15 @@ const SPIN = rollRate / ROLL_PHYS;
 const CM = (() => { const c = [0, 0, 0]; let n = 0; for (let k = 0; k < 16; k++) { shape(k / (16 * BEAT), SP);
   for (let i = 0; i < NP; i++) if (i * SP.ds <= LB) { for (let j = 0; j < 3; j++) c[j] += SP.X[3 * i + j]; n++; } }
   return c.map(v => v / n); })();
+// Zig-zag laterale del baricentro: la RFT lo dà ampio e nel solo piano del battito fisico. Lo separo
+// dalla deriva media (media mobile su un battito), lo riduco di ZZ e lo faccio girare con la trivella.
+const ZZ = +(Q.get('zz') ?? 0.33);
+const CW = new Float64Array(NSTEP * 3), CS = new Float64Array(NSTEP * 3);
+for (let k = 0; k < NSTEP; k++) { const q = [TRJ[7 * k + 3], TRJ[7 * k + 4], TRJ[7 * k + 5], TRJ[7 * k + 6]], r = mv(qmat(q), CM);
+  for (let c = 0; c < 3; c++) CW[3 * k + c] = TRJ[7 * k + c] + r[c]; }
+{ const H = 32;                               // finestra di 64 passi = un battito
+  for (let k = 0; k < NSTEP; k++) { const i0 = Math.max(0, k - H), i1 = Math.min(NSTEP - 1, k + H);
+    for (let c = 0; c < 3; c++) { let sm = 0; for (let i = i0; i <= i1; i++) sm += CW[3 * i + c]; CS[3 * k + c] = sm / (i1 - i0 + 1); } } }
 const D0 = (() => { const k = NSTEP - 1; return [TRJ[7 * k], TRJ[7 * k + 1], TRJ[7 * k + 2]]; })();
 const SPEED = Math.hypot(...D0) / ((NSTEP - 1) * DT);
 const DU = D0.map(v => v / Math.hypot(...D0));   // direzione media di nuoto (sistema "identità")
@@ -304,12 +313,14 @@ function stateAt(tr) {                        // stato interpolato nel riferimen
   let q1 = [TRJ[a + 3], TRJ[a + 4], TRJ[a + 5], TRJ[a + 6]], q2 = [TRJ[b + 3], TRJ[b + 4], TRJ[b + 5], TRJ[b + 6]];
   if (q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3] < 0) q2 = q2.map(v => -v);
   const qp = qnorm(q1.map((v, i) => v + (q2[i] - v) * u)), tc = clamp(tr, 0, (NSTEP - 1) * DT);
-  const Xp = [0, 1, 2].map(c => TRJ[a + c] + (TRJ[b + c] - TRJ[a + c]) * u);
   // rotazione aggiunta: tutto il moto fisico (forma + oscillazioni rigide) gira attorno alla
   // direzione di nuoto, passante per il baricentro del corpo
   const ex = WEX * tc, qe = qexp(DU[0] * ex, DU[1] * ex, DU[2] * ex), qi = qmul(qe, qp);
-  const rc = mv(qmat(qp), CM), rce = mv(qmat(qe), rc);
-  const Xi = [0, 1, 2].map(c => Xp[c] + rc[c] - rce[c]);
+  const ka = 3 * k, kb = ka + 3;
+  const cs = [0, 1, 2].map(c => CS[ka + c] + (CS[kb + c] - CS[ka + c]) * u);
+  const dz = [0, 1, 2].map(c => (CW[ka + c] + (CW[kb + c] - CW[ka + c]) * u) - cs[c]);
+  const dzr = mv(qmat(qe), dz), rce = mv(qmat(qi), CM);
+  const Xi = [0, 1, 2].map(c => cs[c] + ZZ * dzr[c] - rce[c]);
   const Xw = mv(qmat(QW), Xi);                // la camera segue una frazione PAN del moto medio
   return { X: [0, 1, 2].map(c => Xw[c] + X0[c] - PAN * VW[c] * tc), q: qmul(QW, qi) };
 }
