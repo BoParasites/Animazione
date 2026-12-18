@@ -100,3 +100,22 @@ filtro temporale richiede in più circa mezz'ora.
 `render.sh` rilancia `scena.py --regia` finché tutti gli strati non ci sono (salta quelli già fatti),
 poi `monta.py` compone le dissolvenze, `denoise_temporale.py` riduce lo sfarfallio e ffmpeg scrive
 `confronto_scolici.mp4`. Gli strati sono 694 render: i fermi dall'alto sono un fotogramma solo, ripetuto.
+
+Tempi reali del render completo (dicembre 2026):
+
+| fase | tempo |
+|---|---|
+| 694 render, dal primo all'ultimo | 19 h 30 min di orologio, comprese due ripartenze dopo il riavvio del container |
+| media per render | circa 115 s nella carrellata, 90–110 s nei primi piani |
+| montaggio delle dissolvenze | 2 min |
+| filtro temporale | 12 min |
+| codifica ffmpeg | meno di 1 min |
+
+Limiti visti nel video finito:
+
+- Nella dissolvenza fra un primo piano e l'altro le teste non coincidono in tutti i punti. Dove una
+  specie ha tessuto e l'altra ha sfondo nero, a metà della dissolvenza il pixel diventa grigio. Il
+  caso più visibile è il passaggio solium → asiatica, dove il rostello armato sembra un disco scuro
+  per circa mezzo secondo.
+- La dissolvenza finale dal primo piano della saginata al fermo dall'alto mescola due inquadrature
+  molto diverse e per un attimo risulta confusa.
