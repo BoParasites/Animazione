@@ -81,11 +81,12 @@ sui contorni. Sui contorni è in parte un errore della misura: lì il flusso ott
 | 0–6 s | i tre affiancati, di fronte: carrellata lenta in avanti |
 | 6–11 s | la camera sale sopra i tre fino alla vista dall'alto; gli scolici si girano appena verso di lei (al massimo ~14°) |
 | 11–13 s | fermo sui tre apici |
-| 13–28 s | primo piano dell'apice, **stessa inquadratura** per le tre specie, con un giro lento continuo; dissolvenze di 1 s solium → asiatica → saginata (5 s ciascuna) |
-| 28–32 s | dissolvenza di ritorno ai tre dall'alto, fermo per le etichette |
+| 13–28 s | primo piano dell'apice, **stessa inquadratura** per le tre specie, con un giro lento continuo; solium → asiatica → saginata (5 s ciascuna), ogni cambio passa dal nero in 1 s |
+| 28–32 s | ritorno ai tre dall'alto passando dal nero, fermo per le etichette |
 
-Le etichette si aggiungono in montaggio, non nel render. I tempi esatti sono in `scena.py` (`strati()`). Nelle dissolvenze ogni specie si renderizza da
-sola nella stessa posizione e con la stessa camera, poi le immagini si fondono.
+Le etichette si aggiungono in montaggio, non nel render. I tempi esatti sono in `scena.py` (`strati()`). Nei cambi ogni specie si renderizza da
+sola nella stessa posizione e con la stessa camera. In ogni secondo di cambio la prima immagine si
+spegne nel primo mezzo secondo e la seconda si accende nel secondo, quindi c'è un fotogramma nero.
 
 Durata del render, **stima** dai tempi misurati: circa 22 ore a questa velocità, quindi 20–30 ore.
 Nella solium la velocità della macchina è cambiata fino a 1,7 volte fra una sessione e l'altra. Il
@@ -111,11 +112,13 @@ Tempi reali del render completo (dicembre 2026):
 | filtro temporale | 12 min |
 | codifica ffmpeg | meno di 1 min |
 
-Limiti visti nel video finito:
+Prima versione: dissolvenze incrociate dirette. Due difetti, corretti nel montaggio senza rifare i
+render:
 
-- Nella dissolvenza fra un primo piano e l'altro le teste non coincidono in tutti i punti. Dove una
-  specie ha tessuto e l'altra ha sfondo nero, a metà della dissolvenza il pixel diventa grigio. Il
-  caso più visibile è il passaggio solium → asiatica, dove il rostello armato sembra un disco scuro
-  per circa mezzo secondo.
-- La dissolvenza finale dal primo piano della saginata al fermo dall'alto mescola due inquadrature
-  molto diverse e per un attimo risulta confusa.
+- Fra un primo piano e l'altro le teste non coincidono in tutti i punti. Dove una specie aveva
+  tessuto e l'altra sfondo nero, a metà della dissolvenza il pixel diventava grigio. Nel passaggio
+  solium → asiatica il rostello armato sembrava un disco scuro per circa mezzo secondo.
+- La dissolvenza finale dal primo piano della saginata al fermo dall'alto mescolava due inquadrature
+  molto diverse e per un attimo risultava confusa.
+
+Ora ogni cambio di inquadratura passa dal nero (`strati()` in `scena.py`).

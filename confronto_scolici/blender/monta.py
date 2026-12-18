@@ -1,4 +1,4 @@
-"""Compone i fotogrammi finali dagli strati della regia (dissolvenze incrociate) e codifica il video.
+"""Compone i fotogrammi finali dagli strati della regia (dissolvenze passando dal nero).
 
 Uso:  python monta.py [--out out]   ->  out/fotogrammi/, poi
       python denoise_temporale.py out/fotogrammi out/fotogrammi_dn
@@ -28,8 +28,12 @@ def main():
     fdir = os.path.join(a.out, 'fotogrammi')
     os.makedirs(fdir, exist_ok=True)
     cache = {}
+    nero = cv2.imread(os.path.join(base, 'fermo.png'), cv2.IMREAD_UNCHANGED)
+    if nero is None:
+        sys.exit('manca fermo.png')
+    nero = np.zeros(nero.shape[:2] + (3,), np.float32)
     for f in range(SC.N_FOTOGRAMMI):
-        acc = None
+        acc = nero.copy()
         for nome, w in SC.strati(f):
             p = os.path.join(base, 'fermo.png') if nome == 'fermo' else os.path.join(base, nome, f'{f:04d}.png')
             if p not in cache:
@@ -38,7 +42,7 @@ def main():
                     sys.exit(f'manca {p}')
                 cache = {k: v for k, v in cache.items() if k.endswith('fermo.png')}
                 cache[p] = im[..., :3].astype(np.float32)
-            acc = cache[p] * w if acc is None else acc + cache[p] * w
+            acc += cache[p] * w
         cv2.imwrite(os.path.join(fdir, f'{f:04d}.png'), np.clip(acc + 0.5, 0, 65535).astype(np.uint16))
     print(f'{SC.N_FOTOGRAMMI} fotogrammi in {fdir}')
 

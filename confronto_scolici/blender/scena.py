@@ -540,19 +540,21 @@ def regia_primo(t):
 
 def strati(f):
     """Gli strati che compongono il fotogramma f: lista di (nome, peso). 'tre' = i tre
-    insieme; 'fermo' = il fotogramma fisso dall'alto; le specie = primo piano."""
+    insieme; 'fermo' = il fotogramma fisso dall'alto; le specie = primo piano.
+    I cambi di inquadratura passano dal nero: nel secondo di sovrapposizione la prima
+    immagine si spegne nel primo mezzo secondo e la seconda si accende nel secondo."""
     t = f / FPS
     out = []
     if t < T_SALITA:
         return [('tre', 1.0)]
-    w = {}
+    lin = {}
     for s, a, b in PRIMI:
         if a <= t < b:
-            w[s] = min(1.0, (t - a) / 1.0, (b - t) / 1.0)
-    vis = sum(w.values())
-    if vis < 1.0:
-        out.append(('fermo', 1.0 - vis))
-    out += [(s, v) for s, v in w.items() if v > 0]
+            lin[s] = min(1.0, (t - a) / 1.0, (b - t) / 1.0)
+    fermo = max(0.0, 1.0 - 2.0 * sum(lin.values()))
+    if fermo > 0:
+        out.append(('fermo', fermo))
+    out += [(s, 2.0 * v - 1.0) for s, v in lin.items() if v > 0.5]
     return out
 
 
