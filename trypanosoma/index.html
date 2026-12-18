@@ -55,7 +55,7 @@
 // =====================================================================================
 const Q = new URLSearchParams(location.search);
 const CAPTURE = Q.has('capture');
-const SLOW = +(Q.get('slow') || 8);           // fattore di rallentamento
+const SLOW = +(Q.get('slow') || 10);          // fattore di rallentamento
 const PAN = +(Q.get('pan') ?? 0.8);           // frazione della velocità media seguita dalla camera
 const DUR = +(Q.get('dur') || 20);            // s di animazione (video) prima di ricominciare
 const FPS = +(Q.get('fps') || 60);            // fotogrammi al secondo dell'export video
