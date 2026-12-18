@@ -60,6 +60,7 @@ const PAN = +(Q.get('pan') ?? 0.8);           // frazione della velocità media 
 const DUR = +(Q.get('dur') || 20);            // s di animazione (video) prima di ricominciare
 const FPS = +(Q.get('fps') || 60);            // fotogrammi al secondo dell'export video
 const NOISE = +(Q.get('noise') ?? 1);
+const TINT = +(Q.get('tint') ?? 1);            // 1 = falso colore bianco crema, 0 = grigi SEM
 const SS_REQ = +(Q.get('ss') || (CAPTURE ? 2 : 1.5));
 const ROLL0 = +(Q.get('roll') || 0.6);        // rotazione iniziale attorno alla direzione di nuoto
 document.getElementById('lab').classList.toggle('off', CAPTURE || Q.get('hud') === '0');
@@ -468,7 +469,7 @@ const VS_POST = `#version 300 es
 void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position = vec4(p*2.-1., 0., 1.); }`;
 const FS_POST = `#version 300 es
 precision highp float;
-uniform sampler2D uT; uniform vec2 uOut; uniform float uSeed, uNoise, uFade, uK, uEdgeR; out vec4 o;
+uniform sampler2D uT; uniform vec2 uOut; uniform float uSeed, uNoise, uFade, uK, uEdgeR, uTint; out vec4 o;
 float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*.1031); p3 += dot(p3, p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
 void main(){
   vec2 uv = gl_FragCoord.xy/uOut, px = 1.0/uOut;
@@ -493,7 +494,10 @@ void main(){
   float row = h12(vec2(p.y*0.5, sd)) - 0.5;
   I += uNoise*(sqrt(max(I,0.0))*(0.06*nw + 0.08*nl) + I*0.035*row);
   I = clamp(I, 0.0, 1.0)*uFade;
-  o = vec4(vec3(I), 1.0);
+  // falso colore bianco crema: ombre color sabbia, luci avorio; il nero resta nero
+  float Ib = pow(I, 0.72);                    // toni medi più chiari: la cellula appare bianca, non grigia
+  vec3 c = Ib*mix(vec3(0.86, 0.74, 0.56), vec3(1.0, 0.955, 0.86), smoothstep(0.0, 0.85, Ib));
+  o = vec4(mix(vec3(I), c, uTint), 1.0);
 }`;
 function prog(vs, fs) {
   const p = gl.createProgram();
@@ -506,7 +510,7 @@ function prog(vs, fs) {
   return p;
 }
 const PG = prog(VS, FS_GEO), PP = prog(VS_POST, FS_POST);
-const U = {}; for (const [p, names] of [[PG, ['uVP', 'uDet', 'uZc', 'uWr']], [PP, ['uT', 'uOut', 'uSeed', 'uNoise', 'uFade', 'uK', 'uEdgeR']]]) for (const n of names) U[n] = gl.getUniformLocation(p, n);
+const U = {}; for (const [p, names] of [[PG, ['uVP', 'uDet', 'uZc', 'uWr']], [PP, ['uT', 'uOut', 'uSeed', 'uNoise', 'uFade', 'uK', 'uEdgeR', 'uTint']]]) for (const n of names) U[n] = gl.getUniformLocation(p, n);
 const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
 const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, VB.byteLength, gl.DYNAMIC_DRAW);
 const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, IB, gl.STATIC_DRAW);
@@ -561,7 +565,7 @@ function render(tv, fade, seed) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.disable(gl.DEPTH_TEST);
   gl.useProgram(PP); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texRes);
   gl.uniform1i(U.uT, 0); gl.uniform2f(U.uOut, W, H); gl.uniform1f(U.uSeed, seed);
-  gl.uniform1f(U.uNoise, NOISE); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uK, 0.55); gl.uniform1f(U.uEdgeR, 0.32 * W / FW);
+  gl.uniform1f(U.uNoise, NOISE); gl.uniform1f(U.uFade, fade); gl.uniform1f(U.uK, 0.55); gl.uniform1f(U.uEdgeR, 0.32 * W / FW); gl.uniform1f(U.uTint, TINT);
   gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
 }
 
