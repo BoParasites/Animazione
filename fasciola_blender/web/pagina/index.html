@@ -43,7 +43,7 @@ button.b:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 </head>
 <body>
 <canvas id="scena"></canvas>
-<header><h1>Fasciola hepatica, adulto</h1><p>Trascina per ruotare, rotella o pizzico per ingrandire, tasto destro o due dita per spostare.</p></header>
+<header><h1>Fasciola hepatica, adulto</h1><p>Trascina per ruotare, rotella o pizzico per ingrandire verso il puntatore, tasto destro o due dita per spostare. Doppio clic su un punto per centrarlo.</p></header>
 <div id="scala"><i id="scalaL"></i><span id="scalaT"></span></div>
 <div id="etichette"></div>
 <aside id="scheda" aria-live="polite"><button id="chiudi" aria-label="Chiudi scheda">×</button><h2 id="sT"></h2><p id="sP"></p></aside>
@@ -161,8 +161,31 @@ scena.add(verme);
 // controlli
 const ctr = new OrbitControls(cam, canvas);
 ctr.enableDamping = true; ctr.dampingFactor = 0.08; ctr.zoomSpeed = 1.2;
-ctr.minDistance = 0.12; ctr.maxDistance = 90; ctr.autoRotateSpeed = 0.6;
+ctr.minDistance = 0.04; ctr.maxDistance = 90; ctr.autoRotateSpeed = 0.6;
 ctr.screenSpacePanning = true;
+ctr.zoomToCursor = true;           // la rotella avvicina al punto sotto il puntatore, non al centro del verme
+
+// perno sulla superficie: all'inizio di ogni gesto il bersaglio diventa il punto del verme al centro dello schermo.
+// Sta sulla retta di vista, quindi l'inquadratura non salta; da vicino si ruota attorno a ciò che si guarda, e
+// rotella e spostamento hanno la velocità giusta per la distanza dalla pelle, non da un centro lontano.
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function colpo(x, y) {
+  ndc.set(x, y); ray.setFromCamera(ndc, cam);
+  const h = ray.intersectObject(verme, false);
+  return h.length ? h[0].point : null;
+}
+ctr.addEventListener('start', () => {
+  volo = null;
+  const p = colpo(0, 0);
+  if (p) ctr.target.copy(p);
+});
+// doppio clic (o doppio tocco): il punto sotto il puntatore va al centro, alla stessa distanza
+canvas.addEventListener('dblclick', ev => {
+  const r = canvas.getBoundingClientRect();
+  const p = colpo((ev.clientX - r.left) / r.width * 2 - 1, -((ev.clientY - r.top) / r.height * 2 - 1));
+  if (!p) return;
+  vola(p, cam.position.clone());
+});
 
 // punti d'interesse
 const V3 = a => new THREE.Vector3(a[0] * MM, a[1] * MM, a[2] * MM);
